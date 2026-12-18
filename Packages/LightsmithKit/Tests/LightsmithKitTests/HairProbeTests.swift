@@ -87,7 +87,7 @@ final class HairProbeTests: XCTestCase {
                 let linear = p0
                 var adjusted = linear
                 if a.usesDetail, let bands = EditRenderer.DetailBands(linear, using: [a], noiseLimit: 1) { adjusted = bands.apply(a, darkShare: t.hairDarkShare) }
-                if saturation > 0 { adjusted = EditRenderer.colour(adjusted, warmth: 0, saturation: saturation, hue: 0) }
+                if saturation > 0 { adjusted = EditRenderer.colour(adjusted, saturation: saturation) }
                 let p = EditRenderer.blend(adjusted, over: linear, mask: maskImage)
                 line += "\n  \(label) alone: \(stats(pixels(p)))"
             }

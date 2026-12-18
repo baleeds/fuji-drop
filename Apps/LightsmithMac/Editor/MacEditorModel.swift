@@ -99,6 +99,8 @@ final class MacEditorModel: ObservableObject {
             if !dragging, replacing == nil { commit() }
             // The scopes' area is a place in the finished picture: re-framed, it's somewhere else.
             if scopeRegion != nil, settings.differs(in: .geometry, from: oldValue) { scopeRegion = nil }
+            // The removal selected in Remove's list taken away (⌘Z, Reset, another device): ＋ again.
+            if let id = selectedRemoval, !settings.removals.contains(where: { $0.id == id }) { selectedRemoval = nil }
             if settings.maskVersions != loadedMaskVersions || settings.removalMasksKey != loadedRemovals { reloadMasks() }
             if settings.noise != oldValue.noise { fills.noiseChanged() }
             // Lens Blur needs the Subject (`EditSettings.usesMeasuredMasks`), from any tool.
@@ -169,7 +171,6 @@ final class MacEditorModel: ObservableObject {
         didSet {
             guard selectingScopeRegion, !oldValue else { return }
             pickingNeutral = false
-            cropping = false
         }
     }
 
@@ -190,27 +191,95 @@ final class MacEditorModel: ObservableObject {
         return Set(saved.compactMap(ScopeKind.init(rawValue:)))
     }
 
-    /// The panel's tab.
+    /// The panel's tab: a tool before the divider (Crop and Remove are `frameTool`s).
     @Published var tool = Tool.opening {
         didSet {
             guard tool != oldValue else { return }
-            if tool == .masks { findMasks() }
+            if tool == .masks || tool == .portrait { findMasks() }
             if tool == .stock { scheduleThumbnails(); Task { await refreshRefinedStocks() } }
             if tool != .masks { selectionOpen = false; showMask = false }
             if tool != .detail { showBlurMap = false }
+            if tool != .portrait { showPortrait = false }
             if tool != .detail, tool != .masks { showSharpening = false }
             if tool != .light { pickingNeutral = false }
-            if tool != .color { pickingColor = nil; showRange = false }
-            if tool == .remove { beginRemoving() } else { endRemoving() }
             pickedChanged()
-            refreshStudioProbe()
+            rangesPageChanged()
         }
+    }
+
+    /// The tools that change what's in the frame, run as modes (Crop, Remove), not tabs.
+    enum FrameTool {
+        case crop, remove
+        var tool: Tool { self == .crop ? .crop : .remove }
+    }
+
+    /// Crop or Remove while it's on (docs/PORTRAIT-PLAN.md › Crop and Remove as tool modes): its
+    /// panel over the tabs, with Cancel and Done; the tab under it as it was left. Nil when none is.
+    @Published private(set) var frameTool: FrameTool? {
+        didSet {
+            guard frameTool != oldValue else { return }
+            if oldValue == .remove { selectedRemoval = nil; endRemoving() }
+            if frameTool == .remove { beginRemoving() }
+            if (oldValue == .crop) != (frameTool == .crop) { cropFrameChanged() }
+        }
+    }
+    /// The edit when the tool started: what Cancel puts back of the tool's part.
+    private var frameToolStart: EditSettings?
+
+    /// The tool the Reset at the top of the panel resets: the frame tool while one's on.
+    var panelTool: Tool { frameTool?.tool ?? tool }
+
+    /// Crop or Remove started (its toolbar button, C or R); the same one again is its Done, and
+    /// the other one ends it with Done first. Before and Split go off for Crop's frame.
+    func startTool(_ t: FrameTool) {
+        guard phase == .ready else { return }
+        let again = frameTool == t
+        finishTool(keep: true)
+        guard !again else { return }
+        pickingNeutral = false
+        pickingColor = nil
+        selectingScopeRegion = false
+        if isSelectingObject { cancelSelecting() }
+        if t == .crop { comparing = false; showingOriginal = false }
+        frameToolStart = settings
+        frameTool = t
+    }
+
+    /// Done (`keep`) or Cancel: Cancel puts the tool's part of the edit back as it was when it
+    /// started, one undo step. Nothing if no tool's on.
+    func finishTool(keep: Bool) {
+        guard let t = frameTool else { return }
+        let start = frameToolStart
+        // The tool off first, then the edit put back: one render for both.
+        frameToolStart = nil
+        frameTool = nil
+        if !keep, let start {
+            // A fill still under way would land after: dropped.
+            if t == .remove, filling != nil { fills.reset() }
+            var s = settings
+            s.copy(t.tool.part, from: start)
+            if s != settings { settings = s }
+            if t == .crop { syncAspect() }
+        }
+    }
+
+    /// A tab (its click or ⌘number): the tool that's on ends with Done, then the tab shows.
+    func showTool(_ t: Tool) {
+        finishTool(keep: true)
+        tool = t
     }
     @Published var colorPage = ColorPage.basic {
         didSet {
             if colorPage != .editor { showRange = false }
             if colorPage != .editor { pickingColor = nil }
             refreshStudioProbe()
+        }
+    }
+    /// The selected mask's colour tools: the page open, nil while they're closed.
+    @Published var maskColorPage: MaskColorPage? {
+        didSet {
+            guard maskColorPage != oldValue else { return }
+            rangesPageChanged()
         }
     }
     @Published var refineryPage = RefineryPage.editor {
@@ -234,37 +303,58 @@ final class MacEditorModel: ObservableObject {
     }
     /// The colour dropper: the next click on the picture adds a range there.
     @Published var pickingColor: ColorPick? {
-        didSet { if pickingColor != nil { pickingNeutral = false; cropping = false; selectingScopeRegion = false } }
+        didSet { if pickingColor != nil { pickingNeutral = false; selectingScopeRegion = false } }
     }
     /// The photo's colours as they reach the colour editor.
     lazy var studioProbe = StudioProbe(pointer: probe)
     private var studioProbeTask: Task<Void, Never>?
 
     /// The colour editor the pages edit: the Refinery's draft stock's while it's open (curves and
-    /// warp too), else the photo's own.
+    /// warp too), the selected mask's while its Ranges show (`maskStudioLayer`), else the photo's own.
     var studio: ColorStudio {
-        get { refinery?.draft.studio ?? settings.colorStudio }
+        get { refinery?.draft.studio ?? settings[keyPath: editStudio] }
         set {
-            if refinery != nil { changeDraft { $0.studio = newValue } } else { settings.colorStudio = newValue }
+            if refinery != nil { changeDraft { $0.studio = newValue } } else { settings[keyPath: editStudio] = newValue }
         }
+    }
+
+    /// Where in the edit the pages' colour editor is: the mask's (`maskStudioLayer`), else the photo's.
+    private var editStudio: WritableKeyPath<EditSettings, ColorStudio> {
+        maskStudioLayer.map { \EditSettings.[layer: $0].colorStudio } ?? \.colorStudio
+    }
+
+    /// Left a page with ranges (another tab, mask page or mask): the dropper and Show Range off.
+    private func rangesPageChanged() {
+        if !onRangesPage { pickingColor = nil; showRange = false }
+        refreshStudioProbe()
+    }
+
+    /// The layer whose ranges the Masks tool shows: the selected mask's with colour tools (People:
+    /// its skin), while its Ranges page is open.
+    var maskStudioLayer: UUID? {
+        guard refinery == nil, tool == .masks, maskColorPage == .ranges else { return nil }
+        return selectedItem?.layers.first { $0.region.hasColorTools }?.id
     }
 
     /// The pages that read the photo's colours are showing.
     var readsPhotoColours: Bool {
         if refinery != nil { return refineryPage != .balance }
-        return tool == .color && colorPage == .editor
+        return onRangesPage
     }
 
-    /// The editor page with a range to show: the Color tool's, or the Refinery's.
-    private var onRangesPage: Bool { refinery != nil ? refineryPage == .editor : tool == .color && colorPage == .editor }
+    /// The editor page with a range to show: the Color tool's, a mask's, or the Refinery's.
+    private var onRangesPage: Bool {
+        refinery != nil ? refineryPage == .editor : (tool == .color && colorPage == .editor) || maskStudioLayer != nil
+    }
 
     private var showsRange: Bool {
         showRange && onRangesPage && !showingOriginal && studio.ranges.contains { $0.id == selectedRange }
     }
 
-    /// The picture as the colour editor gets it: the photo's edit without its colour editor; in
-    /// the Refinery, the base stock and the draft's wheels without the draft's colour editor or the
-    /// photo's colour tools (the photo's go on top of the stock's).
+    /// The picture as the colour editor gets it: the photo's edit without its colour editor (and a
+    /// mask's without the mask's, which comes before the photo's); in the Refinery, the base stock
+    /// and the draft's wheels without the draft's colour editor or the photo's colour tools (the
+    /// photo's go on top of the stock's).
     private var beforeStudio: EditSettings {
         var s = settings
         if let r = refinery, refining != nil {
@@ -278,6 +368,7 @@ final class MacEditorModel: ObservableObject {
             s.colorGrading = ColorGrading()
         }
         s.colorStudio = ColorStudio()
+        if let id = maskStudioLayer { s[layer: id].colorStudio = ColorStudio() }
         return s
     }
 
@@ -790,22 +881,15 @@ final class MacEditorModel: ObservableObject {
         }
     }
 
-    /// Crop mode (C, the toolbar's Crop, or picking an aspect): the whole picture under the crop
-    /// frame. ↵, Esc or C again shows the crop. Its tab's other controls (rotate, flip,
-    /// straighten) work either way; showing the tab doesn't crop.
-    @Published var cropping = false {
-        didSet {
-            guard cropping != oldValue else { return }
-            if cropping {
-                pickingNeutral = false
-                selectingScopeRegion = false
-                comparing = false
-                tool = .crop
-            }
-            picture.clearDetail()
-            requestRender()
-            scheduleDetail()
-        }
+    /// The crop frame shows: Crop is on, and neither Before nor Split is (each hides it until
+    /// it's off). The whole picture under the frame.
+    var cropping: Bool { frameTool == .crop && !comparing && !showingOriginal }
+
+    /// The crop frame shown or hidden: the picture uncropped or cropped.
+    private func cropFrameChanged() {
+        picture.clearDetail()
+        requestRender()
+        scheduleDetail()
     }
 
     /// The slider (or wheel) being dragged: renders approximate until it's let go.
@@ -836,7 +920,7 @@ final class MacEditorModel: ObservableObject {
     /// The picture shown is the sharpening map: the edit's, not Before's or while cropping; on a
     /// RAF on LibRaw only, where it's developed from the held light rather than decoded twice.
     private var showsSharpeningMap: Bool {
-        showSharpening && !showingOriginal && !cropping && source.map { LibRawBacking.uses($0.url) } == true
+        showSharpening && !showingOriginal && frameTool == nil && source.map { LibRawBacking.uses($0.url) } == true
     }
 
     /// Puts a new engine (a new decode and reading) under the photo open once its LibRaw DNG is
@@ -893,16 +977,18 @@ final class MacEditorModel: ObservableObject {
     }
 
     /// Before and after side by side (Y): Before left of a divider dragged across the picture,
-    /// the edit right of it. Stays on from photo to photo; never with `showingOriginal` or
-    /// `cropping` (each turns the others off). The engine holds Before's decode beside the
+    /// the edit right of it. Stays on from photo to photo; never with `showingOriginal` (each
+    /// turns the other off). Crop's frame hides under it (starting Crop turns it off). The engine
+    /// holds Before's decode beside the
     /// edit's meanwhile (`PhotoEngine.heldDecodes`), so neither decodes over the other.
     @Published var comparing = false {
         didSet {
             guard comparing != oldValue else { return }
             engine?.heldDecodes = comparing ? 2 : 1
+            // Crop's frame hides under the split, and comes back after.
+            if frameTool == .crop { cropFrameChanged() }
             if comparing {
                 showingOriginal = false
-                cropping = false
                 scheduleBefore()
                 scheduleBeforeDetail()
             } else {
@@ -912,7 +998,7 @@ final class MacEditorModel: ObservableObject {
     }
     /// The white-balance dropper is armed: the next click on the picture sets white balance.
     @Published var pickingNeutral = false {
-        didSet { if pickingNeutral { cropping = false; selectingScopeRegion = false } }
+        didSet { if pickingNeutral { selectingScopeRegion = false } }
     }
 
     @Published private(set) var masks = MasksState.unknown
@@ -920,11 +1006,29 @@ final class MacEditorModel: ObservableObject {
     @Published var selectedMask: UUID? {
         didSet {
             if selectedMask != oldValue, overlay != nil { overlayChanged() }
-            if selectedMask != oldValue { pickedChanged() }
+            if selectedMask != oldValue {
+                pickedChanged()
+                // The ranges are the mask's: another mask's aren't selected or shown.
+                (selectedRange, showRange, pickingColor) = (nil, false, nil)
+                refreshStudioProbe()
+            }
         }
     }
-    /// The item the Masks tool is adjusting: the selected one, else the first.
-    var selectedItem: MaskItem? { settings.maskItem(selected: selectedMask) }
+    /// The item the Masks tool is adjusting: the selected one, else the first. Not Portrait's
+    /// person and skin (`listedMaskItems`).
+    var selectedItem: MaskItem? { settings.listedMaskItem(selected: selectedMask) }
+
+    /// Whether the photo has people or faces (`PhotoReading.hasPeople`), before the Masks or
+    /// Portrait tab finds its masks.
+    @Published private(set) var photoHasPeople = false
+    /// Set when the photo whose people check is waiting is left: the check is skipped.
+    private var peopleCheckLeft = OSAllocatedUnfairLock(initialState: false)
+    /// The Portrait tab shows (docs/PORTRAIT-PLAN.md): the photo has people or faces, or the edit
+    /// uses Portrait.
+    var showsPortrait: Bool { settings.showsPortrait(photoHasPeople: photoHasPeople, found: masks.masks) }
+    /// Portrait's Person and Skin can be adjusted; its Face, Eyes, Mouth and Hair.
+    var portraitHasPeople: Bool { settings.portraitHasPeople(found: masks.masks) }
+    var portraitHasFaces: Bool { settings.portraitHasFaces(found: masks.masks) }
     /// The selection of the selected mask whose Edge sliders show (docs/MASKS-PLAN.md M5); nil
     /// or one it doesn't have: its first.
     @Published var selectedSelection: UUID? {
@@ -934,6 +1038,12 @@ final class MacEditorModel: ObservableObject {
     @Published var showMask = false {
         didSet { if showMask != oldValue { overlayChanged() } }
     }
+    /// The Portrait tab's eye: what it found shown over the picture (`MaskOverlay.portrait`).
+    @Published var showPortrait = false {
+        didSet { if showPortrait != oldValue { overlayChanged() } }
+    }
+    /// The faces found, for Portrait's count; nil until the masks are.
+    var portraitFaceCount: Int? { masks.masks.map { $0.faces?.faces.count ?? 0 } }
     /// The Detail tool's Lens Blur eye: the blur already there shown over the picture
     /// (`MaskOverlay.blurMap`), what's out of focus tinted, what's in focus dimmed.
     @Published var showBlurMap = false {
@@ -953,8 +1063,6 @@ final class MacEditorModel: ObservableObject {
             pickedChanged()
         }
     }
-    @Published var mixerColor = MixerColor.red
-
     /// What Auto is doing now; nil when it isn't running.
     @Published private(set) var autoStage: String?
     var autoRunning: Bool { autoStage != nil }
@@ -1079,8 +1187,16 @@ final class MacEditorModel: ObservableObject {
                 phase = .ready
                 // A read-only variant says so in its "View only" pill (`EditorCanvas`), not here.
                 if !notes.isEmpty { say(notes.joined(separator: " ")) }
-                if tool == .masks { findMasks() }
-                if tool == .remove { beginRemoving() }
+                if tool == .masks || tool == .portrait { findMasks() }
+                // Whether it has people (the Portrait tab): its saved masks' say, else people and
+                // faces measured first, ahead of the other masks (which then reuse them). Below
+                // anything on screen, and skipped if the photo's left before its turn.
+                let reading = engine.reading, left = peopleCheckLeft
+                Task {
+                    let found = await Background.prime { !left.withLock { $0 } && reading.hasPeople }
+                    guard generation == self.generation else { return }
+                    photoHasPeople = found
+                }
                 // The Refinery open: its draft on this photo too.
                 applyDraft()
                 Task { await refreshRefinedStocks() }
@@ -1152,7 +1268,11 @@ final class MacEditorModel: ObservableObject {
         selectingScopeRegion = false
         scopeRegion = nil
         showMask = false
-        cropping = false
+        frameToolStart = nil
+        frameTool = nil
+        photoHasPeople = false
+        peopleCheckLeft.withLock { $0 = true }
+        peopleCheckLeft = OSAllocatedUnfairLock(initialState: false)
         message = nil
         variantName = nil
         downloadProgress = nil
@@ -1218,12 +1338,20 @@ final class MacEditorModel: ObservableObject {
         }
     }
 
-    /// Esc: ends crop mode, the white-balance dropper or marking the scopes' area, or clears
-    /// what's marked to remove. False if none was on.
+    /// Esc: clears what's marked to remove, else cancels the tool that's on (Crop or Remove);
+    /// ends selecting an object, the white-balance dropper or marking the scopes' area. False if
+    /// none was on.
     func cancelMode() -> Bool {
-        if cropping { cropping = false; return true }
-        if isSelectingObject { cancelSelecting(); return true }
         if clearMarked() { return true }
+        if isSelectingObject { cancelSelecting(); return true }
+        // Remove's smart select under way: given up (what it finds dropped), not Remove.
+        if selecting, frameTool == .remove, removing != nil {
+            endStroke()
+            strokes.forget()
+            removing = RemovalDraft()
+            return true
+        }
+        if frameTool != nil { finishTool(keep: false); return true }
         if pickingNeutral { pickingNeutral = false; return true }
         if pickingColor != nil { pickingColor = nil; return true }
         if selectingScopeRegion { selectingScopeRegion = false; return true }
@@ -1426,8 +1554,7 @@ final class MacEditorModel: ObservableObject {
     func isAdjusted(_ tool: Tool) -> Bool {
         switch tool {
         case .color: return ColorPage.allCases.contains { isAdjusted($0) }
-        case .masks: return settings.maskItems.contains { settings.isAdjusted($0) }
-        default: return settings.differs(in: tool.part, from: fresh)
+        default: return tool.isAdjusted(settings, fresh: fresh)
         }
     }
 
@@ -1435,22 +1562,22 @@ final class MacEditorModel: ObservableObject {
     func isAdjusted(_ page: ColorPage) -> Bool { resetting(page, settings) != settings }
 
     /// Whether the tool's Reset would change anything (Masks: the selected mask; Color: the page).
-    var canReset: Bool { resetting(tool, settings) != settings }
+    var canReset: Bool { resetting(panelTool, settings) != settings }
 
     /// What the Reset button names: the selected mask, the Color page shown, or the tool.
     var resetName: String {
-        switch tool {
+        switch panelTool {
         case .masks: return selectedItem?.title ?? tool.rawValue
         case .color: return colorPage.rawValue
-        default: return tool.rawValue
+        default: return panelTool.rawValue
         }
     }
 
     /// The tab's Reset: its values back to a new edit's; Masks, the selected mask's only; Color,
     /// the page shown.
     func resetTool() {
-        settings = resetting(tool, settings)
-        if tool == .crop { syncAspect() }
+        settings = resetting(panelTool, settings)
+        if panelTool == .crop { syncAspect() }
     }
 
     private func resetting(_ page: ColorPage, _ s: EditSettings) -> EditSettings {
@@ -1481,6 +1608,8 @@ final class MacEditorModel: ObservableObject {
         case .masks:
             // The selected mask's adjustments at none; the layer stays.
             if let item = selectedItem { s.resetMaskItem(item) }
+        case .portrait:
+            s.resetPortrait()
         default:
             s.copy(tool.part, from: fresh)
         }
@@ -1671,7 +1800,7 @@ final class MacEditorModel: ObservableObject {
 
     func setAspect(_ a: CropAspect) {
         aspect = a
-        cropping = true
+        if frameTool != .crop { startTool(.crop) }
         guard let source,
               let crop = a.centredCrop(imageSize: settings.orientedSize(source.size), portrait: cropPortrait) else { return }
         settings.shownCrop = crop
@@ -1796,8 +1925,15 @@ final class MacEditorModel: ObservableObject {
     }
 
     private var overlay: MaskOverlay? {
-        if tool == .remove { return canMarkRemoval ? removing?.overlay : nil }
+        if frameTool == .remove {
+            if let id = selectedRemoval {
+                guard !comparing, !showingOriginal, let removal = settings.removals.first(where: { $0.id == id }) else { return nil }
+                return MaskOverlay(outlining: removal)
+            }
+            return canMarkRemoval ? removing?.overlay : nil
+        }
         if tool == .detail { return showBlurMap ? .blurMap : nil }
+        if tool == .portrait { return showPortrait && !comparing && !showingOriginal ? .portrait : nil }
         guard showMask, tool == .masks, let item = selectedItem else { return nil }
         return MaskOverlay(item)
     }
@@ -1807,7 +1943,6 @@ final class MacEditorModel: ObservableObject {
         if overlay == nil, picture.detail == nil { scheduleDetail() }
     }
 
-    var hasFaces: Bool { masks.masks?.hasFaces ?? false }
 
     /// Whether the item can be adjusted (`MaskItem.isAvailable`).
     func isAvailable(_ item: MaskItem) -> Bool { item.isAvailable(in: masks.masks) }
@@ -1878,7 +2013,7 @@ final class MacEditorModel: ObservableObject {
     /// The brush painted with over the picture (docs/MASKS-PLAN.md M5 step 3): `drawnTarget`
     /// when it's a brush.
     var brushTarget: (layer: UUID, selection: UUID, brush: MaskBrush)? {
-        if tool == .remove {
+        if frameTool == .remove {
             guard canMarkRemoval, filling == nil, removeMarking == .brush, let d = removing else { return nil }
             return (d.id, d.brushID, d.brush)
         }
@@ -2045,7 +2180,7 @@ final class MacEditorModel: ObservableObject {
     /// The smart selection selected over the picture: the one being selected, while it's still
     /// `drawnTarget`.
     var selectTarget: (layer: UUID, selection: UUID, selected: MaskSelected)? {
-        if tool == .remove {
+        if frameTool == .remove {
             guard canMarkRemoval, filling == nil, removeMarking == .object, let d = removing else { return nil }
             return (d.id, d.id, d.selected)
         }
@@ -2265,8 +2400,8 @@ final class MacEditorModel: ObservableObject {
 
     // MARK: Remove
 
-    /// What the Remove tool is marking: while its tab is open on an editable photo, clicks and
-    /// strokes on the picture mark (no draw mode to enter or leave).
+    /// What the Remove tool is marking: while it's on, on an editable photo, with no removal
+    /// selected in its list, clicks and strokes on the picture mark.
     @Published private var removing: RemovalDraft? {
         didSet {
             guard removing != oldValue else { return }
@@ -2291,21 +2426,40 @@ final class MacEditorModel: ObservableObject {
     /// The removal being filled (a new one: its draft's id).
     var filling: UUID? { fills.filling }
 
-    /// Whether marking shows over the picture: not cropping, comparing or showing the original.
-    private var canMarkRemoval: Bool { removing != nil && !cropping && !comparing && !showingOriginal }
+    /// Whether marking shows over the picture: not comparing or showing the original.
+    private var canMarkRemoval: Bool { removing != nil && !comparing && !showingOriginal }
+
+    /// The removal selected in Remove's list: its area outlined over the picture, and marking
+    /// paused (what was marked dropped). Nil (＋) marks a new one.
+    @Published var selectedRemoval: UUID? {
+        didSet {
+            guard selectedRemoval != oldValue else { return }
+            if selectedRemoval != nil { endRemoving() } else if frameTool == .remove { beginRemoving() }
+            overlayChanged()
+        }
+    }
+
+    /// Each removal's share of the photo as its row shows it, by its area's file: read from its
+    /// pixels once.
+    private var removalCoverage: [MaskFile: String] = [:]
+    func coverageText(_ removal: Removal) -> String {
+        if let known = removalCoverage[removal.area] { return known }
+        let text = removal.coverageText
+        if !text.isEmpty { removalCoverage[removal.area] = text }
+        return text
+    }
 
     /// Whether anything's marked to remove.
     var hasMarked: Bool { !(removing?.isEmpty ?? true) }
 
-    /// The Remove tab opened (or the photo opened on it): marking, Object first where this Mac
-    /// can select.
+    /// Remove started, or ＋ in its list: marking, Object first where this Mac can select.
     private func beginRemoving() {
         guard removing == nil, phase == .ready, !readOnly else { return }
         removeMarking = canSmartSelect ? .object : .brush
         removing = RemovalDraft()
     }
 
-    /// Another tab: marking ends, what's marked and not removed dropped.
+    /// Remove ended, or a removal selected: marking ends, what's marked and not removed dropped.
     private func endRemoving() {
         guard removing != nil else { return }
         endStroke()
@@ -2361,7 +2515,10 @@ final class MacEditorModel: ObservableObject {
     func toggleShown(_ removal: Removal) { settings.toggleRemovalShown(id: removal.id) }
 
     /// The list's ✕.
-    func deleteRemoval(_ removal: Removal) { settings.deleteRemoval(id: removal.id) }
+    func deleteRemoval(_ removal: Removal) {
+        if selectedRemoval == removal.id { selectedRemoval = nil }
+        settings.deleteRemoval(id: removal.id)
+    }
 
     /// Fill Again: its area filled anew over the picture as it is now (the removals before it
     /// in), one undo step.
@@ -2504,9 +2661,11 @@ final class MacEditorModel: ObservableObject {
         if showsRange {
             // In the Refinery, the draft's ranges in the photo's half, on the picture as they get it.
             if refinery != nil { s = beforeStudio; s.colorStudio = studio.forPhoto }
-            // A range turned off too (the editor shows enabled ranges only).
-            if let id = selectedRange { s.colorStudio[range: id]?.isEnabled = true }
-            s.colorStudio.showing = selectedRange
+            // The photo's ranges or the mask's (shown inside it); a range turned off too (the
+            // editor shows enabled ranges only).
+            let path = editStudio
+            if let id = selectedRange { s[keyPath: path][range: id]?.isEnabled = true }
+            s[keyPath: path].showing = selectedRange
         }
         if cropping { s.crop = .full }
         return s
@@ -3004,6 +3163,8 @@ final class MacEditorModel: ObservableObject {
 
     func loadTheirs() {
         guard case .changed(_, let theirs, let theirsAuto) = conflict else { return }
+        // A tool on keeps their edit: its Cancel mustn't put back this one's part.
+        finishTool(keep: true)
         conflict = nil
         unsaved = false
         replaceEdit(Snapshot(settings: theirs, auto: theirsAuto), saves: false)

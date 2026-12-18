@@ -23,12 +23,12 @@ final class ExportMemoryProbeTests: XCTestCase {
             // Clarity, Sky twice, an inverted Sky with Texture, greenery with Highlights.
             var heavy = EditSettings.unedited(source)
             heavy[.person].exposure = 0.3
-            heavy[.skin] = .init(highlights: -0.4, warmth: 0.1)
+            heavy[.skin] = .init(highlights: -0.4, tint: 0.1)
             heavy.faceSkin = 0.4
             heavy[.subject] = .init(exposure: 0.2, clarity: 0.2)
             heavy[.background] = .init(exposure: -0.4, clarity: -0.3)
             heavy[.sky] = .init(exposure: -0.5, highlights: -0.3, saturation: 0.2)
-            heavy.layers.append(Mask(id: UUID(), mask: AutoMaskRef(.sky), adjustments: .init(warmth: 0.3)))
+            heavy.layers.append(Mask(id: UUID(), mask: AutoMaskRef(.sky), adjustments: .init(temperature: 0.3)))
             heavy.layers.append(Mask(id: UUID(), mask: AutoMaskRef(.sky), inverted: true, adjustments: .init(texture: 0.3)))
             heavy[.greenery] = .init(highlights: -0.3, saturation: 0.1)
             // Light: one Sky exposure.

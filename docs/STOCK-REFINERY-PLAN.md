@@ -554,6 +554,10 @@ also found copies of 5 in its subfolders: 40 renders. Each is rendered at half s
   without it.
 - **Masks keep the Shadows, Midtones and Highlights wheels and gain Offset**, with the sliders:
   the same wheels page as the whole frame's Color tool.
+- **Moved to docs/PORTRAIT-PLAN.md (owner, Dec 17).** The colour tools in masks are built
+  there (its milestone 2), as Ranges and Wheels tabs at the bottom of every mask, after one
+  slider set shared by every mask. The People mask's person and skin move to a new Portrait
+  tool.
 
 ### Film tone: what's built (Dec 16, 2026)
 

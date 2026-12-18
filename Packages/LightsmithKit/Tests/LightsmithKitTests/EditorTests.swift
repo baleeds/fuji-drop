@@ -368,8 +368,8 @@ final class EditRendererTests: XCTestCase {
         // Every coded value except the version, base exposure, Local shares and the Clarity and
         // blend flags (not a tool's), set away from its default through the JSON keys.
         var json = try XCTUnwrap(JSONSerialization.jsonObject(with: s.encoded()) as? [String: Any])
-        let region: [String: Any] = ["exposure": 0.5, "highlights": -0.3, "contrast": 0.2, "dehaze": 0.1, "warmth": 0.1, "saturation": 0.1,
-                                     "hue": 0.1, "texture": 0.1, "clarity": 0.1, "sharpening": 0.1]
+        let region: [String: Any] = ["exposure": 0.5, "highlights": -0.3, "shadows": 0.2, "contrast": 0.2, "dehaze": 0.1, "saturation": 0.1,
+                                     "temperature": 0.1, "tint": 0.1, "texture": 0.1, "clarity": 0.1, "sharpening": 0.1]
         let skip: Set = ["version", "baseExposure", "shadowsLocal", "highlightsLocal", "unsharpClarity", "linearMaskBlend"]
         for (key, value) in json where !skip.contains(key) {
             switch value {
@@ -473,7 +473,6 @@ final class EditRendererTests: XCTestCase {
     func testDrawnMaskHighlights() throws {
         for region in [MaskRegion.linearGradient, .radialGradient, .brush, .selected] {
             XCTAssertTrue(region.sliders.contains(.highlights), "\(region)")
-            XCTAssertNotNil(region.highlightsTuning, "\(region)")
         }
         var s = EditSettings()
         let id = s.addMaskItem(.brush)
@@ -492,8 +491,8 @@ final class EditRendererTests: XCTestCase {
         XCTAssertLessThan(pulled(knee * 4), knee * 4 * 0.6, "the bright end down")
     }
 
-    /// Version 25: a mask's own mixer and wheels: on every region but the Person, kept only when
-    /// used, saved as 25 only then, read back, and enough to make a layer active.
+    /// Version 25: a mask's own wheels: on every region but the Person, kept only when used, saved
+    /// as 25 only then, read back, and enough to make a layer active. Its old mixer is dropped.
     func testMaskColorTools() throws {
         XCTAssertFalse(MaskRegion.person.hasColorTools, "People's colour is its Skin's")
         XCTAssertTrue(MaskRegion.skin.hasColorTools)
@@ -507,25 +506,34 @@ final class EditRendererTests: XCTestCase {
         var a = EditSettings.MaskAdjustments()
         a.colorGrading.balance = 0.4
         XCTAssertTrue(a.isIdentity, "Balance alone changes nothing")
-        a.colorMixer[.red] = .init(hue: 0.3, saturation: -0.2)
+        a.colorGrading.midtones = .init(hue: 30, saturation: 0.2)
         XCTAssertFalse(a.isIdentity)
-        a.colorMixer[.red] = .init()
-        XCTAssertNil(a.mixer, "an untouched mixer isn't kept")
+        a.colorGrading = ColorGrading()
+        XCTAssertNil(a.grading, "untouched wheels aren't kept")
 
-        s[layer: id].colorMixer[.red] = .init(hue: 0.3, saturation: -0.2)
         s[layer: id].colorGrading.shadows = .init(hue: 200, saturation: 0.3)
         XCTAssertEqual(s.forStorage.version, 25)
         let back = try XCTUnwrap(EditSettings.decode(s.encoded()))
-        XCTAssertEqual(back[layer: id].colorMixer[.red].hue, 0.3)
         XCTAssertEqual(back[layer: id].colorGrading.shadows.saturation, 0.3)
+
+        // An older edit's mask mixer opens without it.
+        var json = try XCTUnwrap(JSONSerialization.jsonObject(with: s.encoded()) as? [String: Any])
+        var layers = try XCTUnwrap(json["layers"] as? [[String: Any]])
+        var adjustments = try XCTUnwrap(layers[0]["adjustments"] as? [String: Any])
+        adjustments["mixer"] = ["channels": ["red": ["hue": 0.3]]]
+        layers[0]["adjustments"] = adjustments
+        json["layers"] = layers
+        let mixed = try XCTUnwrap(EditSettings.decode(JSONSerialization.data(withJSONObject: json)))
+        XCTAssertEqual(mixed, back, "the mixer dropped")
+        XCTAssertFalse(String(decoding: try mixed.encoded(), as: UTF8.self).contains("mixer"))
 
         // Only the mask's: the whole frame's are untouched.
         XCTAssertTrue(back.colorGrading.isIdentity)
 
-        // A layer with only its mixer set is active (rendered, its masks measured).
+        // A layer with only its wheels set is active (rendered, its masks measured).
         var only = EditSettings()
         let lone = only.addMaskItem(.brush)
-        only[layer: lone].colorMixer[.orange] = .init(saturation: -0.3)
+        only[layer: lone].colorGrading.highlights = .init(hue: 60, saturation: 0.2)
         XCTAssertEqual(only.forStorage.version, 25)
         XCTAssertTrue(try XCTUnwrap(only.layers.first { $0.id == lone }).isActive)
     }
@@ -724,7 +732,7 @@ final class PeopleTests: XCTestCase {
     func testPeopleSettingsRoundTripAndNoPeopleIsHarmless() throws {
         var s = EditSettings()
         s[.person].exposure = 0.5
-        s[.skin].hue = -0.3
+        s[.skin].saturation = -0.3
         XCTAssertEqual(EditSettings.decode(try s.encoded()), s)
         XCTAssertTrue(s.usesPeople)
         // A grey DNG has no people: the People sliders change nothing.
@@ -805,12 +813,12 @@ final class SkinSmoothingTests: XCTestCase {
 
     /// Version 26: Skin's Uniformity, on Skin only, saved as 26 only when used, and read back.
     func testUniformityStored() throws {
-        XCTAssertEqual(MaskRegion.skin.sliders, [.highlights, .uniformity, .warmth, .hue, .saturation])
+        XCTAssertEqual(MaskRegion.skin.sliders, [.highlights, .uniformity, .temperature, .tint, .saturation])
         XCTAssertFalse(MaskRegion.allCases.contains { $0 != .skin && $0.sliders.contains(.uniformity) })
         XCTAssertFalse(MaskRegion.brush.sliders.contains(.uniformity))
         var s = EditSettings()
         let id = s.addMaskItem(.skin)
-        s[layer: id].warmth = 0.2
+        s[layer: id].saturation = 0.2
         XCTAssertLessThan(s.forStorage.version, 26, "without it, as before")
         s[layer: id].uniformity = 0.6
         XCTAssertEqual(s.forStorage.version, 26)

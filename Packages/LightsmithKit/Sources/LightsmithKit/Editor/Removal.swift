@@ -27,6 +27,14 @@ public struct Removal: Codable, Equatable, Sendable, Identifiable {
         (self.id, self.kind, self.area, self.patch, self.shown) = (id, kind, area, patch, shown)
     }
 
+    /// Its share of the photo, from its area's pixels; nil while they aren't here.
+    public var coverage: Double? {
+        DrawnMasks.shared.plane(area).flatMap { $0.depth == .uint8 ? $0.share : nil }
+    }
+
+    /// Its share as the list shows it ("<1%", "12%"), or "" while its pixels aren't here.
+    public var coverageText: String { coverage.map { EditMasks.percent($0) } ?? "" }
+
     /// Whether it changes the picture: shown and filled.
     public var renders: Bool { shown && patch != nil }
 

@@ -5,7 +5,8 @@ import UIKit
 import UniformTypeIdentifiers
 
 /// Full-screen editor for a saved photo: the picture with Auto floating on it, a vectorscope and
-/// luma waveform, and the Stock / Light / Color / Masks / Detail / Crop tools. Every change saves
+/// luma waveform, the Light / Color / Portrait / Masks / Stock / Detail tabs, and Crop and Remove
+/// from Tools. Every change saves
 /// itself to the variant in the Lightsmith Library (the RAW stays the original).
 struct EditorView: View {
     @StateObject private var model: EditorModel
@@ -70,10 +71,10 @@ struct EditorView: View {
             ContentUnavailableView("Can't edit this photo", systemImage: "exclamationmark.triangle", description: Text(reason))
         case .ready:
             GeometryReader { geo in
-                // Draw mode: the picture and the draw bar alone (one canvas either way, so the
-                // picture keeps its zoom going in and out).
+                // Draw mode (a mask's part drawn, Crop, Remove): the picture and the draw bar alone
+                // (one canvas either way, so the picture keeps its zoom going in and out).
                 let drawing = model.inDrawMode
-                let scopes = scopeView != .off && model.tool != .crop && !drawing
+                let scopes = scopeView != .off && !drawing
                 VStack(spacing: 0) {
                     EditorCanvas(model: model, actions: actions)
                         .frame(maxWidth: .infinity)
@@ -106,7 +107,7 @@ struct EditorView: View {
                             }
                     }
                 }
-                // Measured only while they show (not with them off, in crop, or drawing).
+                // Measured only while they show (not with them off, or in draw mode).
                 .onChange(of: scopes, initial: true) { model.measuresScopes = scopes }
             }
             .overlay(alignment: .top) {
@@ -200,6 +201,7 @@ struct EditorView: View {
                         .disabled(model.timingRenders)
                     Button("Time Paste Reading", systemImage: "stopwatch") { model.timePasteReading() }
                         .disabled(model.timingRenders)
+                    Toggle("Section Tabs", systemImage: "rectangle.split.3x1", isOn: $model.sectionTabs)
                     Picker("Zoomed Preview", systemImage: "plus.magnifyingglass", selection: $model.zoomedPreview) {
                         ForEach(EditorModel.ZoomedPreview.allCases) { Text($0.title).tag($0) }
                     }
@@ -235,7 +237,7 @@ private struct EditorCanvas: View {
     var body: some View {
         GeometryReader { geo in
             if let image = model.preview {
-                if model.tool == .crop {
+                if model.cropping {
                     let fitted = fit(image.size, in: geo.size)
                     ZStack {
                         Image(uiImage: image)
@@ -429,33 +431,72 @@ private struct DrawnOverlay: View, DrawnOverPicture {
 
 // MARK: Tools
 
-/// The tools, as icons; the selected one in the accent colour, and a dot on any whose
-/// values the edit changes. A divider before those that change what's in the frame.
+/// The tabs, as icons (Portrait only when the photo has people); the selected one in the accent
+/// colour, and a dot on any whose values the edit changes. After a divider, Tools: a sheet with
+/// Crop and Remove (a dot when the edit uses either).
 private struct ToolBar: View {
     @ObservedObject var model: EditorModel
+    @State private var showingTools = false
 
     var body: some View {
         HStack(spacing: 0) {
-            ForEach(EditorModel.Tool.allCases) { tool in
-                if tool.startsFrameTools { Divider().frame(height: 22) }
-                let selected = model.tool == tool
-                let adjusted = model.adjustedTools.contains(tool)
-                Button { model.tool = tool } label: {
-                    Image(systemName: tool.systemImage)
-                        .font(.system(size: 20))
-                        .frame(height: 24)
-                        .editedDot(adjusted, x: 7, y: -2)
-                    .foregroundStyle(selected ? Color.accentColor : Color.white.opacity(0.85))
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel(tool.rawValue)
-                .accessibilityValue(adjusted ? "Edited" : "")
-                .accessibilityAddTraits(selected ? .isSelected : [])
+            // Portrait stays while it's the tab shown, so it doesn't go from under the finger.
+            ForEach(EditorModel.Tool.panels.filter { $0 != .portrait || model.showsPortrait || model.tool == .portrait }) { tool in
+                icon(tool.systemImage, label: tool.rawValue, selected: model.tool == tool,
+                     adjusted: model.adjustedTools.contains(tool)) { model.tool = tool }
             }
+            Divider().frame(height: 22)
+            icon("wrench.and.screwdriver", label: "Tools", selected: false,
+                 adjusted: EditorModel.Tool.modes.contains(where: model.adjustedTools.contains)) { showingTools = true }
+                .accessibilityHint("Crop or Remove")
         }
         .padding(.horizontal, 8)
+        .animation(.easeInOut(duration: 0.2), value: model.showsPortrait)
+        .sheet(isPresented: $showingTools) { ToolsSheet(model: model) }
+    }
+
+    private func icon(_ systemImage: String, label: String, selected: Bool, adjusted: Bool,
+                      action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Image(systemName: systemImage)
+                .font(.system(size: 20))
+                .frame(height: 24)
+                .editedDot(adjusted, x: 7, y: -2)
+                .foregroundStyle(selected ? Color.accentColor : Color.white.opacity(0.85))
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(label)
+        .accessibilityValue(adjusted ? "Edited" : "")
+        .accessibilityAddTraits(selected ? .isSelected : [])
+    }
+}
+
+/// Tools (docs/PORTRAIT-PLAN.md › Crop and Remove as tool modes): a short sheet with the tool
+/// modes, a dot on one the edit uses. Picking one starts it in draw mode; its Done or Cancel
+/// comes back to the tab.
+private struct ToolsSheet: View {
+    @ObservedObject var model: EditorModel
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        NavigationStack {
+            List(EditorModel.Tool.modes) { tool in
+                Button {
+                    dismiss()
+                    model.startTool(tool)
+                } label: {
+                    Label(tool.rawValue, systemImage: tool.systemImage)
+                        .editedDot(model.adjustedTools.contains(tool))
+                        .foregroundStyle(.primary)
+                }
+                .disabled(tool == .remove && model.readOnly)
+            }
+            .navigationTitle("Tools")
+            .navigationBarTitleDisplayMode(.inline)
+        }
+        .presentationDetents([.height(220)])
     }
 }
 
@@ -509,10 +550,11 @@ private struct ToolPanel: View {
                     MaskControls(model: model)
                 case .detail:
                     DetailControls(model: model)
-                case .crop:
-                    CropControls(model: model)
-                case .remove:
-                    RemoveControls(model: model)
+                case .portrait:
+                    PortraitControls(model: model)
+                case .crop, .remove:
+                    // Tool modes: their controls are the draw bar's (`DrawBar`).
+                    EmptyView()
                 }
                 // Not while the masks are being found: there's nothing to reset yet.
                 if !(model.tool == .masks && model.masks.isFinding) {
@@ -881,54 +923,6 @@ private struct ColorControls: View {
     }
 }
 
-/// The colour mixer (`ColorMixer`): a swatch for each of the eight colours (a dot on those
-/// changed), and the selected one's Hue, Saturation and Luminance. A mask's (the whole frame's
-/// old mixer is gone).
-private struct MixerControls: View {
-    @ObservedObject var model: EditorModel
-    @Binding var mixer: ColorMixer
-
-    var body: some View {
-        let selected = model.mixerColor
-        HStack(spacing: 0) {
-            ForEach(MixerColor.allCases) { color in
-                Button {
-                    if color != model.mixerColor { Haptics.selection() }
-                    model.mixerColor = color
-                } label: {
-                    Circle()
-                        .fill(color.swatch)
-                        .frame(width: 26, height: 26)
-                        .padding(4)
-                        .overlay {
-                            if selected == color { Circle().strokeBorder(Color.primary, lineWidth: 2) }
-                        }
-                        .editedDot(!mixer[color].isIdentity, x: 0, y: 0)
-                        .frame(maxWidth: .infinity)
-                        .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel(color.name)
-                .accessibilityAddTraits(selected == color ? .isSelected : [])
-            }
-        }
-        .padding(.vertical, 6)
-        .fadesWhileSliding()
-        SectionHeader(selected.name)
-        EditSlider("Hue", value: $mixer[selected].hue, model: model, display: { v in
-            let n = Int((v * 100).rounded())
-            return n == 0 ? "0" : String(format: "%+d %@", n, (v < 0 ? selected.previous : selected.next).name.lowercased())
-        })
-        EditSlider("Saturation", value: $mixer[selected].saturation, model: model, track: .saturation)
-        EditSlider("Luminance", value: $mixer[selected].luminance, model: model)
-    }
-}
-
-extension MixerColor {
-    /// The colour as its swatch shows it.
-    var swatch: Color { Color(hue: hue / 360, saturation: 0.8, brightness: 0.9) }
-}
-
 /// The colour wheels (`ColorGrading`): Offset (the whole frame's only, `ColorStudio.master`),
 /// Shadows, Midtones and Highlights side by side, each a close-up of the wheel round its tint
 /// (`ColorWheel`); then the selected wheel's Hue, Saturation and Luminance as sliders, for a fine
@@ -972,22 +966,26 @@ private struct WheelControls: View {
     }
 }
 
-/// The colour editor's ranges (`ColorStudio`): a chip for each, Add and the dropper; then the
+/// The colour editor's ranges (`ColorStudio`; the photo's, or a mask's: `EditorModel.studio`): a
+/// chip for each, Add and the dropper; then the
 /// selected range's Selection strip, as a mask's (which colours it takes: closed, a summary, the
 /// eye that shows the range alone, and Edit; open, the hue strip, Width and Falloff), and under it
 /// what it does to them.
 private struct RangeControls: View {
     @ObservedObject var model: EditorModel
 
-    private var ranges: [ColorRange] { model.settings.colorStudio.ranges }
-
-    private var range: Binding<ColorRange>? {
-        guard let id = model.selectedRange, let current = model.settings.colorStudio[range: id] else { return nil }
-        return Binding(get: { model.settings.colorStudio[range: id] ?? current },
-                       set: { model.settings.colorStudio[range: id] = $0 })
+    /// The selected range, bound through `path` (`EditorModel.editStudio`).
+    private func range(_ path: WritableKeyPath<EditSettings, ColorStudio>) -> Binding<ColorRange>? {
+        guard let id = model.selectedRange, let current = model.settings[keyPath: path][range: id] else { return nil }
+        return Binding(get: { model.settings[keyPath: path][range: id] ?? current },
+                       set: { model.settings[keyPath: path][range: id] = $0 })
     }
 
     var body: some View {
+        // Whose ranges (the photo's or the mask's), worked out once.
+        let path = model.editStudio
+        let ranges = model.settings[keyPath: path].ranges
+        let range = range(path)
         SectionHeader("Ranges", first: true)
         ChipRow(scrolls: true) {
             Button {
@@ -1014,7 +1012,7 @@ private struct RangeControls: View {
                     Button("Duplicate", systemImage: "plus.square.on.square") { model.duplicateRange(r.id) }
                         .disabled(ranges.count >= ColorStudio.maxRanges)
                     Button(r.isEnabled ? "Turn Off" : "Turn On", systemImage: r.isEnabled ? "circle.slash" : "circle") {
-                        model.settings.colorStudio[range: r.id]?.isEnabled.toggle()
+                        model.settings[keyPath: path][range: r.id]?.isEnabled.toggle()
                     }
                     Button("Delete", systemImage: "trash", role: .destructive) { model.deleteRange(r.id) }
                 }
@@ -1071,9 +1069,9 @@ private struct RangeControls: View {
             })
             EditSlider("Saturation", value: range.saturation, model: model, track: .saturation)
             EditSlider("Lightness", value: range.lightness, model: model)
-            // Skin is evened by the Skin mask's Uniformity (as on the Mac).
+            // Skin is evened by Portrait's Skin Uniformity (as on the Mac).
             if v.name == ColorRange.Preset.skin.name, max(v.hueUniformity, v.saturationUniformity, v.lightnessUniformity) <= 0.001 {
-                Caption("To even skin, use Uniformity in the Skin mask: it evens each person's skin toward their own tone and keeps its texture.")
+                Caption("To even skin, use Uniformity in Portrait's Skin: it evens each person's skin toward their own tone and keeps its texture.")
             } else {
                 SectionHeader("Uniformity")
                 EditSlider("Hue", value: range.hueUniformity, range: SliderRange.unit, model: model)
@@ -1808,19 +1806,19 @@ private struct EffectsControls: View {
     }
 }
 
-/// Local adjustments inside masks (docs/MASKS-PLAN.md M3): a chip for each of the edit's mask
-/// items, in the Masks tool's fixed order (`MaskRegion.toolOrder`; People: the person, their skin and Face Enhance; a mask
-/// inverted; one named), then + for a mask found in the photo. The selected item's ⋯ renames,
-/// inverts, duplicates, regenerates or deletes it. Scene masks leave people out, so brightening a
-/// sky doesn't brighten the person in front of it. Each mask shows the sliders that suit it
-/// (`MaskRegion.sliders`).
+/// Local adjustments inside masks (docs/MASKS-PLAN.md M3): a chip for each of the edit's masks in
+/// the order they were added (not Portrait's person and skin, `listedMaskItems`), then + for a
+/// mask found in the photo or drawn. The selected mask's ⋯ renames, inverts, duplicates or deletes
+/// it. Scene masks leave people out, so brightening a sky doesn't brighten the person in front of
+/// it. Under its Selection strip, its sections as tabs (docs/PORTRAIT-PLAN.md, one slider set for
+/// every mask), a dot on those changed, one shown at a time: Light, Color, Detail, Color Tools.
 private struct MaskControls: View {
     @ObservedObject var model: EditorModel
     @State private var renaming: MaskItem?
     @State private var newName = ""
 
     var body: some View {
-        let items = model.settings.maskItems
+        let items = model.settings.listedMaskItems
         let selected = model.selectedItem
         ChipRow(scrolls: true) {
             ForEach(items) { item in
@@ -1869,26 +1867,32 @@ private struct MaskControls: View {
                 SelectionStrip(model: model, item: selected, regions: model.addableRegions)
                     .padding(.vertical, 4)
             }
-            Group {
-                ForEach(selected.layers) { layer in
-                    MaskSliders(model: model, layer: layer)
+            let layer = selected.main, region = layer.region
+            let sliderSections = region.sliderSections, adjustments = model.settings[layer: layer.id]
+            let sections = EditorModel.maskSections(of: region), shown = model.shownMaskSection(of: sections)
+            let sliders = { (title: String) in sliderSections.first { $0.title == title }?.sliders }
+            if !model.sectionTabs {
+                // Every section under its header (the ⋯ menu's Section Tabs off).
+                ForEach(sections, id: \.self) { section in
+                    SectionHeader(section)
+                    MaskSectionControls(model: model, layer: layer, sliders: sliders(section))
+                        .disabled(!model.isAvailable(selected))
                 }
-                if selected.isPeople, model.hasFaces || model.settings.usesFaces {
-                    SectionHeader("Face")
-                    EditSlider("Smooth Skin", value: $model.settings.faceSkin, range: SliderRange.unit, model: model, display: wholePercent)
-                    EditSlider("Brow Shadow", value: $model.settings.faceBrowShadow, range: SliderRange.unit, model: model, display: wholePercent)
-                    EditSlider("Under Eyes", value: $model.settings.faceUnderEyes, range: SliderRange.unit, model: model, display: wholePercent)
-                    EditSlider("Eyes", value: $model.settings.faceEyes, range: SliderRange.unit, model: model, display: wholePercent)
-                    EditSlider("Teeth", value: $model.settings.faceTeeth, range: SliderRange.unit, model: model, display: wholePercent)
-                    EditSlider("Lips", value: $model.settings.faceLips, range: SliderRange.unit, model: model, display: wholePercent)
-                    EditSlider("Hair", value: $model.settings.faceHair, range: SliderRange.unit, model: model, display: wholePercent)
-                }
-                // Lens Blur at the bottom of every mask.
-                ForEach(selected.layers) { layer in
-                    MaskSliders(model: model, layer: layer, lens: true)
+            } else {
+            TabBar {
+                ForEach(sections, id: \.self) { section in
+                    // Its dot: its sliders moved, or Color Tools' ranges or wheels set.
+                    let dot = sliders(section).map(adjustments.uses) ?? MaskColorPage.allCases.contains { $0.isAdjusted(adjustments) }
+                    PageTab(title: section, selected: section == shown, dot: dot) {
+                        if section != shown { Haptics.selection() }
+                        model.maskSection = section
+                    }
                 }
             }
-            .disabled(!model.isAvailable(selected))
+            .padding(.top, 4)
+            MaskSectionControls(model: model, layer: layer, sliders: sliders(shown))
+                .disabled(!model.isAvailable(selected))
+            }
         }
     }
 
@@ -1912,18 +1916,9 @@ private struct MaskControls: View {
             newName = item.main.name ?? ""
             renaming = item
         }
-        if !item.isPeople {
-            Button(item.main.inverted ? "Don't Invert" : "Invert", systemImage: "circle.lefthalf.filled") { model.invertMask(item) }
-            Button("Duplicate", systemImage: "plus.square.on.square") { model.duplicateMask(item) }
-        }
-        // People's here (it has no parts); the others' on their found parts (`SelectionStrip`).
-        if item.isPeople {
-            Button { model.regenerateMasks(item.groups) } label: {
-                Label("Regenerate Mask", systemImage: "arrow.triangle.2.circlepath")
-                Text("For every variant of this photo")
-            }
-            .disabled(!model.canRegenerateMasks)
-        }
+        Button(item.main.inverted ? "Don't Invert" : "Invert", systemImage: "circle.lefthalf.filled") { model.invertMask(item) }
+        Button("Duplicate", systemImage: "plus.square.on.square") { model.duplicateMask(item) }
+        // Regenerate is on its found parts (`SelectionStrip`).
         Divider()
         // Red, as a destructive action is, not the chip's accent (which a menu's icons take).
         Button("Delete", systemImage: "trash", role: .destructive) { model.deleteMask(item) }
@@ -1947,15 +1942,18 @@ private struct MaskControls: View {
 }
 
 /// Draw mode's bar (docs/MASKS-PLAN.md, The phone), at the bottom in place of the panel and
-/// tools: what's being drawn and the eye, its controls (a radial gradient's Feather), how to
-/// draw it, Cancel (back to the edit as it was) and Done.
+/// tools: Crop's or Remove's controls while one's on (`CropBar`, `RemoveBar`); else the mask's
+/// part being drawn and the eye, its controls (a radial gradient's Feather), how to draw it,
+/// Cancel (back to the edit as it was) and Done.
 private struct DrawBar: View {
     @ObservedObject var model: EditorModel
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
-            if model.removing != nil {
-                RemoveDrawControls(model: model)
+            if model.cropping {
+                CropBar(model: model)
+            } else if model.frameTool == .remove {
+                RemoveBar(model: model)
             } else if let drawing = model.drawing, let part = model.drawnSelection {
                 HStack(spacing: 8) {
                     Image(systemName: part.region.systemImage).foregroundStyle(.secondary)
@@ -2046,7 +2044,7 @@ private struct RemoveDrawControls: View {
                 .buttonStyle(.borderedProminent)
                 .tint(.red)
                 .disabled(!model.hasMarked || busy)
-            Button("Done") { model.doneRemoving() }
+            Button("Done") { model.finishTool(keep: true) }
                 .buttonStyle(.bordered)
         }
         .fadesWhileSliding()
@@ -2071,44 +2069,62 @@ private struct RemoveDrawControls: View {
     }
 }
 
-/// Remove's panel (docs/REMOVE-PLAN.md): Remove Something (draw mode again), then the removals,
-/// each with its eye (shown or not, to compare), Fill Again and ✕.
-private struct RemoveControls: View {
+/// Remove in draw mode (docs/PORTRAIT-PLAN.md › Crop and Remove as tool modes): the removals as
+/// chips across the top, ＋ first (marking a new one); under them, marking's controls
+/// (`RemoveDrawControls`), or with a removal selected (its area outlined on the picture), its
+/// eye (shown or not, to compare), Fill Again, Delete and Done.
+private struct RemoveBar: View {
     @ObservedObject var model: EditorModel
 
     var body: some View {
-        Button {
-            model.beginRemoving()
-        } label: {
-            Label("Remove Something", systemImage: "eraser").frame(maxWidth: .infinity)
-        }
-        .buttonStyle(.borderedProminent)
-        .disabled(model.readOnly)
-        .padding(.top, 8)
-        SectionHeader("Removals")
         let removals = model.settings.removals
-        if removals.isEmpty {
-            Caption("None yet.")
-        } else {
-            ForEach(Array(removals.enumerated()), id: \.element.id) { index, removal in
-                HStack(spacing: 6) {
-                    IconButton(removal.shown ? "eye.fill" : "eye", on: removal.shown,
-                               label: removal.shown ? "Hide" : "Show") { model.toggleShown(removal) }
-                    Text("\(removal.kind.title) \(index + 1)")
-                        .foregroundStyle(removal.shown ? .primary : .secondary)
-                    Spacer(minLength: 4)
-                    if model.filling == removal.id {
-                        ProgressView().controlSize(.small)
-                    } else {
-                        Button("Fill Again") { model.fillAgain(removal) }
-                            .buttonStyle(.bordered)
-                            .controlSize(.small)
-                            .disabled(model.filling != nil || model.measuringRemovalMasks || model.readOnly)
-                    }
-                    IconButton("xmark", label: "Delete") { model.deleteRemoval(removal) }
-                        .disabled(model.readOnly)
-                }
+        ChipRow(scrolls: true) {
+            Button {
+                if model.selectedRemoval != nil { Haptics.selection() }
+                model.selectedRemoval = nil
+            } label: {
+                Label("New", systemImage: "plus")
             }
+            .chipStyle(selected: model.selectedRemoval == nil)
+            .accessibilityHint("Marks something new to remove")
+            ForEach(Array(removals.enumerated()), id: \.element.id) { index, removal in
+                Button {
+                    if model.selectedRemoval != removal.id { Haptics.selection() }
+                    model.selectedRemoval = removal.id
+                } label: {
+                    HStack(spacing: 5) {
+                        if model.filling == removal.id { ProgressView().controlSize(.mini) }
+                        Label("\(removal.kind.title) \(index + 1)", systemImage: removal.kind.systemImage)
+                        if !removal.shown { Image(systemName: "eye.slash").font(.caption).accessibilityLabel("Hidden") }
+                    }
+                }
+                .chipStyle(selected: model.selectedRemoval == removal.id)
+            }
+        }
+        if let removal = removals.first(where: { $0.id == model.selectedRemoval }) {
+            Caption("Its area is outlined on the picture. To change it, delete it and mark it again.")
+                .fadesWhileSliding()
+            HStack(spacing: 10) {
+                IconButton(removal.shown ? "eye.fill" : "eye.slash", on: removal.shown,
+                           label: removal.shown ? "Hide" : "Show") { model.toggleShown(removal) }
+                if model.filling == removal.id {
+                    ProgressView().controlSize(.small)
+                } else {
+                    Button("Fill Again") { model.fillAgain(removal) }
+                        .buttonStyle(.bordered)
+                        .disabled(model.filling != nil || model.measuringRemovalMasks || model.readOnly)
+                }
+                Button("Delete", role: .destructive) { model.deleteRemoval(removal) }
+                    .buttonStyle(.bordered)
+                    .tint(.red)
+                    .disabled(model.readOnly)
+                Spacer(minLength: 0)
+                Button("Done") { model.finishTool(keep: true) }
+                    .buttonStyle(.bordered)
+            }
+            .fadesWhileSliding()
+        } else {
+            RemoveDrawControls(model: model)
         }
     }
 }
@@ -2324,9 +2340,8 @@ private struct RegionButtons: View {
 /// one line summing up what it's made of ("Sky − Person", a dot when a part's edge is changed),
 /// the eye that shows it on the picture, and Edit. Open (`EditorModel.selectionOpen`, the mask
 /// shown meanwhile): its parts, its own first then each one added or subtracted, the tapped one
-/// with its controls under it, then Add and Subtract (masks found in this photo, gradients). People
-/// shows the person's edge only. A gradient's or brush's Draw, and an object's Select Again, open
-/// draw mode.
+/// with its controls under it, then Add and Subtract (masks found in this photo, gradients). A
+/// gradient's or brush's Draw, and an object's Select Again, open draw mode.
 private struct SelectionStrip: View {
     @ObservedObject var model: EditorModel
     let item: MaskItem
@@ -2362,30 +2377,26 @@ private struct SelectionStrip: View {
     }
 
     @ViewBuilder private var parts: some View {
-        if item.isPeople {
-            controls(item.main.selections[0])
-        } else {
-            let selections = item.main.selections
-            let picked = model.edgeSelection(of: item)
-            ForEach(selections) { selection in
-                part(selection, first: selection.id == selections[0].id, picked: selection.id == picked.id,
-                     combined: selections.count > 1)
-            }
-            if !model.readOnly {
-                HStack(spacing: 8) {
-                    ForEach([MaskSelection.Mode.add, .subtract], id: \.self) { mode in
-                        Menu {
-                            AddRegionItems(regions: regions) { model.addSelection($0, mode: mode, to: item) }
-                        } label: {
-                            Label(mode.title, systemImage: mode == .add ? "plus" : "minus")
-                        }
-                        .chipStyle(selected: false)
+        let selections = item.main.selections
+        let picked = model.edgeSelection(of: item)
+        ForEach(selections) { selection in
+            part(selection, first: selection.id == selections[0].id, picked: selection.id == picked.id,
+                 combined: selections.count > 1)
+        }
+        if !model.readOnly {
+            HStack(spacing: 8) {
+                ForEach([MaskSelection.Mode.add, .subtract], id: \.self) { mode in
+                    Menu {
+                        AddRegionItems(regions: regions) { model.addSelection($0, mode: mode, to: item) }
+                    } label: {
+                        Label(mode.title, systemImage: mode == .add ? "plus" : "minus")
                     }
-                    Spacer(minLength: 0)
+                    .chipStyle(selected: false)
                 }
-                .padding(.top, 2)
-                .fadesWhileSliding()
+                Spacer(minLength: 0)
             }
+            .padding(.top, 2)
+            .fadesWhileSliding()
         }
     }
 
@@ -2461,116 +2472,136 @@ private struct SelectionStrip: View {
             .fadesWhileSliding()
     }
 
-    /// What it's made of, in a line: "Sky − Person"; People: the person's share, skin and faces.
-    private var summary: String {
-        if item.isPeople { return model.masks.masks?.summary(of: item) ?? item.title }
-        return item.selectionSummary
-    }
+    /// What it's made of, in a line: "Sky − Person".
+    private var summary: String { item.selectionSummary }
 
     private static var edgeDot: some View {
         Circle().fill(Color.yellow).frame(width: 6, height: 6).accessibilityLabel("Edge changed")
     }
 }
 
-/// One layer's sliders, in its region's sections (`MaskRegion.sliderSections`, shared by both
-/// editors), then its own mixer and wheels (`MaskRegion.hasColorTools`) under a Color Tools
-/// disclosure (a dot when either has edits): opened, tabs for the two, one always shown.
-private struct MaskSliders: View {
+/// The selected mask's section shown: its sliders (a section of `MaskRegion.sliderSections`,
+/// shared by both editors), or (nil) Color Tools: tabs for its own ranges (the colour editor's,
+/// inside the mask, `RangeControls`) and its wheels with Offset (a dot on those with edits).
+private struct MaskSectionControls: View {
     @ObservedObject var model: EditorModel
     let layer: Mask
-    /// Its Lens section alone (true), shown last of all, under the Color Tools and People's
-    /// Face; or everything else (false).
-    var lens = false
-    private var region: MaskRegion { layer.region }
-    /// Whether Color Tools is open, and which of its pages shows.
-    @State private var colorToolsOpen = false
-    @State private var colorPage = MaskColorPage.mixer
+    let sliders: [MaskSlider]?
 
     var body: some View {
-        ForEach(region.sliderSections.filter { $0.sliders.contains(.lensBlur) == lens }, id: \.title) { section in
-            SectionHeader(section.title)
-            ForEach(section.sliders, id: \.self, content: slider)
-        }
-        if !lens, region.hasColorTools {
+        if let sliders {
+            Spacer().frame(height: 6)
+            ForEach(sliders, id: \.self) { kind in
+                MaskSliderRow(model: model, kind: kind, region: layer.region, value: $model.settings[layer: layer.id][dynamicMember: kind.keyPath])
+            }
+        } else {
             let adjustments = $model.settings[layer: layer.id]
-            let edited: (MaskColorPage) -> Bool = {
-                $0 == .mixer ? adjustments.wrappedValue.mixer != nil : adjustments.wrappedValue.grading != nil
-            }
-            Button {
-                Haptics.selection()
-                withAnimation(.easeOut(duration: 0.2)) { colorToolsOpen.toggle() }
-            } label: {
-                HStack(spacing: 6) {
-                    Image(systemName: "chevron.right")
-                        .font(.system(size: 11, weight: .bold))
-                        .rotationEffect(.degrees(colorToolsOpen ? 90 : 0))
-                    Text("COLOR TOOLS").font(.caption.weight(.semibold)).tracking(0.8)
-                    if !colorToolsOpen, MaskColorPage.allCases.contains(where: edited) {
-                        Circle().fill(Color.accentColor).frame(width: 6, height: 6)
+            TabBar {
+                ForEach(MaskColorPage.allCases) { page in
+                    PageTab(title: page.rawValue, selected: model.maskColorPage == page, dot: page.isAdjusted(adjustments.wrappedValue)) {
+                        if page != model.maskColorPage { Haptics.selection() }
+                        model.maskColorPage = page
                     }
-                    Spacer()
                 }
-                .foregroundStyle(.secondary)
-                .frame(minHeight: 36)
-                .contentShape(Rectangle())
             }
-            .buttonStyle(.plain)
             .padding(.top, 8)
-            .accessibilityLabel("Color Tools")
-            .accessibilityValue(colorToolsOpen ? "Open" : "Closed")
-            .fadesWhileSliding()
-            if colorToolsOpen {
-                TabBar {
-                    ForEach(MaskColorPage.allCases) { page in
-                        PageTab(title: page.rawValue, selected: colorPage == page, dot: edited(page)) {
-                            if page != colorPage { Haptics.selection() }
-                            colorPage = page
-                        }
-                    }
-                }
-                switch colorPage {
-                case .mixer: MixerControls(model: model, mixer: adjustments.colorMixer)
-                case .wheels: WheelControls(model: model, grading: adjustments.colorGrading)
-                }
+            switch model.maskColorPage {
+            case .ranges: RangeControls(model: model)
+            case .wheels: WheelControls(model: model, grading: adjustments.colorGrading, offset: adjustments.colorStudio.master)
             }
-        }
-    }
-
-    @ViewBuilder private func slider(_ kind: MaskSlider) -> some View {
-        let id = layer.id
-        let value = $model.settings[layer: id][dynamicMember: kind.keyPath]
-        switch kind {
-        case .exposure: EditSlider("Exposure", value: value, range: region.exposureRange, format: "%+.2f EV", model: model)
-        case .highlights: EditSlider("Highlights", value: value, model: model)
-        case .contrast: EditSlider("Contrast", value: value, model: model)
-        case .dehaze: EditSlider("Dehaze", value: value, model: model, track: kind.track)
-        case .clarity: EditSlider("Clarity", value: value, model: model)
-        case .texture: EditSlider("Texture", value: value, model: model)
-        case .sharpening:
-            HStack(spacing: 8) {
-                EditSlider("Sharpening", value: value, model: model)
-                SharpeningEye(model: model)
-            }
-        case .warmth: EditSlider("Warmth", value: value, model: model, track: kind.track)
-        case .temperature:
-            EditSlider("Temperature", value: value, model: model, display: { v in
-                model.source?.regionTemperatureLabel(slider: v, edit: model.settings.temperature) ?? EditRenderer.Source.tintLabel(v)
-            }, track: kind.track)
-        case .tint: EditSlider("Tint", value: value, model: model, display: EditRenderer.Source.tintLabel, track: kind.track)
-        case .lensBlur: EditSlider("Lens Blur", value: value, model: model)
-        case .uniformity: EditSlider("Uniformity", value: value, range: 0...1, model: model, display: wholePercent)
-        case .saturation: EditSlider("Saturation", value: value, model: model, track: kind.track)
-        case .hue:
-            EditSlider("Hue", value: value, model: model,
-                       display: { v in v == 0 ? "0" : String(format: "%+.0f %@", v * 100, v < 0 ? "red" : "yellow") }, track: kind.track)
         }
     }
 }
 
-/// A mask's colour pages (`MaskSliders`): its own mixer and wheels.
-private enum MaskColorPage: String, CaseIterable, Identifiable {
-    case mixer = "Mixer", wheels = "Wheels"
-    var id: String { rawValue }
+/// One mask slider: a layer's, or Portrait's Person's or Skin's (`title` in place of its own name).
+private struct MaskSliderRow: View {
+    @ObservedObject var model: EditorModel
+    let kind: MaskSlider
+    let region: MaskRegion
+    let value: Binding<Double>
+    var title: String?
+
+    var body: some View {
+        let name = title ?? kind.title
+        switch kind {
+        case .exposure: EditSlider(name, value: value, range: region.exposureRange, format: "%+.2f EV", model: model)
+        case .sharpening:
+            HStack(spacing: 8) {
+                EditSlider(name, value: value, model: model)
+                SharpeningEye(model: model)
+            }
+        case .temperature:
+            EditSlider(name, value: value, model: model, display: { v in
+                model.source?.regionTemperatureLabel(slider: v, edit: model.settings.temperature) ?? EditRenderer.Source.tintLabel(v)
+            }, track: kind.track)
+        case .tint: EditSlider(name, value: value, model: model, display: EditRenderer.Source.tintLabel, track: kind.track)
+        case .uniformity: EditSlider(name, value: value, range: 0...1, model: model, display: wholePercent)
+        default: EditSlider(name, value: value, model: model, track: kind.track)
+        }
+    }
+}
+
+/// Portrait (docs/PORTRAIT-PLAN.md): everyone in the photo at once. How many faces were found and
+/// the eye that shows what was found; then its sections as tabs (`PortraitSection`, a dot on
+/// those changed), one shown at a time. Person and Skin are the person and skin layers (moving
+/// one adds them); Face, Eyes, Mouth and Hair are Face Enhance, on each face.
+private struct PortraitControls: View {
+    @ObservedObject var model: EditorModel
+
+    var body: some View {
+        let people = model.portraitHasPeople, faces = model.portraitHasFaces
+        HStack(spacing: 8) {
+            if model.masks.isFinding {
+                ProgressView().controlSize(.mini)
+                Text("Finding people…").foregroundStyle(.secondary)
+            } else if model.masks.masks != nil, !people, !faces {
+                Text("No people found in this photo.").foregroundStyle(.secondary)
+            } else if let count = model.portraitFaceCount {
+                Text(count == 0 ? "No faces" : count == 1 ? "1 face" : "\(count) faces").foregroundStyle(.secondary)
+                Spacer(minLength: 4)
+                IconButton(model.showPortrait ? "eye.fill" : "eye", on: model.showPortrait,
+                           label: model.showPortrait ? "Hide What Was Found" : "Show What Was Found") { model.showPortrait.toggle() }
+            }
+            Spacer(minLength: 0)
+        }
+        .font(.subheadline)
+        .frame(minHeight: 32)
+        .fadesWhileSliding()
+        if !model.sectionTabs {
+            // Every section under its header (the ⋯ menu's Section Tabs off).
+            ForEach(PortraitSection.allCases) { section in
+                Group {
+                    SectionHeader(section.rawValue)
+                    ForEach(section.sliders(in: model.settings), id: \.self, content: slider)
+                }
+                .disabled(section.isPeople ? !people : !faces)
+            }
+        } else {
+            TabBar {
+                ForEach(PortraitSection.allCases) { section in
+                    PageTab(title: section.rawValue, selected: model.portraitSection == section, dot: section.isAdjusted(model.settings)) {
+                        if section != model.portraitSection { Haptics.selection() }
+                        model.portraitSection = section
+                    }
+                }
+            }
+            let section = model.portraitSection
+            Group {
+                Spacer().frame(height: 6)
+                ForEach(section.sliders(in: model.settings), id: \.self, content: slider)
+            }
+            .disabled(section.isPeople ? !people : !faces)
+        }
+    }
+
+    @ViewBuilder private func slider(_ slider: PortraitSection.Slider) -> some View {
+        switch slider {
+        case let .layer(region, kind, title):
+            MaskSliderRow(model: model, kind: kind, region: region, value: $model.settings[region][dynamicMember: kind.keyPath], title: title)
+        case let .face(title, path):
+            EditSlider(title, value: $model.settings[dynamicMember: path], range: SliderRange.unit, model: model, display: wholePercent)
+        }
+    }
 }
 
 /// The Detail tool: Texture, Clarity and Sharpening on the whole frame (`EditDetail.swift`;
@@ -2635,49 +2666,52 @@ private struct DetailControls: View {
     }
 }
 
-private struct CropControls: View {
+/// Crop in draw mode (docs/PORTRAIT-PLAN.md › Crop and Remove as tool modes; the frame over the
+/// whole picture, `EditorCanvas`): the aspects, Straighten, Vertical and Horizontal, then Cancel
+/// (the crop and rotation as they were), Rotate, Flip, Reset and Done.
+private struct CropBar: View {
     @ObservedObject var model: EditorModel
 
     var body: some View {
-        Group {
-            ChipRow(scrolls: true) {
-                    ForEach(CropAspect.allCases) { aspect in
-                        Button(aspect.label) { model.setAspect(aspect) }
-                            .chipStyle(selected: model.aspect == aspect)
-                    }
-                    if model.aspect.ratio != nil, model.aspect != .square {
-                        Button {
-                            Haptics.selection()
-                            model.cropPortrait.toggle()
-                            model.setAspect(model.aspect)
-                        } label: {
-                            Image(systemName: "rectangle.portrait.rotate")
-                        }
-                        .chipStyle(selected: false)
-                        .accessibilityLabel("Swap crop orientation")
-                    }
+        ChipRow(scrolls: true) {
+            ForEach(CropAspect.allCases) { aspect in
+                Button(aspect.label) { model.setAspect(aspect) }
+                    .chipStyle(selected: model.aspect == aspect)
             }
-            SectionHeader("Rotation")
-            ChipRow {
-                Button { model.rotateLeft() } label: {
-                    Label("Rotate", systemImage: "rotate.left")
+            if model.aspect.ratio != nil, model.aspect != .square {
+                Button {
+                    Haptics.selection()
+                    model.cropPortrait.toggle()
+                    model.setAspect(model.aspect)
+                } label: {
+                    Image(systemName: "rectangle.portrait.rotate")
                 }
-                .accessibilityLabel("Rotate left")
-                Button { model.mirror() } label: {
-                    Label("Flip", systemImage: "arrow.left.and.right.righttriangle.left.righttriangle.right")
-                }
-                .accessibilityLabel("Flip horizontally")
+                .chipStyle(selected: false)
+                .accessibilityLabel("Swap crop orientation")
             }
-            .chipStyle(selected: false)
-            // As the picture shows: the same drag turns it the same way, flipped or not.
-            // A fine grid over the picture while any of these drags (`CropGrid`).
-            EditSlider("Straighten", value: $model.settings.shownStraighten, range: SliderRange.straighten, format: "%+.1f°", model: model,
-                       onEditing: { model.straightening = $0 })
-            EditSlider("Vertical", value: $model.settings.shownVertical, range: SliderRange.upright, format: "%+.1f°", model: model,
-                       onEditing: { model.straightening = $0 })
-            EditSlider("Horizontal", value: $model.settings.shownHorizontal, range: SliderRange.upright, format: "%+.1f°", model: model,
-                       onEditing: { model.straightening = $0 })
         }
+        // As the picture shows: the same drag turns it the same way, flipped or not.
+        // A fine grid over the picture while any of these drags (`CropGrid`).
+        EditSlider("Straighten", value: $model.settings.shownStraighten, range: SliderRange.straighten, format: "%+.1f°", model: model,
+                   onEditing: { model.straightening = $0 })
+        EditSlider("Vertical", value: $model.settings.shownVertical, range: SliderRange.upright, format: "%+.1f°", model: model,
+                   onEditing: { model.straightening = $0 })
+        EditSlider("Horizontal", value: $model.settings.shownHorizontal, range: SliderRange.upright, format: "%+.1f°", model: model,
+                   onEditing: { model.straightening = $0 })
+        HStack(spacing: 4) {
+            Button("Cancel", role: .cancel) { model.finishTool(keep: false) }
+                .buttonStyle(.bordered)
+            Spacer(minLength: 0)
+            IconButton("rotate.left", label: "Rotate left") { model.rotateLeft() }
+            IconButton("arrow.left.and.right.righttriangle.left.righttriangle.right", label: "Flip horizontally") { model.mirror() }
+            IconButton("arrow.counterclockwise", label: "Reset Crop") { model.resetTool() }
+                // Faded mid-drag: not worked out on every tick.
+                .disabled(!model.dragging && !model.canReset)
+            Spacer(minLength: 0)
+            Button("Done") { model.finishTool(keep: true) }
+                .buttonStyle(.borderedProminent)
+        }
+        .fadesWhileSliding()
     }
 }
 
@@ -2875,7 +2909,7 @@ extension View {
 
 extension View {
     /// The accent dot at the top right that marks something with edits (a tool, a page, a mask,
-    /// a mixer colour).
+    /// a range).
     func editedDot(_ shown: Bool, x: CGFloat = 6, y: CGFloat = -4) -> some View {
         overlay(alignment: .topTrailing) {
             if shown { Circle().fill(Color.accentColor).frame(width: 6, height: 6).offset(x: x, y: y) }

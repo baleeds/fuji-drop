@@ -1,0 +1,321 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Crop and Remove as tool modes: the pick</title>
+<style>
+  :root { --bg:#1b1b1d; --panel:#252528; --row:#2e2e32; --line:#3a3a3f; --text:#e8e8ea; --dim:#9a9aa2; --accent:#4f8cff; --gold:#ffd24a; --red:#ff5a5a; }
+  * { box-sizing:border-box; }
+  body { margin:0; background:#111; color:var(--text); font:13px/1.4 -apple-system, system-ui, sans-serif; }
+  header.top, section.opt { max-width:1240px; margin:0 auto; padding:0 24px; }
+  header.top { padding-top:32px; }
+  h1 { font-size:24px; margin:0 0 6px; }
+  h2 { font-size:19px; margin:0 0 4px; }
+  h3 { font-size:12px; text-transform:uppercase; letter-spacing:.05em; color:var(--dim); margin:0 0 4px; }
+  p.lede { color:var(--dim); max-width:900px; margin:4px 0; }
+  section.opt { margin-top:40px; }
+  .cap { font-size:12px; color:var(--dim); margin:6px 0 0; }
+  .notes { display:grid; grid-template-columns:1fr 1fr 1fr; gap:16px; margin-top:12px; }
+  .notes ul { margin:0; padding-left:18px; }
+  .notes li { margin:3px 0; }
+  .muted { color:var(--dim); }
+  .small { font-size:11px; }
+
+  /* Mac window */
+  .mac { background:var(--bg); border:1px solid var(--line); border-radius:10px; overflow:hidden; margin-top:12px; }
+  .tb { display:flex; align-items:center; gap:6px; height:38px; padding:0 10px; background:#2a2a2d; border-bottom:1px solid var(--line); font-size:12px; color:var(--dim); }
+  .tb .lights { display:flex; gap:6px; margin-right:8px; }
+  .tb .lights i { width:11px; height:11px; border-radius:50%; background:#555; }
+  .tb .g { display:flex; gap:2px; background:#1f1f22; border-radius:7px; padding:2px; }
+  .tb .b { min-width:26px; height:22px; padding:0 7px; display:flex; align-items:center; justify-content:center; border-radius:5px; color:var(--text); gap:4px; }
+  .tb .b.on { background:var(--gold); color:#222; font-weight:600; }
+  .tb .b.off { opacity:.35; }
+  .tb .grow { flex:1; }
+  .tb .done { background:var(--accent); color:white; border-radius:6px; padding:3px 10px; }
+  .tb .done.off { opacity:.35; }
+  .body { display:flex; height:500px; }
+  .canvas { flex:1; position:relative; display:flex; align-items:center; justify-content:center; background:#161617; }
+  .photo { position:relative; width:440px; height:294px; overflow:hidden; background:linear-gradient(#6fa6d8 0 55%, #7c8f4f 55%); }
+  .photo .person { position:absolute; left:56%; top:30%; width:46px; height:132px; background:#3b2b2b; border-radius:23px 23px 6px 6px; }
+  .photo .person::before { content:""; position:absolute; left:11px; top:-24px; width:25px; height:28px; border-radius:50%; background:#c99a7a; }
+  .photo .sign { position:absolute; left:12%; top:58%; width:34px; height:22px; background:#2f8a4a; border:2px solid #ddd; }
+  .photo .sign.marked { outline:2px solid var(--red); box-shadow:0 0 0 999px rgba(255,90,90,0) ; background:rgba(255,90,90,.55); }
+  .cropframe { position:absolute; inset:16px 34px; border:1.5px solid white; box-shadow:0 0 0 999px rgba(0,0,0,.45); }
+  .cropframe::before, .cropframe::after { content:""; position:absolute; border:0 solid rgba(255,255,255,.35); }
+  .cropframe::before { left:33.3%; right:33.3%; top:0; bottom:0; border-left-width:1px; border-right-width:1px; }
+  .cropframe::after { top:33.3%; bottom:33.3%; left:0; right:0; border-top-width:1px; border-bottom-width:1px; }
+  .brushring { position:absolute; left:22%; top:56%; width:40px; height:40px; border-radius:50%; border:1.5px solid white; box-shadow:0 0 0 1px rgba(0,0,0,.5); }
+
+  .side { width:300px; background:var(--panel); border-left:1px solid var(--line); padding:10px 12px; position:relative; overflow:hidden; }
+  .scopes { height:54px; border-radius:6px; background:linear-gradient(90deg,#1d1d20,#2a2a2e 40%,#1d1d20); margin-bottom:6px; position:relative; }
+  .scopes::after { content:"Histogram"; position:absolute; right:8px; bottom:5px; font-size:10px; color:var(--dim); }
+  .autorow { display:flex; gap:6px; margin-bottom:8px; font-size:12px; }
+  .autorow span { padding:2px 9px; border-radius:5px; background:var(--row); }
+  .toolrow { display:flex; gap:2px; margin-bottom:10px; }
+  .tab { flex:1; display:flex; flex-direction:column; align-items:center; gap:1px; font-size:9.5px; padding:4px 0 3px; border-radius:5px; color:var(--dim); background:#1f1f22; }
+  .tab b { font-size:13px; font-weight:400; line-height:1; }
+  .tab.on { background:var(--accent); color:white; }
+  .under { transition:none; }
+  .under.dim { opacity:.18; filter:blur(.5px); }
+
+  /* the tool panel, on top of the editor's tabs and panel */
+  .toolpanel { position:absolute; left:8px; right:8px; top:100px; bottom:8px; background:#2b2b2f; border:1px solid var(--gold); border-radius:10px; box-shadow:0 10px 30px rgba(0,0,0,.55); display:flex; flex-direction:column; }
+  .toolpanel .th { display:flex; align-items:center; gap:8px; padding:8px 10px; border-bottom:1px solid var(--line); }
+  .toolpanel .th .ic { color:var(--gold); }
+  .toolpanel .th .t { flex:1; font-weight:600; }
+  .toolpanel .tbody { flex:1; padding:6px 10px; overflow:hidden; }
+  .toolpanel .tf { display:flex; align-items:center; gap:8px; padding:8px 10px; border-top:1px solid var(--line); }
+  .toolpanel .tf .grow { flex:1; }
+  .btn { display:inline-block; padding:3px 11px; border-radius:6px; background:var(--row); font-size:12px; }
+  .btn.pri { background:var(--gold); color:#222; font-weight:600; }
+  .btn.red { background:#c8413f; color:white; }
+  .btn .k { opacity:.6; font-size:10.5px; margin-left:3px; }
+
+  .hdr { display:flex; align-items:center; justify-content:space-between; font-size:11px; font-weight:600; color:var(--dim); text-transform:uppercase; letter-spacing:.04em; margin:10px 0 5px; }
+  .slider { display:flex; align-items:center; gap:8px; margin:5px 0; font-size:12px; }
+  .slider label { width:78px; white-space:nowrap; }
+  .slider .track { flex:1; height:3px; background:var(--line); border-radius:2px; position:relative; }
+  .slider .track i { position:absolute; top:-4px; width:11px; height:11px; margin-left:-5px; border-radius:50%; background:#ddd; }
+  .slider .v { width:40px; text-align:right; color:var(--dim); font-variant-numeric:tabular-nums; }
+  .slider.ch .v { color:var(--text); }
+  .chips { display:flex; flex-wrap:wrap; gap:5px; margin:4px 0; }
+  .chip { padding:2px 9px; border-radius:11px; background:var(--row); font-size:11.5px; white-space:nowrap; }
+  .chip.on { background:rgba(79,140,255,.35); outline:1px solid var(--accent); }
+  .seg { display:flex; background:#1f1f22; border-radius:6px; padding:2px; margin:4px 0; }
+  .seg span { flex:1; text-align:center; padding:2px 0; border-radius:4px; font-size:11.5px; color:var(--dim); }
+  .seg span.on { background:var(--row); color:var(--text); }
+  .note { font-size:11px; color:var(--dim); margin:6px 0; }
+  .rm { display:flex; align-items:center; gap:7px; padding:4px 6px; border-radius:5px; font-size:12px; }
+  .rm.sel { background:var(--row); }
+  .rm .grow { flex:1; }
+  .rm .a { color:var(--accent); font-size:11px; }
+
+  /* iPhone */
+  .phones { display:flex; gap:20px; align-items:flex-start; flex-wrap:wrap; margin:12px 0; }
+  .phonewrap { width:250px; }
+  .phone { width:250px; height:540px; background:#000; border:3px solid #3a3a3f; border-radius:34px; overflow:hidden; display:flex; flex-direction:column; position:relative; }
+  .phone .pbar { height:44px; flex:none; display:flex; align-items:center; gap:6px; padding:12px 12px 0; font-size:12px; }
+  .phone .pbar .t { flex:1; text-align:center; font-weight:600; font-size:11.5px; }
+  .phone .pbar .ib { width:26px; height:26px; border-radius:13px; background:#2a2a2d; display:flex; align-items:center; justify-content:center; font-size:12px; }
+  .phone .pbar .ib.ok { background:var(--accent); color:white; }
+  .phone .pbar.off .ib { opacity:.3; }
+  .phone .pic { flex:none; height:170px; display:flex; align-items:center; justify-content:center; position:relative; }
+  .phone .photo { width:240px; height:160px; }
+  .phone .photo .person { width:26px; height:76px; }
+  .phone .photo .person::before { left:6px; top:-14px; width:14px; height:16px; }
+  .phone .photo .sign { width:20px; height:13px; border-width:1px; }
+  .phone .cropframe { inset:8px 16px; }
+  .phone .brushring { width:24px; height:24px; }
+  .phone .pan { flex:1; background:var(--panel); padding:8px 12px; overflow:hidden; font-size:12px; position:relative; }
+  .phone .pan .slider label { width:70px; }
+  .phone .pan .hdr { margin:8px 0 3px; }
+  .phone .ptools { flex:none; height:46px; background:#1a1a1c; border-top:1px solid var(--line); display:flex; align-items:center; justify-content:space-around; padding:0 6px 4px; }
+  .phone .ptools span { font-size:16px; color:#ccc; }
+  .phone .ptools span.on { color:var(--accent); }
+  .phone .ptools .div { width:1px; height:20px; background:var(--line); }
+  .phone .ptools span.open { color:var(--gold); }
+  .phone .tpan { flex:1; background:#2b2b2f; border-top:2px solid var(--gold); padding:8px 12px; font-size:12px; overflow:hidden; display:flex; flex-direction:column; }
+  .phone .tpan .tb2 { flex:1; overflow:hidden; }
+  .phone .tpan .slider label { width:70px; }
+  .phone .tfoot { flex:none; height:50px; background:#1a1a1c; border-top:1px solid var(--line); display:flex; align-items:center; justify-content:space-between; padding:0 14px 4px; font-size:13px; }
+  .phone .tfoot b { color:var(--gold); }
+  .sheet { position:absolute; left:0; right:0; bottom:0; background:#2c2c30; border-radius:16px 16px 0 0; padding:8px 14px 18px; box-shadow:0 -6px 20px rgba(0,0,0,.6); font-size:13px; }
+  .sheet .grab { width:34px; height:4px; border-radius:2px; background:#555; margin:0 auto 8px; }
+  .sheet .st { font-size:11px; color:var(--dim); text-transform:uppercase; letter-spacing:.05em; margin-bottom:2px; }
+  .sheet .si { display:flex; align-items:center; gap:10px; padding:9px 2px; border-bottom:1px solid var(--line); }
+  .sheet .si:last-child { border-bottom:none; }
+  .scrim { position:absolute; inset:0; background:rgba(0,0,0,.45); }
+
+  /* on-picture capsule bar (Mac), as RemoveBar / SelectObjectBar */
+  .capsule { position:absolute; left:50%; bottom:16px; transform:translateX(-50%); display:flex; align-items:center; gap:10px; white-space:nowrap; background:rgba(58,58,62,.92); border:1px solid rgba(255,255,255,.12); border-radius:20px; padding:6px 12px; font-size:12px; box-shadow:0 3px 10px rgba(0,0,0,.35); }
+  .capsule .segi { display:inline-flex; background:#1f1f22; border-radius:6px; padding:2px; }
+  .capsule .segi span { padding:1px 8px; border-radius:4px; color:var(--dim); font-size:11.5px; }
+  .capsule .segi span.on { background:#4a4a50; color:var(--text); }
+  .capsule .bp { background:var(--accent); color:white; border-radius:6px; padding:2px 10px; }
+  .capsule .br { background:#c8413f; color:white; border-radius:6px; padding:2px 10px; }
+  .capsule .bb { background:#4a4a50; border-radius:6px; padding:2px 10px; }
+  /* phone draw mode: full-screen picture, glass bar */
+  .phone.draw { background:#000; }
+  .phone .dpic { flex:1; display:flex; align-items:center; justify-content:center; position:relative; }
+  .phone .dpic .photo { width:244px; height:300px; background:linear-gradient(#6fa6d8 0 50%, #7c8f4f 50%); }
+  .phone .dpic .photo .person { width:44px; height:130px; left:54%; top:34%; }
+  .phone .dpic .photo .person::before { left:10px; top:-24px; width:24px; height:27px; }
+  .phone .dpic .photo .sign { width:30px; height:20px; left:14%; top:56%; }
+  .phone .dpic .cropframe { inset:14px 18px; }
+  .phone .dpic .brushring { width:36px; height:36px; left:16%; top:53%; }
+  .phone .glass { flex:none; margin:0 6px 8px; background:rgba(45,45,50,.92); border:1px solid rgba(255,255,255,.1); border-radius:22px; padding:10px 12px; font-size:12px; }
+  .phone .glass .slider label { width:62px; }
+  .phone .glass .row2 { display:flex; align-items:center; gap:8px; margin-top:6px; }
+  .phone .glass .row2 .grow { flex:1; }
+  .phone .glass .cap2 { font-size:10.5px; color:var(--dim); margin:4px 0; }
+  .phone .glass .bt { padding:3px 10px; border-radius:12px; background:#4a4a50; font-size:12px; }
+  .phone .glass .bt.pri { background:var(--accent); color:white; }
+  .phone .glass .bt.red { background:#c8413f; color:white; }
+  .tag2 { display:inline-block; font-size:10px; padding:0 6px; border-radius:8px; background:var(--row); color:var(--dim); margin-left:4px; }
+  .tag2.chg { background:rgba(255,210,74,.2); color:var(--gold); }
+
+  .hl { position:absolute; border:2px solid var(--red); border-radius:4px; background:rgba(255,90,90,.25); }
+  .strip2 { display:flex; align-items:center; gap:6px; margin:6px 0; padding:5px 8px; border-radius:7px; background:#1f1f22; font-size:12px; }
+  .strip2 .grow { flex:1; }
+  .strip2 .a { color:var(--accent); font-size:11.5px; }
+  .strip2 .d { color:var(--red); font-size:11.5px; }
+  .listhdr { display:flex; align-items:center; justify-content:space-between; font-size:11px; font-weight:600; color:var(--dim); text-transform:uppercase; letter-spacing:.04em; margin:6px 0 4px; }
+  .plusb { width:20px; height:20px; border-radius:5px; background:var(--row); display:inline-flex; align-items:center; justify-content:center; color:var(--text); font-size:14px; font-weight:400; }
+  .mchips { display:flex; gap:5px; overflow:hidden; white-space:nowrap; margin-bottom:6px; }
+  .mchip { padding:3px 9px; border-radius:12px; background:#4a4a50; font-size:11.5px; flex:none; }
+  .mchip.on { background:var(--accent); color:white; }
+</style>
+</head>
+<body>
+
+<header class="top">
+  <h1>Crop and Remove as tool modes</h1>
+  <p class="lede">This is the pick from Dec 17. Crop and Remove aren't editor tabs any more. Each is a tool you start, work in, and finish with Done or Cancel. While a tool is on, its controls cover the editor's tabs and panel, and nothing else changes. Leaving puts back the tab you were on, as you left it.</p>
+  <p class="lede"><b>Drawing stays shared with masks.</b> Whatever marks the picture (Remove's Object and Brush, a mask's Select Object, brush and gradients) keeps the draw UI it has now. On the Mac, that's the capsule bar over the picture. On the iPhone, it's draw mode, which hides the top bar, panel and icon row and gives the picture the screen. A tool's panel holds only what isn't drawing: Remove's list, the brush's Size and Feather, Cancel and Done. On the iPhone, a tool mode <i>is</i> draw mode, and Crop joins it.</p>
+  <p class="lede"><b>Mac:</b> start a tool from the window toolbar. Its controls show in a bordered panel over the sidebar's tabs and panel, with Cancel and Done. <b>iPhone:</b> start a tool from the Tools button (<code>wrench.and.screwdriver</code>) at the end of the icon row. Its controls replace the icon row and panel, with Cancel and Done. The editor tabs are Light, Color, Portrait, Masks, Stock and Detail.</p>
+</header>
+
+<section class="opt" id="mac">
+  <h2>Mac</h2>
+  <p class="lede">Crop and Remove are a pair of buttons in the window toolbar, next to Before and Split. They replace today's Crop button, which only shows the frame. While a tool is on, its button is gold, and the scopes and Auto stay at the top of the sidebar. The editor's tabs and panel show faintly behind the tool's panel and can't be used. The tool's panel is bordered in gold, with its name and Reset at the top and Cancel and Done at the bottom. Undo, Before and Split keep working. Remove keeps its capsule bar over the picture, the same bar as a mask's Select Object. The window's Done, Export and paging buttons are off until the tool is finished.</p>
+  <div class="mac" id="m1"></div>
+  <div class="cap">Editing on the Masks tab. The toolbar has Crop and Remove.</div>
+  <div class="mac" id="m2"></div>
+  <div class="cap">Crop on. Its panel covers the tabs, and Masks is behind it. Done puts back Masks with Sky still selected.</div>
+  <div class="mac" id="m3"></div>
+  <div class="cap">Remove on, marking a new one. The capsule over the picture is today's RemoveBar, unchanged. The panel lists the removals like the Masks list: rows, ＋ for a new one, and a coverage figure.</div>
+  <div class="mac" id="m5"></div>
+  <div class="cap">Object 1 selected: its area is outlined on the picture, and its options sit under the list, like a mask's Selection strip (eye, Fill Again, Delete). Rename and the rest are also in its right-click menu, as for masks.</div>
+  <div class="mac" id="m4"></div>
+  <div class="cap">For comparison, unchanged: a mask's Select Object on the Masks tab. It has the same capsule over the picture, with the same hint and Add or Subtract. Selecting a mask is part of the Masks tab, not a tool, so the sidebar stays.</div>
+  <div class="notes">
+    <div><h3>Keys</h3><ul><li>C starts Crop, and R starts Remove.</li><li>↵ is Done in Crop. In Remove, ↵ removes what's marked, as today, and is Done only when nothing is marked.</li><li>Esc is Cancel. In Remove, an Esc with something marked clears that first, as today, and the next Esc cancels.</li><li>Pressing the same key or button again is Done.</li></ul></div>
+    <div><h3>While a tool is on</h3><ul><li>⌘1–⌘6 and the tabs are off. Pressing one ends the tool first, the same as Done.</li><li>Starting the other tool also ends this one with Done, and then starts it.</li><li>The picture shows what the tool needs: the whole frame for Crop, and the marking for Remove.</li></ul></div>
+    <div><h3>What changes in the code</h3><ul><li>Crop and Remove leave <code>EditorTool</code>. Their panels (<code>CropControls</code>, <code>RemoveControls</code>) move into the tool panel as they are.</li><li><code>cropping</code> becomes "Crop is on". The toolbar's Crop toggle becomes the way in.</li></ul></div>
+  </div>
+</section>
+
+<section class="opt" id="phone">
+  <h2>iPhone</h2>
+  <p class="lede">The icon row has the six panels, a divider and Tools. Tools opens a short sheet with Crop and Remove. Picking one goes into draw mode, the same mode mask drawing uses today. The top bar, panel and icon row hide, the picture gets the screen, and the tool's controls are in the glass bar at the bottom with Cancel and Done. Remove's draw bar is today's, with the removals as chips across its top, like the mask chips. Crop is new to draw mode: today the phone crops with the panel showing. Done puts back the tab you were on.</p>
+  <div class="phones">
+    <div class="phonewrap"><div class="phone" id="p1"></div><div class="cap">Editing in Portrait. Tools is the last icon, after the divider.</div></div>
+    <div class="phonewrap"><div class="phone" id="p2"></div><div class="cap">Tools tapped: a sheet with Crop and Remove.</div></div>
+    <div class="phonewrap"><div class="phone" id="p3"></div><div class="cap">Crop in draw mode: the frame over a full-screen picture, and its controls in the glass bar.</div></div>
+    <div class="phonewrap"><div class="phone" id="p4"></div><div class="cap">Remove in draw mode, marking a new one (＋ selected). The removals are chips at the top of the draw bar, like the mask chips. Under them is today's bar, unchanged: Object or Brush, Add or Subtract, the hint, Undo, the red Remove and Done.</div></div>
+    <div class="phonewrap"><div class="phone draw" id="p6"></div><div class="cap">Object 1 tapped: its area is outlined, and the bar shows its options (eye, Fill Again, Delete) in place of the marking controls.</div></div>
+    <div class="phonewrap"><div class="phone draw" id="p5"></div><div class="cap">For comparison, unchanged: a mask's brush in draw mode, with the same glass bar, Cancel and Done.</div></div>
+  </div>
+  <div class="notes">
+    <div><h3>Same as the Mac</h3><ul><li>A tool covers the editor's tabs and panel, and nothing else.</li><li>Cancel puts back what the tool changed. Done keeps it and returns you to your tab.</li></ul></div>
+    <div><h3>Different from the Mac</h3><ul><li>Tools are started from the menu at the end of the icon row, not from the top bar, which has no room.</li><li>The removals are listed like masks: chips here and rows on the Mac. Selecting one outlines it on the picture and shows its options. ＋ (or nothing selected) means marking a new one.</li><li>No Mark Again: to change a removal's area, delete it and mark it again. A selected removal is outlined, not tinted, so the fill shows through.</li><li>Remove keeps Undo and Done, and the mask draw bar keeps Cancel and Done. They're different today too: Remove's Undo already does a Cancel's job, one step at a time.</li><li>A tool is draw mode. The picture gets the screen, as when drawing a mask, rather than a bordered panel, which wouldn't fit inside the phone's panel.</li></ul></div>
+    <div><h3>Room to grow</h3><ul><li>A new tool goes into the sheet on the phone and into the toolbar (or the Edit menu) on the Mac. Neither tab row grows.</li></ul></div>
+  </div>
+</section>
+
+<div style="height:60px"></div>
+
+<script>
+(() => {
+const S = (label, val, pos, ch) => `<div class="slider${ch ? ' ch' : ''}"><label>${label}</label><div class="track"><i style="left:${pos}%"></i></div><div class="v">${val}</div></div>`;
+const Z = (label) => S(label, '0', 50);
+const H = (t, r = '') => `<div class="hdr"><span>${t}</span><span>${r}</span></div>`;
+const TABS = [['Light','☀'],['Color','◐'],['Portrait','☺'],['Masks','◌'],['Stock','▤'],['Detail','◭']];
+const WRENCH = '🛠︎';
+const ph = (id, html) => { document.getElementById(id).innerHTML = html; };
+
+// Mac
+const toolbar = (on) => `<div class="tb"><span class="lights"><i></i><i></i><i></i></span><span class="g${on ? ' off' : ''}" style="${on ? 'opacity:.35' : ''}"><span class="b">‹</span><span class="b">›</span></span><span class="grow"></span>` +
+  `<span class="g"><span class="b">↶</span><span class="b">↷</span></span>` +
+  `<span class="g"><span class="b${on === 'Crop' ? ' on' : ''}">⌗ Crop</span><span class="b${on === 'Remove' ? ' on' : ''}">⌫ Remove</span></span>` +
+  `<span class="g"><span class="b">◑ Before</span><span class="b">◫ Split</span></span>` +
+  `<span class="b${on ? ' off' : ''}">▤</span><span class="b${on ? ' off' : ''}">⇪</span><span class="b${on ? ' off' : ''}">⋯</span><span class="done${on ? ' off' : ''}">Done</span></div>`;
+const tabs = (on) => '<div class="toolrow">' + TABS.map(([n, i]) => `<div class="tab${n === on ? ' on' : ''}"><b>${i}</b>${n}</div>`).join('') + '</div>';
+const masksPanel = tabs('Masks') + H('Masks', 'Reset ＋') +
+  '<div style="background:#1f1f22;border-radius:6px;padding:3px;margin-bottom:6px">' +
+  [['☁','Sky','34%',1],['◐','Background','61%',0],['✎','Brush','4%',0]].map(([ic,n,m,sel]) => `<div class="rm${sel ? ' sel' : ''}"><span class="muted">${ic}</span><span class="grow">${n}</span><span class="muted small">${m}</span></div>`).join('') + '</div>' +
+  H('Light') + S('Exposure', '−0.40', 40, 1) + Z('Contrast') + Z('Highlights') + Z('Shadows') + S('Dehaze', '+15', 57, 1) +
+  H('Color') + Z('Temperature') + Z('Tint') + Z('Saturation');
+const top = '<div class="scopes"></div><div class="autorow"><span>✦ Auto</span><span>Presets</span></div>';
+const sideNormal = top + `<div class="under">${masksPanel}</div>`;
+const toolPanel = (icon, name, body, foot = '') => `<div class="toolpanel"><div class="th"><span class="ic">${icon}</span><span class="t">${name}</span><span class="btn">Reset</span></div>` +
+  `<div class="tbody">${body}</div><div class="tf">${foot}<span class="grow"></span><span class="btn">Cancel<span class="k">esc</span></span><span class="btn pri">Done<span class="k">↵</span></span></div></div>`;
+const sideTool = (panel) => top + `<div class="under dim">${masksPanel}</div>` + panel;
+const photo = (extra = '') => `<div class="photo"><div class="sign${extra.includes('marked') ? ' marked' : ''}"></div><div class="person"></div>${extra.replace('marked', '')}</div>`;
+const win = (on, canvas, side) => toolbar(on) + `<div class="body"><div class="canvas">${canvas}</div><div class="side">${side}</div></div>`;
+
+const cropBody = H('Aspect') + '<div class="chips">' + ['Original','Free','1:1','4:5','3:2','16:9'].map((a, i) => `<span class="chip${i === 0 ? ' on' : ''}">${a}</span>`).join('') + '<span class="chip">⇄ Swap</span></div>' +
+  H('Rotation') + '<div class="chips"><span class="chip">↺ Rotate</span><span class="chip">⇋ Flip</span></div>' +
+  S('Straighten', '+1.2°', 56, 1) + S('Vertical', '0.0°', 50) + S('Horizontal', '0.0°', 50) +
+  '<div class="note">Drag the frame\'s corners or inside it.</div>';
+const removeBody = '<div class="seg"><span class="on">Object</span><span>Brush</span></div>' +
+  '<div class="seg"><span class="on">Add</span><span>Subtract</span></div>' +
+  '<div class="note">Click the thing to remove, paint over it, or circle it. Add takes in more (its shadow).</div>' +
+  '<div style="text-align:right;margin:4px 0 8px"><span class="btn red">Remove</span></div>' +
+  H('Removals', '2') +
+  '<div class="rm"><span>👁</span><span class="grow">Bin</span><span class="a">Fill Again</span><span class="muted">✕</span></div>' +
+  '<div class="rm"><span>👁</span><span class="grow">Wire</span><span class="a">Fill Again</span><span class="muted">✕</span></div>';
+
+ph('m1', win(null, photo(), sideNormal));
+ph('m2', win('Crop', photo('<div class="cropframe"></div>'), sideTool(toolPanel('⌗', 'Crop', cropBody))));
+const removeBar = '<div class="capsule"><span>Click or paint over more to add it</span><span class="segi"><span class="on">Object</span><span>Brush</span></span><span class="segi"><span class="on">Add</span><span>Subtract</span></span><span class="br">Remove</span></div>';
+const removalRows = (sel) => '<div class="listhdr"><span>Removals</span><span class="plusb">＋</span></div>' +
+  '<div style="background:#1f1f22;border-radius:6px;padding:3px;margin-bottom:4px">' +
+  [['⌫','Object 1','0.4%'],['✎','Brushed 2','0.1%']].map(([ic, n, m]) =>
+    `<div class="rm${n === sel ? ' sel' : ''}" style="${n === sel ? 'background:rgba(79,140,255,.25)' : ''}"><span class="muted">${ic}</span><span class="grow">${n}</span><span class="muted small">${m}</span></div>`).join('') + '</div>';
+const removeNewBody = removalRows(null) +
+  '<div class="note">Nothing selected: marking a new removal with the bar over the picture. Click a removal to show it and change it.</div>' +
+  '<div style="opacity:.45">' + S('Size', '40', 40) + S('Feather', '50', 50) + '</div>' +
+  '<div class="note">Size and Feather are for brushing.</div>';
+ph('m3', win('Remove', photo('marked<div class="brushring"></div>') + removeBar, sideTool(toolPanel('⌫', 'Remove', removeNewBody))));
+const removeSelBody = removalRows('Object 1') +
+  '<div class="strip2"><span>👁</span><span class="grow">Object 1</span><span class="a">Fill Again</span><span class="d">Delete</span></div>' +
+  '<div class="note">Its area is outlined on the picture. To change its area, delete it and mark it again. Esc, or clicking off the list, goes back to marking a new one.</div>';
+ph('m5', win('Remove', photo('<div class="hl" style="left:11%;top:56%;width:44px;height:32px"></div>'), sideTool(toolPanel('⌫', 'Remove', removeSelBody))));
+const selectBar = '<div class="capsule"><span>Click or paint over more to add it</span><span class="segi"><span class="on">Add</span><span>Subtract</span></span><span class="bb">Start Over</span><span class="bb">Cancel</span><span class="bp">Done</span></div>';
+ph('m4', win(null, photo('<div style="position:absolute;left:56%;top:22%;width:46px;height:162px;background:rgba(79,140,255,.45);border-radius:23px 23px 6px 6px"></div>') + selectBar, sideNormal));
+
+// iPhone
+const pbar = (off) => `<div class="pbar${off ? ' off' : ''}"><span class="t">DSCF3339</span><span class="ib">◑</span><span class="ib">⋯</span><span class="ib ok">✓</span></div>`;
+const pic = (extra = '') => `<div class="pic">${photo(extra)}</div>`;
+const ptools = (on, open) => '<div class="ptools">' + TABS.map(([n, i]) => `<span class="${n === on ? 'on' : ''}">${i}</span>`).join('') +
+  `<span class="div"></span><span class="${open ? 'open' : ''}">${WRENCH}</span></div>`;
+const chipsRow = (list, on) => '<div class="chips" style="flex-wrap:nowrap;overflow:hidden">' + list.map(c => `<span class="chip${c === on ? ' on' : ''}" style="${c === on ? 'background:var(--accent);outline:none;color:white' : ''}">${c}</span>`).join('') + '</div>';
+const portraitPan = '<div class="pan">' + chipsRow(['Person','Skin','Eyes','Mouth','Hair'], 'Skin') +
+  S('Smooth Skin', '30', 30, 1) + S('Uniformity', '20', 20, 1) + S('Highlights', '−15', 42, 1) + Z('Warmth') + '</div>';
+const tfoot = (name) => `<div class="tfoot"><span class="muted">Cancel</span><b>${name}</b><span style="color:var(--gold);font-weight:600">Done</span></div>`;
+const tpan = (body) => `<div class="tpan"><div class="tb2">${body}</div></div>`;
+const sheet = '<div class="scrim"></div><div class="sheet"><div class="grab"></div><div class="st">Tools</div>' +
+  '<div class="si">⌗ Crop</div><div class="si">⌫ Remove</div></div>';
+
+ph('p1', pbar() + pic() + portraitPan + ptools('Portrait'));
+ph('p2', pbar() + pic() + portraitPan + ptools('Portrait', true) + sheet);
+const glass = (body) => `<div class="glass">${body}</div>`;
+const dpic = (extra = '') => `<div class="dpic">${photo(extra)}</div>`;
+const cancelDone = (doneDisabled) => '<div class="row2"><span class="bt">Cancel</span><span class="grow"></span><span class="bt pri">Done</span></div>';
+ph('p3', dpic('<div class="cropframe"></div>') + glass(
+  chipsRow(['Original','Free','1:1','4:5','3:2'], 'Original') +
+  '<div class="chips"><span class="chip">⇄ Swap</span><span class="chip">↺ Rotate</span><span class="chip">⇋ Flip</span></div>' +
+  S('Straighten', '+1.2°', 56, 1) + S('Vertical', '0.0°', 50) + S('Horizontal', '0.0°', 50) + cancelDone()));
+const rchips = (sel) => '<div class="mchips">' + [['＋', null], ['Object 1', 'Object 1'], ['Brushed 2', 'Brushed 2']].map(([t, n]) =>
+  `<span class="mchip${n === sel ? ' on' : ''}">${t}</span>`).join('') + '</div>';
+ph('p4', dpic('marked<div class="brushring"></div>') + glass(
+  rchips(null).replace('<span class="mchip">＋', '<span class="mchip on">＋') +
+  '<div style="display:flex;gap:6px"><div class="seg" style="flex:1"><span class="on">Object</span><span>Brush</span></div><div class="seg" style="flex:1"><span class="on">Add</span><span>Subtract</span></div></div>' +
+  '<div class="cap2">Remove fills what\'s red.</div>' +
+  '<div class="row2"><span class="bt">↶</span><span class="grow"></span><span class="bt red">Remove</span><span class="bt">Done</span></div>'));
+ph('p6', dpic('<div class="hl" style="left:13%;top:54%;width:40px;height:30px"></div>') + glass(
+  rchips('Object 1') +
+  '<div style="display:flex;align-items:center;gap:8px;margin:2px 0 6px"><span>👁</span><b style="flex:1">Object 1</b></div>' +
+  '<div class="row2" style="margin-top:0"><span class="bt">Fill Again</span><span class="bt" style="color:#ff8a8a">Delete</span></div>' +
+  '<div class="cap2">Outlined on the picture. Tap ＋ to mark a new one.</div>' +
+  '<div class="row2"><span class="bt">↶</span><span class="grow"></span><span class="bt">Done</span></div>'));
+ph('p5', dpic('<div style="position:absolute;left:0;right:0;top:0;height:50%;background:rgba(255,90,90,.35)"></div><div class="brushring" style="left:40%;top:30%"></div>') + glass(
+  '<div style="display:flex;align-items:center;gap:6px;margin-bottom:4px"><span class="muted">✎</span><b style="flex:1">Brush</b><span class="muted">👁</span></div>' +
+  '<div style="display:flex;gap:6px;align-items:center"><div class="seg" style="flex:1"><span class="on">Paint</span><span>Erase</span></div><span class="bt">↶</span><span class="bt">↷</span></div>' +
+  S('Size', '40', 40) + S('Feather', '50', 50) +
+  '<div class="cap2">One finger paints; two zoom and pan.</div>' + cancelDone()));
+})();
+</script>
+</body>
+</html>

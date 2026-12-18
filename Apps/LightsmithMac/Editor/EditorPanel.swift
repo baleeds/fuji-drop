@@ -31,20 +31,38 @@ struct EditorPanel: View {
                 .scrollIndicators(.automatic)
                 .disabled(model.savingRefinery)
             } else {
-                VStack(alignment: .leading, spacing: 10) {
-                    AutoRow(model: model, presets: presets)
-                    ToolTabs(model: model)
+                AutoRow(model: model, presets: presets)
+                    .padding(.horizontal, 14)
+                    .padding(.top, 14)
+                    .padding(.bottom, 10)
+                ZStack(alignment: .top) {
+                    // The tabs faint and out of reach under the tool that's on (their ⌘number
+                    // still ends the tool with Done and shows one); the tab's panel, hidden under
+                    // it, not drawn meanwhile.
+                    VStack(spacing: 0) {
+                        ToolTabs(model: model)
+                            .padding(.horizontal, 14)
+                            .padding(.bottom, 8)
+                        Divider()
+                        if model.frameTool == nil {
+                            ScrollView {
+                                ToolPanel(model: model)
+                                    .padding(.horizontal, 14)
+                                    .padding(.vertical, 8)
+                            }
+                            .scrollIndicators(.automatic)
+                        } else {
+                            Spacer()
+                        }
+                    }
+                    .opacity(model.frameTool == nil ? 1 : 0.25)
+                    .allowsHitTesting(model.frameTool == nil)
+                    if let tool = model.frameTool {
+                        FrameToolPanel(model: model, tool: tool)
+                            .padding(.horizontal, 8)
+                            .padding(.bottom, 8)
+                    }
                 }
-                .padding(.horizontal, 14)
-                .padding(.top, 14)
-                .padding(.bottom, 8)
-                Divider()
-                ScrollView {
-                    ToolPanel(model: model)
-                        .padding(.horizontal, 14)
-                        .padding(.vertical, 8)
-                }
-                .scrollIndicators(.automatic)
             }
         }
         .disabled(model.phase != .ready)
@@ -195,9 +213,9 @@ private struct ScopeAreaButtons: View {
             .buttonStyle(.plain)
             .disabled(model.cropping)
             .accessibilityLabel("Area")
-            .help(armed ? "Drag over the picture to mark the area (R; a click goes back to the whole view)"
-                  : marked ? "Area: measuring the marked area; mark another (R)"
-                  : "Area: measure only part of the picture by dragging over it (R)")
+            .help(armed ? "Drag over the picture to mark the area (⇧R; a click goes back to the whole view)"
+                  : marked ? "Area: measuring the marked area; mark another (⇧R)"
+                  : "Area: measure only part of the picture by dragging over it (⇧R)")
             if marked {
                 Button {
                     model.scopeRegion = nil
@@ -295,20 +313,65 @@ private struct AutoDetails: View {
     }
 }
 
-/// The tools, one tab each (⌘1–⌘7): an icon over its name, raised in neutral grey when chosen (as
-/// a `PageTab`: green is for what's switched on), a dot when the
-/// tool's values differ from a new edit's. A divider before those that change what's in the frame.
+/// The tools, one tab each (⌘1–⌘6): an icon over its name, raised in neutral grey when chosen (as
+/// a `PageTab`: green is for what's switched on), a dot when the tool's values differ from a new
+/// edit's. Crop and Remove, which change what's in the frame, are the toolbar's (`FrameToolPanel`).
 private struct ToolTabs: View {
     @ObservedObject var model: MacEditorModel
 
+    /// Portrait only when the photo has people (or it's the tab shown, so it doesn't go from
+    /// under you).
+    private var tools: [MacEditorModel.Tool] {
+        MacEditorModel.Tool.panels.filter { $0 != .portrait || model.showsPortrait || model.tool == .portrait }
+    }
+
     var body: some View {
         HStack(spacing: 2) {
-            ForEach(Array(MacEditorModel.Tool.allCases.enumerated()), id: \.element) { index, tool in
-                if tool.startsFrameTools { Divider().frame(height: 30).padding(.horizontal, 3) }
+            ForEach(Array(tools.enumerated()), id: \.element) { index, tool in
                 IconTab(title: tool.rawValue, systemImage: tool.systemImage, selected: model.tool == tool,
-                        dot: model.isAdjusted(tool), number: index + 1) { model.tool = tool }
+                        dot: model.isAdjusted(tool), number: index + 1) { model.showTool(tool) }
             }
         }
+    }
+}
+
+/// Crop or Remove while it's on (docs/PORTRAIT-PLAN.md › Crop and Remove as tool modes): a
+/// bordered panel over the tabs, the tool's name and Reset at the top, its controls, then Cancel
+/// (Esc: the tool's part of the edit back as it started) and Done.
+private struct FrameToolPanel: View {
+    @ObservedObject var model: MacEditorModel
+    let tool: MacEditorModel.FrameTool
+
+    var body: some View {
+        VStack(spacing: 0) {
+            PanelTitle(name: tool.tool.rawValue, canReset: model.canReset) { model.resetTool() }
+                .padding(.horizontal, 12)
+                .padding(.vertical, 10)
+            Divider()
+            ScrollView {
+                VStack(alignment: .leading, spacing: 8) {
+                    switch tool {
+                    case .crop: CropControls(model: model)
+                    case .remove: RemoveControls(model: model)
+                    }
+                }
+                .padding(12)
+            }
+            .scrollIndicators(.automatic)
+            Divider()
+            HStack {
+                Button("Cancel") { model.finishTool(keep: false) }
+                    .help("Put \(tool.tool.rawValue)'s changes back as they were (Esc)")
+                Spacer()
+                Button("Done") { model.finishTool(keep: true) }
+                    .buttonStyle(.borderedProminent)
+                    .tint(Color.lightsmith)
+                    .help(tool == .crop ? "Keep the crop (↵, or C)" : "Keep the removals (↵ with nothing marked, or R)")
+            }
+            .padding(12)
+        }
+        .background(Neutral.raised, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(Color.lightsmith, lineWidth: 1.5))
     }
 }
 
@@ -320,7 +383,8 @@ enum SliderDisplay {
     static let grainSize: (Double) -> String = { $0 < 0.34 ? "Fine" : $0 < 0.67 ? "Medium" : "Coarse" }
 }
 
-/// A tool's or Refinery page's name over its controls, with its Reset.
+/// A tool's or Refinery page's name over its controls, with its Reset: a title in the primary
+/// colour, above the dim spaced capitals of its sections (`SectionHeader`).
 struct PanelTitle: View {
     let name: String
     var resetName: String?
@@ -329,8 +393,7 @@ struct PanelTitle: View {
 
     var body: some View {
         HStack(spacing: 6) {
-            Text(name.uppercased())
-                .font(.caption.weight(.semibold)).tracking(0.8).foregroundStyle(.secondary)
+            Text(name).font(.headline)
             Spacer()
             ResetButton(name: resetName ?? name, enabled: canReset, action: reset)
         }
@@ -383,7 +446,7 @@ private struct ToolPanel: View {
     @ObservedObject var model: MacEditorModel
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
+        VStack(alignment: .leading, spacing: 6) {
             if model.tool != .color, model.tool != .masks {
                 PanelTitle(name: model.tool.rawValue, resetName: model.resetName, canReset: model.canReset) { model.resetTool() }
             }
@@ -391,10 +454,11 @@ private struct ToolPanel: View {
             case .stock: StockControls(model: model)
             case .light: LightControls(model: model)
             case .color: ColorControls(model: model)
+            case .portrait: PortraitControls(model: model)
             case .masks: MaskControls(model: model)
             case .detail: DetailControls(model: model)
-            case .crop: CropControls(model: model)
-            case .remove: RemoveControls(model: model)
+            // The toolbar's, in `FrameToolPanel`.
+            case .crop, .remove: EmptyView()
             }
         }
     }
@@ -483,7 +547,7 @@ struct ScrubSlider: View {
     @State private var width: CGFloat = 0
     @FocusState private var focused: Bool
 
-    private static let height: CGFloat = 40, inset: CGFloat = 8
+    private static let height: CGFloat = 34, inset: CGFloat = 8
 
     var body: some View {
         let lit = hovering || grab != nil || focused
@@ -495,7 +559,7 @@ struct ScrubSlider: View {
                 Text(label).monospacedDigit().fontWeight(.medium).foregroundStyle(changed ? .primary : .secondary)
             }
             .font(.callout)
-            .frame(height: 26)
+            .frame(height: 21)
             ScrubBar(value: range.fraction(of: value), anchor: range.fraction(of: anchor), track: track, lit: lit)
                 .frame(height: 12)
             Spacer(minLength: 0)
@@ -640,7 +704,7 @@ struct SectionHeader: View {
             .tracking(0.8)
             .foregroundStyle(.secondary)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(.top, first ? 4 : 14)
+            .padding(.top, first ? 4 : 12)
     }
 }
 
@@ -1110,72 +1174,6 @@ private struct WhiteBalanceControls: View {
     }
 }
 
-/// The colour mixer: a swatch for each of the eight colours (a dot on those changed), and the
-/// selected one's Hue, Saturation and Luminance under its name. A mask's (the whole frame's
-/// colours are the colour editor's ranges).
-private struct MixerControls: View {
-    @ObservedObject var model: MacEditorModel
-    @Binding var mixer: ColorMixer
-
-    var body: some View {
-        let selected = model.mixerColor
-        HStack(spacing: 0) {
-            ForEach(MixerColor.allCases) { color in
-                Button { model.mixerColor = color } label: {
-                    Circle()
-                        .fill(Color(hue: color.hue / 360, saturation: 0.8, brightness: 0.9))
-                        .frame(width: 22, height: 22)
-                        .padding(3)
-                        .overlay { if selected == color { Circle().strokeBorder(Color.primary, lineWidth: 2) } }
-                        .overlay(alignment: .topTrailing) {
-                            if !mixer[color].isIdentity {
-                                Circle().fill(Color.lightsmith).frame(width: 5, height: 5)
-                            }
-                        }
-                        .frame(maxWidth: .infinity)
-                        .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .help(color.name)
-            }
-        }
-        .padding(.vertical, 4)
-        SectionHeader(selected.name)
-        EditSlider("Hue", value: $mixer[selected].hue, model: model, display: { v in
-            let n = Int((v * 100).rounded())
-            return n == 0 ? "0" : String(format: "%+d %@", n, (v < 0 ? selected.previous : selected.next).name.lowercased())
-        })
-        EditSlider("Saturation", value: $mixer[selected].saturation, model: model, track: .saturation)
-        EditSlider("Luminance", value: $mixer[selected].luminance, model: model)
-    }
-}
-
-/// The colour wheels: Shadows, Midtones and Highlights side by side, then each range's
-/// Luminance, and Balance. The whole frame's (Color) or a mask's.
-private struct WheelControls: View {
-    @ObservedObject var model: MacEditorModel
-    @Binding var grading: ColorGrading
-
-    var body: some View {
-        HStack(alignment: .top, spacing: 10) {
-            ForEach(ColorGrading.Range.allCases) { range in
-                ColourWheel(title: range.name, wheel: $grading[range], model: model)
-                    .frame(maxWidth: .infinity)
-            }
-        }
-        .padding(.top, 6)
-        SectionHeader("Luminance")
-        ForEach(ColorGrading.Range.allCases) { range in
-            EditSlider(range.name, value: $grading[range].luminance, model: model)
-        }
-        EditSlider("Balance", value: $grading.balance, model: model, display: { v in
-            let n = Int((v * 100).rounded())
-            return n == 0 ? "0" : String(format: "%+d", n)
-        })
-        Note("Drag on a wheel to set its tint; the middle clears it, as does a double-click. Balance moves where shadows end and highlights begin.")
-    }
-}
-
 /// The eye beside each sharpening slider: the picture as what all sharpening adds
 /// (`SharpeningMap`), one switch for all of them. On a RAF on LibRaw only.
 private struct SharpeningEye: View {
@@ -1254,6 +1252,62 @@ private struct DetailControls: View {
     }
 }
 
+/// A panel list's header (Masks, Removals): its name small and grey, then `content` (a Spacer,
+/// its Reset and +).
+private struct PanelListHeader<Content: View>: View {
+    let title: String
+    @ViewBuilder let content: Content
+
+    init(_ title: String, @ViewBuilder content: () -> Content) {
+        self.title = title
+        self.content = content()
+    }
+
+    var body: some View {
+        HStack(spacing: 6) {
+            Text(title).font(.caption.weight(.semibold)).foregroundStyle(.secondary)
+            content
+        }
+    }
+}
+
+/// A panel's list (Masks, Removals): bordered, one row selected, as tall as its rows.
+private struct PanelList<Item: Identifiable, Row: View>: View where Item.ID == UUID {
+    let items: [Item]
+    @Binding var selection: UUID?
+    @ViewBuilder let row: (Item) -> Row
+
+    static var rowHeight: CGFloat { 26 }
+
+    var body: some View {
+        List(selection: $selection) {
+            ForEach(items) { item in row(item).tag(item.id) }
+        }
+        .listStyle(.bordered(alternatesRowBackgrounds: false))
+        .frame(height: CGFloat(items.count) * Self.rowHeight + 6)
+    }
+}
+
+/// A panel list's row: its icon, `title` (and what follows it), then its share of the photo.
+private struct PanelListRow<Title: View>: View {
+    let systemImage: String
+    let share: String
+    @ViewBuilder let title: Title
+
+    init(systemImage: String, share: String, @ViewBuilder title: () -> Title) {
+        (self.systemImage, self.share, self.title) = (systemImage, share, title())
+    }
+
+    var body: some View {
+        HStack(spacing: 6) {
+            Image(systemName: systemImage).frame(width: 18).foregroundStyle(.secondary)
+            title
+            Spacer(minLength: 4)
+            Text(share).font(.caption).monospacedDigit().foregroundStyle(.secondary)
+        }
+    }
+}
+
 /// Masks (docs/MASKS-PLAN.md M3, and its Masks panel): the edit's mask layers as a list, in the
 /// Masks tool's fixed order (`MaskRegion.toolOrder`; People is the person, their skin and Face
 /// Enhance as one), each with what it covers; + adds a mask found in the photo, an object or a
@@ -1267,10 +1321,9 @@ private struct MaskControls: View {
     @FocusState private var nameFocused: Bool
 
     var body: some View {
-        let items = model.settings.maskItems
+        let items = model.settings.listedMaskItems
         let selected = model.selectedItem
-        HStack(spacing: 6) {
-            Text("Masks").font(.caption.weight(.semibold)).foregroundStyle(.secondary)
+        PanelListHeader("Masks") {
             if model.masks.isFinding || model.regeneratingMasks || model.measuringRemovalMasks {
                 ProgressView().controlSize(.mini)
                 Text("Finding masks…").font(.caption).foregroundStyle(.secondary)
@@ -1297,12 +1350,9 @@ private struct MaskControls: View {
                     .font(.caption).foregroundStyle(.secondary)
             }
         } else {
-            List(selection: Binding(get: { selected?.id }, set: { id in if let id { model.selectedMask = id } })) {
-                ForEach(items) { item in row(item).tag(item.id) }
-            }
-            .listStyle(.bordered(alternatesRowBackgrounds: false))
-            .frame(height: CGFloat(items.count) * 26 + 6)
-            .disabled(model.readOnly)
+            PanelList(items: items, selection: Binding(get: { selected?.id }, set: { id in if let id { model.selectedMask = id } }),
+                      row: row)
+                .disabled(model.readOnly)
         }
         if let note = note(selected) {
             Text(note).font(.caption).foregroundStyle(.secondary).lineLimit(2)
@@ -1312,22 +1362,13 @@ private struct MaskControls: View {
                 SelectionStrip(model: model, item: selected)
                     .padding(.top, 6)
                 ForEach(selected.layers) { layer in MaskSliders(model: model, layer: layer) }
-                if selected.isPeople, model.hasFaces || model.settings.usesFaces {
-                    SectionHeader("Face")
-                    ForEach(Self.face, id: \.0) { title, path in
-                        EditSlider(title, value: $model.settings[dynamicMember: path], range: SliderRange.unit, model: model)
-                    }
-                }
-                // Lens Blur at the bottom of every mask.
-                ForEach(selected.layers) { layer in MaskSliders(model: model, layer: layer, lens: true) }
             }
             .disabled(!model.isAvailable(selected))
         }
     }
 
     private func row(_ item: MaskItem) -> some View {
-        HStack(spacing: 6) {
-            Image(systemName: item.systemImage).frame(width: 18).foregroundStyle(.secondary)
+        PanelListRow(systemImage: item.systemImage, share: coverage(item)) {
             if renaming == item.id {
                 TextField(item.main.region.title, text: $newName)
                     .textFieldStyle(.plain)
@@ -1340,8 +1381,6 @@ private struct MaskControls: View {
                     Circle().fill(Color.accentColor).frame(width: 5, height: 5)
                 }
             }
-            Spacer(minLength: 4)
-            Text(coverage(item)).font(.caption).monospacedDigit().foregroundStyle(.secondary)
         }
         .contextMenu {
             Button("Rename…") {
@@ -1349,15 +1388,8 @@ private struct MaskControls: View {
                 renaming = item.id
                 nameFocused = true
             }
-            if !item.isPeople {
-                Button(item.main.inverted ? "Don't Invert" : "Invert") { model.invertMask(item) }
-                Button("Duplicate") { model.duplicateMask(item) }
-            }
-            // People's here (it has no parts); the others' on their found parts (`part`).
-            if item.isPeople {
-                Button("Regenerate Mask") { model.regenerateMasks(item.groups) }.disabled(!model.canRegenerateMasks)
-                    .help("Find the people again, for every variant of this photo")
-            }
+            Button(item.main.inverted ? "Don't Invert" : "Invert") { model.invertMask(item) }
+            Button("Duplicate") { model.duplicateMask(item) }
             Divider()
             Button("Delete") { model.deleteMask(item) }
         }
@@ -1371,11 +1403,6 @@ private struct MaskControls: View {
     private func coverage(_ item: MaskItem) -> String {
         model.masks.masks?.coverageText(of: item) ?? ""
     }
-
-    private static let face: [(String, WritableKeyPath<EditSettings, Double>)] = [
-        ("Smooth Skin", \.faceSkin), ("Brow Shadow", \.faceBrowShadow), ("Under Eyes", \.faceUnderEyes),
-        ("Eyes", \.faceEyes), ("Teeth", \.faceTeeth), ("Lips", \.faceLips), ("Hair", \.faceHair),
-    ]
 
     /// Said under the list only when there's something wrong: the masks weren't found, or the
     /// selected one can't be adjusted (not in this photo, or the scene model failed).
@@ -1434,33 +1461,29 @@ private struct SelectionStrip: View {
         .help(open ? "Close the selection" : "What this mask is made of: click to change it")
     }
 
-    /// The open strip's parts (People: the person's edge), then Add and Subtract.
+    /// The open strip's parts, then Add and Subtract.
     @ViewBuilder private var parts: some View {
         Group {
-            if item.isPeople {
-                controls(item.main.selections[0])
-            } else {
-                let selections = item.main.selections
-                let picked = model.edgeSelection(of: item)
-                ForEach(Array(selections.enumerated()), id: \.element.id) { i, selection in
-                    part(selection, first: i == 0, picked: selection.id == picked.id, combined: selections.count > 1)
-                }
-                HStack(spacing: 6) {
-                    ForEach([MaskSelection.Mode.add, .subtract], id: \.self) { mode in
-                        Menu {
-                            AddRegionItems(model: model) { model.addSelection($0, mode: mode, to: item) }
-                        } label: {
-                            Label(mode.title, systemImage: mode == .add ? "plus" : "minus")
-                        }
-                        .menuIndicator(.hidden)
-                        .fixedSize()
-                        .controlSize(.small)
-                        .help(mode == .add ? "Add to this mask another mask found in this photo, an object, a gradient or a brush"
-                              : "Take out of this mask another mask found in this photo, an object, a gradient or a brush")
-                    }
-                }
-                .padding(.top, 4)
+            let selections = item.main.selections
+            let picked = model.edgeSelection(of: item)
+            ForEach(Array(selections.enumerated()), id: \.element.id) { i, selection in
+                part(selection, first: i == 0, picked: selection.id == picked.id, combined: selections.count > 1)
             }
+            HStack(spacing: 6) {
+                ForEach([MaskSelection.Mode.add, .subtract], id: \.self) { mode in
+                    Menu {
+                        AddRegionItems(model: model) { model.addSelection($0, mode: mode, to: item) }
+                    } label: {
+                        Label(mode.title, systemImage: mode == .add ? "plus" : "minus")
+                    }
+                    .menuIndicator(.hidden)
+                    .fixedSize()
+                    .controlSize(.small)
+                    .help(mode == .add ? "Add to this mask another mask found in this photo, an object, a gradient or a brush"
+                          : "Take out of this mask another mask found in this photo, an object, a gradient or a brush")
+                }
+            }
+            .padding(.top, 4)
         }
         .disabled(model.readOnly)
     }
@@ -1572,11 +1595,8 @@ private struct SelectionStrip: View {
         EditSlider("Feather", value: $model.settings[steps: item.id, selection: selection.id].feather, range: 0...1, model: model)
     }
 
-    /// What it's made of, in a line: "Sky − Person"; People: the person's share, skin and faces.
-    private var summary: String {
-        if item.isPeople { return model.masks.masks?.summary(of: item) ?? item.title }
-        return item.selectionSummary
-    }
+    /// What it's made of, in a line: "Sky − People".
+    private var summary: String { item.selectionSummary }
 
     private static var edgeDot: some View {
         Circle().fill(Color.yellow).frame(width: 5, height: 5).help("Its edge is changed")
@@ -1621,43 +1641,34 @@ private extension MaskSelection.Mode {
 }
 
 /// One layer's sliders, in its region's sections (`MaskRegion.sliderSections`, shared by both
-/// editors), then its own mixer and wheels (`MaskRegion.hasColorTools`) under a Color Tools
-/// disclosure (a dot when either has edits): opened, tabs for the two, one always shown.
+/// editors), then its own colour tools (`MaskRegion.hasColorTools`) under a Color Tools
+/// disclosure (a dot when they have edits): opened, tabs for its ranges and its wheels
+/// (`MacEditorModel.maskColorPage`).
 private struct MaskSliders: View {
     @ObservedObject var model: MacEditorModel
     let layer: Mask
-    /// Its Lens section alone (true), shown last of all, under the Color Tools and People's
-    /// Face; or everything else (false).
-    var lens = false
     private var region: MaskRegion { layer.region }
-    /// Whether Color Tools is open, and which of its pages shows.
-    @State private var colorToolsOpen = false
-    @State private var colorPage = MaskColorPage.mixer
-
-    private enum MaskColorPage: String, CaseIterable, Identifiable {
-        case mixer = "Mixer", wheels = "Wheels"
-        var id: String { rawValue }
-    }
 
     var body: some View {
-        ForEach(region.sliderSections.filter { $0.sliders.contains(.lensBlur) == lens }, id: \.title) { section in
+        ForEach(region.sliderSections, id: \.title) { section in
             SectionHeader(section.title)
-            ForEach(section.sliders, id: \.self, content: slider)
-        }
-        if !lens, region.hasColorTools {
-            let adjustments = $model.settings[layer: layer.id]
-            let edited: (MaskColorPage) -> Bool = {
-                $0 == .mixer ? adjustments.wrappedValue.mixer != nil : adjustments.wrappedValue.grading != nil
+            ForEach(section.sliders, id: \.self) { kind in
+                MaskSliderRow(model: model, kind: kind, region: region, value: $model.settings[layer: layer.id][dynamicMember: kind.keyPath])
             }
+        }
+        if region.hasColorTools {
+            let adjustments = $model.settings[layer: layer.id]
+            let edited = { (page: MaskColorPage) in page.isAdjusted(adjustments.wrappedValue) }
+            let open = model.maskColorPage != nil
             Button {
-                withAnimation(.easeOut(duration: 0.15)) { colorToolsOpen.toggle() }
+                withAnimation(.easeOut(duration: 0.15)) { model.maskColorPage = open ? nil : .ranges }
             } label: {
                 HStack(spacing: 5) {
                     Image(systemName: "chevron.right")
                         .font(.system(size: 9, weight: .bold))
-                        .rotationEffect(.degrees(colorToolsOpen ? 90 : 0))
+                        .rotationEffect(.degrees(open ? 90 : 0))
                     Text("COLOR TOOLS").font(.caption.weight(.semibold)).tracking(0.8)
-                    if !colorToolsOpen, MaskColorPage.allCases.contains(where: edited) {
+                    if !open, MaskColorPage.allCases.contains(where: edited) {
                         Circle().fill(Color.lightsmith).frame(width: 5, height: 5)
                     }
                     Spacer()
@@ -1667,31 +1678,36 @@ private struct MaskSliders: View {
             }
             .buttonStyle(.plain)
             .padding(.top, 14)
-            .help(colorToolsOpen ? "Hide the mask's mixer and wheels" : "The mask's own mixer and wheels")
-            if colorToolsOpen {
+            .help(open ? "Hide the mask's ranges and wheels" : "The mask's own colour ranges and wheels")
+            if let page = model.maskColorPage {
                 TabBar {
                     HStack(spacing: 2) {
-                        ForEach(MaskColorPage.allCases) { page in
-                            PageTab(title: page.rawValue, selected: colorPage == page, dot: edited(page)) { colorPage = page }
+                        ForEach(MaskColorPage.allCases) { p in
+                            PageTab(title: p.rawValue, selected: page == p, dot: edited(p)) { model.maskColorPage = p }
                         }
                     }
                 }
-                switch colorPage {
-                case .mixer: MixerControls(model: model, mixer: adjustments.colorMixer)
-                case .wheels: WheelControls(model: model, grading: adjustments.colorGrading)
+                switch page {
+                case .ranges: StudioRangesPage(model: model)
+                case .wheels: BalanceControls(model: model, grading: adjustments.colorGrading, master: adjustments.colorStudio.master)
                 }
             }
         }
     }
 
-    @ViewBuilder private func slider(_ kind: MaskSlider) -> some View {
-        let id = layer.id
-        let value = $model.settings[layer: id][dynamicMember: kind.keyPath]
+}
+
+/// One mask slider: a layer's, or Portrait's Person's or Skin's (`title` in place of its own name).
+private struct MaskSliderRow: View {
+    @ObservedObject var model: MacEditorModel
+    let kind: MaskSlider
+    let region: MaskRegion
+    let value: Binding<Double>
+    var title: String?
+
+    var body: some View {
         switch kind {
-        case .exposure: EditSlider("Exposure", value: value, range: region.exposureRange, format: "%+.2f EV", model: model)
-        case .hue:
-            EditSlider("Hue", value: value, model: model,
-                       display: { v in v == 0 ? "0" : String(format: "%+.0f %@", v * 100, v < 0 ? "red" : "yellow") }, track: kind.track)
+        case .exposure: EditSlider(title ?? "Exposure", value: value, range: region.exposureRange, format: "%+.2f EV", model: model)
         case .temperature:
             EditSlider("Temperature", value: value, model: model, display: { v in
                 model.source?.regionTemperatureLabel(slider: v, edit: model.settings.temperature) ?? EditRenderer.Source.tintLabel(v)
@@ -1704,22 +1720,63 @@ private struct MaskSliders: View {
                 EditSlider("Sharpening", value: value, model: model)
                 SharpeningEye(model: model)
             }
-        default: EditSlider(kind.rawValue.capitalized, value: value, model: model, track: kind.track)
+        default: EditSlider(title ?? kind.title, value: value, model: model, track: kind.track)
         }
     }
 }
 
-/// Crop: the crop frame on or off, the aspects, then Rotation (Rotate, Flip, Straighten,
-/// Vertical, Horizontal).
+/// Portrait (docs/PORTRAIT-PLAN.md): everyone in the photo at once. Person and Skin are the
+/// person and skin layers (`settings[.person]`, `[.skin]`; moving one adds them); Face, Eyes,
+/// Mouth and Hair are Face Enhance, on each face.
+private struct PortraitControls: View {
+    @ObservedObject var model: MacEditorModel
+
+    var body: some View {
+        let people = model.portraitHasPeople, faces = model.portraitHasFaces
+        if model.masks.isFinding {
+            HStack(spacing: 6) {
+                ProgressView().controlSize(.mini)
+                Text("Finding people…").font(.caption).foregroundStyle(.secondary)
+            }
+        } else if model.masks.masks != nil, !people, !faces {
+            Note("No people found in this photo.")
+        } else if let count = model.portraitFaceCount {
+            HStack(spacing: 6) {
+                Text(count == 0 ? "No faces" : count == 1 ? "1 face" : "\(count) faces")
+                    .font(.callout).foregroundStyle(.secondary)
+                Spacer()
+                Button { model.showPortrait.toggle() } label: {
+                    Image(systemName: model.showPortrait ? "eye.fill" : "eye")
+                        .foregroundStyle(model.showPortrait ? Color.accentColor : .secondary)
+                }
+                .buttonStyle(.borderless)
+                .help(model.showPortrait ? "Hide what was found" : "Show what was found: the person, their skin and each face's parts")
+            }
+        }
+        ForEach(PortraitSection.allCases) { section in
+            Group {
+                SectionHeader(section.rawValue)
+                ForEach(section.sliders(in: model.settings), id: \.self, content: slider)
+            }
+            .disabled(section.isPeople ? !people : !faces)
+        }
+    }
+
+    @ViewBuilder private func slider(_ slider: PortraitSection.Slider) -> some View {
+        switch slider {
+        case let .layer(region, kind, title):
+            MaskSliderRow(model: model, kind: kind, region: region, value: $model.settings[region][dynamicMember: kind.keyPath], title: title)
+        case let .face(title, path):
+            EditSlider(title, value: $model.settings[dynamicMember: path], range: SliderRange.unit, model: model)
+        }
+    }
+}
+
+/// Crop: the aspects, then Rotation (Rotate, Flip, Straighten, Vertical, Horizontal).
 private struct CropControls: View {
     @ObservedObject var model: MacEditorModel
 
     var body: some View {
-        Button(model.cropping ? "Done" : "Show Crop Frame") { model.cropping.toggle() }
-            .buttonStyle(.borderedProminent)
-            .tint(model.cropping ? Color.lightsmith : .gray)
-            .frame(maxWidth: .infinity)
-            .help(model.cropping ? "Show the crop (↵)" : "Show the whole picture with the crop frame (C)")
         LazyVGrid(columns: [GridItem(.adaptive(minimum: 64), spacing: 6)], alignment: .leading, spacing: 6) {
             ForEach(CropAspect.allCases) { aspect in
                 Chip(title: aspect.label, selected: model.aspect == aspect) { model.setAspect(aspect) }
@@ -1741,12 +1798,14 @@ private struct CropControls: View {
                    onEditing: { model.straightening = $0 })
         EditSlider("Horizontal", value: $model.settings.shownHorizontal, range: SliderRange.upright, format: "%+.1f°", model: model,
                    onEditing: { model.straightening = $0 })
-        Note(model.cropping ? "Drag the frame's corners or inside it. ↵ or Done shows the crop." : "C or Show Crop Frame shows the whole picture with the crop frame.")
+        Note("Drag the frame's corners or inside it. ↵ or Done keeps the crop; Esc or Cancel puts it back.")
     }
 }
 
-/// Remove (docs/REMOVE-PLAN.md): the brush's Size and Feather when brushing;
-/// the removals in the edit, each with its eye (shown or not, to compare), Fill Again and ✕.
+/// Remove (docs/REMOVE-PLAN.md): the brush's Size and Feather when brushing; the removals as a
+/// list, as Masks lists masks, each with its share of the photo. Selecting one outlines its area
+/// on the picture and shows its eye (shown or not, to compare), Fill Again and Delete under the
+/// list (its right-click menu has them too); ＋, or none selected, marks a new one.
 private struct RemoveControls: View {
     @ObservedObject var model: MacEditorModel
 
@@ -1758,44 +1817,64 @@ private struct RemoveControls: View {
         } else if model.isRemoving {
             Note("Click the thing to remove, paint over it, or circle it. Add takes in more (its shadow); Subtract leaves out.")
         }
-        SectionHeader("Removals")
         let removals = model.settings.removals
+        PanelListHeader("Removals") {
+            Spacer()
+            Button { model.selectedRemoval = nil } label: { Image(systemName: "plus") }
+                .buttonStyle(.borderless)
+                .disabled(model.selectedRemoval == nil || model.readOnly)
+                .help("Mark a new one")
+        }
+        .padding(.top, 6)
         if removals.isEmpty {
             Note("None yet.")
         } else {
-            ForEach(Array(removals.enumerated()), id: \.element.id) { index, removal in
-                row(removal, number: index + 1)
+            PanelList(items: removals, selection: $model.selectedRemoval) { removal in
+                row(removal, number: (removals.firstIndex { $0.id == removal.id } ?? 0) + 1)
+            }
+            if let removal = removals.first(where: { $0.id == model.selectedRemoval }) {
+                HStack(spacing: 8) {
+                    Button { model.toggleShown(removal) } label: {
+                        Label(removal.shown ? "Shown" : "Hidden", systemImage: removal.shown ? "eye" : "eye.slash")
+                    }
+                    .help(removal.shown ? "Hide it, to compare" : "Show it")
+                    if model.filling == removal.id {
+                        ProgressView().controlSize(.small)
+                    } else {
+                        Button("Fill Again") { model.fillAgain(removal) }
+                            .disabled(model.filling != nil || model.readOnly)
+                            .help("Fill it anew over the picture as it is now")
+                    }
+                    Spacer()
+                    Button("Delete", role: .destructive) { model.deleteRemoval(removal) }
+                        .disabled(model.readOnly)
+                        .help("Delete this removal")
+                }
+                .controlSize(.small)
+                Note("Its area is outlined on the picture. To change it, delete it and mark it again.")
             }
         }
     }
 
     private func row(_ removal: Removal, number: Int) -> some View {
-        HStack(spacing: 8) {
-            Button { model.toggleShown(removal) } label: {
-                Image(systemName: removal.shown ? "eye" : "eye.slash").frame(width: 18)
-            }
-            .buttonStyle(.borderless)
-            .help(removal.shown ? "Hide it, to compare" : "Show it")
-            Image(systemName: removal.kind.systemImage)
-                .foregroundStyle(.secondary)
+        PanelListRow(systemImage: removal.kind.systemImage, share: model.coverageText(removal)) {
             Text("\(removal.kind.title) \(number)")
                 .foregroundStyle(removal.shown ? .primary : .secondary)
+            if !removal.shown {
+                Image(systemName: "eye.slash").font(.caption).foregroundStyle(.secondary)
+            }
             if removal.patch == nil {
                 Text("Not filled").font(.caption).foregroundStyle(.secondary)
             }
-            Spacer()
-            if model.filling == removal.id {
-                ProgressView().controlSize(.small)
-            } else {
-                Button("Fill Again") { model.fillAgain(removal) }
-                    .controlSize(.small)
-                    .disabled(model.filling != nil || model.readOnly)
-                    .help("Fill it anew over the picture as it is now")
-            }
-            Button { model.deleteRemoval(removal) } label: { Image(systemName: "xmark") }
-                .buttonStyle(.borderless)
+            if model.filling == removal.id { ProgressView().controlSize(.mini) }
+        }
+        .contextMenu {
+            Button(removal.shown ? "Hide" : "Show") { model.toggleShown(removal) }
+            Button("Fill Again") { model.fillAgain(removal) }
+                .disabled(model.filling != nil || model.readOnly)
+            Divider()
+            Button("Delete") { model.deleteRemoval(removal) }
                 .disabled(model.readOnly)
-                .help("Delete this removal")
         }
     }
 }

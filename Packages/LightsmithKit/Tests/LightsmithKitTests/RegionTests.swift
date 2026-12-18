@@ -75,9 +75,9 @@ final class RegionRecipeTests: XCTestCase {
         let t = AutoRegionTuning.self
         let dusk = t.sky(colour: SIMD3(51, 26, 20)), clear = t.sky(colour: SIMD3(64, -2, -30))
         let hazy = t.sky(colour: SIMD3(94, -6, -10)), grey = t.sky(colour: SIMD3(84, 2, 0))
-        XCTAssertGreaterThan(dusk.warmth, 0.1)
-        XCTAssertLessThan(clear.warmth, -0.05)
-        XCTAssertEqual(grey.warmth, 0)
+        XCTAssertGreaterThan(dusk.temperature, t.temperature(forWarmth: 0.1))
+        XCTAssertLessThan(clear.temperature, t.temperature(forWarmth: -0.05))
+        XCTAssertEqual(grey.temperature, 0)
         XCTAssertGreaterThan(hazy.dehaze, clear.dehaze + 0.05)
         XCTAssertEqual(grey.dehaze, t.skyDehaze)
         XCTAssertEqual(clear.contrast, t.skyContrast)
@@ -160,7 +160,7 @@ final class RegionTests: XCTestCase {
             let m = s[region]
             for (k, v) in [("exposure", m.exposure), ("contrast", m.contrast), ("dehaze", m.dehaze), ("clarity", m.clarity),
                            ("texture", m.texture), ("sharpening", m.sharpening),
-                           ("warmth", m.warmth), ("saturation", m.saturation), ("hue", m.hue)] {
+                           ("temperature", m.temperature), ("tint", m.tint), ("saturation", m.saturation)] {
                 out["\(region.rawValue).\(k)"] = v
             }
         }

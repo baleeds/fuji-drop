@@ -10,8 +10,10 @@ import Foundation
 /// `inverted`, `steps`), so a layer with one auto selection reads and saves as it did. Later
 /// selections are added to it, subtracted from it or intersected with it (`MaskSelection.Mode`).
 ///
-/// People is two layers kept side by side, the person and their skin (`MaskRegion.person`, then
-/// `.skin`), shown as one item with Face Enhance. Background is the Subject inverted.
+/// Portrait's Person and Skin are two layers kept side by side, the person and their skin
+/// (`MaskRegion.person`, then `.skin`; the iPhone shows them as one item with Face Enhance until
+/// it has Portrait). People in Masks is a layer like any other (`.people`). Background is the
+/// Subject inverted.
 public struct Mask: Codable, Equatable, Sendable, Identifiable {
     /// Its first selection's.
     public var id: UUID {
@@ -94,9 +96,13 @@ public struct Mask: Codable, Equatable, Sendable, Identifiable {
         self.init(first, adjustments: adjustments)
     }
 
+    /// The regions with a fixed id, in its order: the measured ones, then People (the mask), so
+    /// theirs stay as they were. Only add at the end (`MaskRegion.found`).
+    static let fixedIDOrder = MaskRegion.found
+
     /// The fixed id of a region's first layer.
     static func regionID(_ region: MaskRegion) -> UUID {
-        let n = MaskRegion.allCases.firstIndex(of: region) ?? 0
+        let n = fixedIDOrder.firstIndex(of: region) ?? 0
         return UUID(uuidString: String(format: "6D61736B-0000-4000-8000-%012X", n + 1))!
     }
 
@@ -440,8 +446,8 @@ public struct AutoMaskRef: Codable, Hashable, Sendable {
 }
 
 extension MaskRegion: Codable {
-    /// `a` as the region keeps it: People's person its tone only and its skin its own sliders
-    /// (as the People fields before layers did), the rest as they are.
+    /// `a` as the region keeps it: Portrait's Person and Skin their own sliders only (`sliders`),
+    /// the rest as they are.
     func keeping(_ a: EditSettings.MaskAdjustments) -> EditSettings.MaskAdjustments {
         guard isPeople else { return a }
         var out = EditSettings.MaskAdjustments()
@@ -455,7 +461,8 @@ extension MaskRegion: Codable {
     /// The editors' name for it.
     public var title: String {
         switch self {
-        case .person: return "People"
+        case .person: return "Person"
+        case .people: return "People"
         case .skin: return "Skin"
         case .linearGradient: return "Linear Gradient"
         case .radialGradient: return "Radial Gradient"
@@ -470,7 +477,7 @@ extension MaskRegion: Codable {
     public var maskGroup: String {
         typealias S = EditMasks.Snapshot
         if let group = sceneGroup { return S.scene(group.rawValue) }
-        return isPeople ? S.people : S.subject
+        return measured.isPeople ? S.people : S.subject
     }
 }
 

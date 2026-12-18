@@ -18,8 +18,17 @@ public enum AutoRegionTuning {
     /// (Dec 16, with creases in Under Eyes; was 0.5 and 0.25; full takes 85 % of a shadow's
     /// depth away), to be tuned on their photos.
     public static let faceBrowShadow = 0.66, faceUnderEyes = 0.33
-    /// The Skin mask's colour: a touch warmer and richer.
-    public static let skin = EditSettings.MaskAdjustments(warmth: 0.08, saturation: 0.04)
+    /// The Skin mask's colour: a touch warmer and richer. Its warmth was Warmth +0.08 (a tint on
+    /// the finished picture) until version 32; now the same shift in mireds on its Temperature
+    /// (`temperature(forWarmth:)`), to be retuned (docs/PORTRAIT-PLAN.md, milestone 4).
+    public static let skin = EditSettings.MaskAdjustments(temperature: temperature(forWarmth: 0.08), saturation: 0.04)
+
+    /// A mask's Temperature (−1…1, `EditRenderer.Source.temperatureSliderMireds` per unit) that
+    /// shifts the light by as many mireds as Warmth `w` did (its target neutral 6500 − 1500·w K
+    /// from 6500 K): what Auto's Warmth became when masks lost Warmth (version 32).
+    public static func temperature(forWarmth w: Double) -> Double {
+        (1e6 / (6500 - 1500 * w) - 1e6 / 6500) / EditRenderer.Source.temperatureSliderMireds
+    }
     /// A portrait's background: darker (the owner's median), and softer (owner, Dec 2: Texture
     /// −8, Clarity −6, for the owner's −7 Clarity).
     public static let background = EditSettings.MaskAdjustments(exposure: -0.13, clarity: -0.06, texture: -0.08)
@@ -28,7 +37,8 @@ public enum AutoRegionTuning {
     public static let portraitSubject = EditSettings.MaskAdjustments(clarity: 0.03, texture: 0.06, sharpening: 0.06)
     public static let subject = EditSettings.MaskAdjustments(exposure: 0.09, contrast: 0.03, clarity: 0.05)
     /// Sky: contrast and saturation always; warmth with its colour (a warm sky warmer, a blue one
-    /// bluer); dehaze with its haze (`sky(colour:)`).
+    /// bluer), as Temperature (`temperature(forWarmth:)`, since version 32); dehaze with its haze
+    /// (`sky(colour:)`).
     public static let skyContrast = 0.15, skySaturation = 0.10
     /// Warmth per unit of the sky's warm–cool colour beyond `skyWarmthDeadBand` (L*a*b* along
     /// the orange–blue axis, `skyWarmness`), held to ±`skyWarmthCap`. The owner's: dusk sky
@@ -70,7 +80,7 @@ public enum AutoRegionTuning {
         let bright = min(max((lab.x - skyBright) / skyBrightRange, 0), 1)
         let exposure = snow > skySnowFloor ? 0 : skyWashedExposure * haze * bright
         return .init(exposure: exposure, contrast: skyContrast, dehaze: skyDehaze + skyHazeDehaze * haze,
-                     warmth: warmth, saturation: skySaturation)
+                     temperature: temperature(forWarmth: warmth), saturation: skySaturation)
     }
     public static let mountains = EditSettings.MaskAdjustments(dehaze: 0.08)
     /// A landscape (no faces, sky over `skyCoverage`) pops a little more overall (owner, Dec 2):
@@ -203,10 +213,10 @@ extension AutoAdjust {
             notes.append(String(format: "landscape: dehaze %+.2f, saturation %+.2f", s.dehaze, s.saturation))
             let sky = r.sky(colour: found.skyColour, snow: found.snow)
             s[.sky] = sky
-            notes.append(String(format: "sky (%.0f%%%@%@): exposure %+.2f, contrast %+.2f, saturation %+.2f, warmth %+.2f, dehaze %+.2f", found.sky * 100,
+            notes.append(String(format: "sky (%.0f%%%@%@): exposure %+.2f, contrast %+.2f, saturation %+.2f, temperature %+.3f, dehaze %+.2f", found.sky * 100,
                                 found.skyColour.map { String(format: ", L* %.0f, warmness %+.0f, haze %.2f", $0.x, r.skyWarmness($0), r.skyHaze($0)) } ?? "",
                                 found.snow > r.skySnowFloor ? String(format: ", snow %.2f: not darkened", found.snow) : "",
-                                sky.exposure, sky.contrast, sky.saturation, sky.warmth, sky.dehaze))
+                                sky.exposure, sky.contrast, sky.saturation, sky.temperature, sky.dehaze))
         }
         if found.mountains >= r.mountainsCoverage {
             s[.mountains] = r.mountains

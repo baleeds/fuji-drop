@@ -31,7 +31,7 @@ final class MaskTests: XCTestCase {
         var s = EditSettings()
         s.exposure = 0.5
         XCTAssertLessThan(s.forStorage.version, EditSettings.layersVersion)
-        s[.water].warmth = 0.2
+        s[.water].saturation = 0.2
         XCTAssertEqual(s.forStorage.version, EditSettings.layersVersion)
     }
 
@@ -89,7 +89,7 @@ final class MaskTests: XCTestCase {
         XCTAssertEqual(s.layers.map(\.region), [.subject, .sky, .windows], "back to no change, the layer stays (named, say)")
         XCTAssertEqual(s.masksInUse, [.subject, .windows], "and changes nothing")
         s.removeLayer(id: s.layers[1].id)
-        s[.skin].hue = 0.2
+        s[.skin].saturation = 0.2
         XCTAssertEqual(s.layers.map(\.region), [.person, .skin, .subject, .windows], "People: the person and their skin")
         s[.skin] = .init()
         XCTAssertEqual(s.layers.count, 4, "People stays")
@@ -115,7 +115,8 @@ final class MaskTests: XCTestCase {
         XCTAssertEqual(Mask(.background).title, "Background")
         sky.name = "Not the sky"
         XCTAssertEqual(sky.title, "Not the sky")
-        XCTAssertEqual(Mask(.person).title, "People")
+        XCTAssertEqual(Mask(.person).title, "Person", "Portrait's")
+        XCTAssertEqual(Mask(.people).title, "People")
     }
 
     func testItemsGroupPeopleInTheOrderAdded() {
@@ -127,7 +128,7 @@ final class MaskTests: XCTestCase {
         XCTAssertEqual(s.layers.map(\.region), [.person, .skin, .background, .sky], "the tool's order")
         // The +: after the rest.
         s.addMaskItem(.windows)
-        XCTAssertEqual(s.maskItems.map(\.title), ["People", "Background", "Sky", "Windows"], "render order")
+        XCTAssertEqual(s.maskItems.map(\.title), ["Person", "Background", "Sky", "Windows"], "render order")
         XCTAssertEqual(s.maskItems[0].layers.map(\.region), [.person, .skin])
         s.layers.removeLast()
         let copy = s.duplicateLayer(id: s.layers[3].id)
@@ -135,7 +136,7 @@ final class MaskTests: XCTestCase {
         XCTAssertNil(s.duplicateLayer(id: s.layers[0].id), "one People")
         s.layers[3].adjustments.exposure = 1
         s.faceEyes = 0.5
-        XCTAssertEqual(s.maskItems.map(\.title), ["People", "Background", "Sky", "Sky"], "a duplicate after its original")
+        XCTAssertEqual(s.maskItems.map(\.title), ["Person", "Background", "Sky", "Sky"], "a duplicate after its original")
         XCTAssertTrue(s.isAdjusted(s.maskItems[2]))
         XCTAssertTrue(s.isAdjusted(s.maskItems[0]), "Face Enhance is People's")
         s.resetMaskItem(s.maskItems[0])
@@ -159,7 +160,7 @@ final class MaskTests: XCTestCase {
         s.addMaskItem(.sky)
         let id = s.addMaskItem(.person)
         XCTAssertEqual(s.layers.map(\.region), [.sky, .person, .skin])
-        XCTAssertEqual(s.maskItems.map(\.title), ["Sky", "People"])
+        XCTAssertEqual(s.maskItems.map(\.title), ["Sky", "Person"])
         XCTAssertEqual(s.addMaskItem(.person), id, "one People")
     }
 
@@ -175,7 +176,7 @@ final class MaskTests: XCTestCase {
         var s = EditSettings.unedited(source)
         s[.background] = .init(exposure: -0.4, clarity: -0.3)
         s[.sky] = .init(exposure: -0.5, saturation: 0.2)
-        s.layers.append(Mask(id: UUID(), mask: AutoMaskRef(.sky), adjustments: .init(warmth: 0.3)))
+        s.layers.append(Mask(id: UUID(), mask: AutoMaskRef(.sky), adjustments: .init(temperature: 0.3)))
         s.layers.append(Mask(id: UUID(), mask: AutoMaskRef(.sky), inverted: true, adjustments: .init(texture: 0.3)))
         s[.person].exposure = 0.3
         s.faceSkin = 0.4

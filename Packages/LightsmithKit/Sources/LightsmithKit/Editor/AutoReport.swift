@@ -60,14 +60,16 @@ extension AutoAdjust {
             let (a, b) = (before[region], after[region])
             let tool = "Mask: " + region.rawValue.capitalized
             add(tool, "Exposure", a.exposure, b.exposure, ev)
+            add(tool, "Highlights", a.highlights, b.highlights, slider)
+            add(tool, "Shadows", a.shadows, b.shadows, slider)
             add(tool, "Contrast", a.contrast, b.contrast, slider)
             add(tool, "Dehaze", a.dehaze, b.dehaze, slider)
             add(tool, "Clarity", a.clarity, b.clarity, slider)
             add(tool, "Texture", a.texture, b.texture, slider)
             add(tool, "Sharpening", a.sharpening, b.sharpening, slider)
-            add(tool, "Warmth", a.warmth, b.warmth, slider)
+            add(tool, "Temperature", a.temperature, b.temperature, slider)
+            add(tool, "Tint", a.tint, b.tint, slider)
             add(tool, "Saturation", a.saturation, b.saturation, slider)
-            add(tool, "Hue", a.hue, b.hue, slider)
         }
         return out
     }

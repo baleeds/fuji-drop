@@ -18,6 +18,12 @@ extension CopiedEdit {
             guard !Self.isZero(String(format: format, (v - (onAuto ? 0 : baseline)) * scale)) else { return }
             parts.append("\(name) \(String(format: format, v * scale))")
         }
+        /// A pair of sliders (Eyes, Hair) as one when its halves are alike, else each.
+        func pair(_ name: String, _ first: (String, KeyPath<EditSettings, Double>), _ second: (String, KeyPath<EditSettings, Double>)) {
+            if s[keyPath: first.1] == s[keyPath: second.1], a[keyPath: first.1] == a[keyPath: second.1] { return add(name, first.1) }
+            add(first.0, first.1)
+            add(second.0, second.1)
+        }
         switch group {
         case .look:
             let name = StockChoice(s).name ?? "Neutral"
@@ -45,16 +51,17 @@ extension CopiedEdit {
             if s.colorStudio != ColorStudio() { parts.append("Color Editor") }
         case .faces:
             add("Smooth Skin", \.faceSkin)
-            add("Eyes", \.faceEyes)
+            pair("Eyes", ("Eye Whites", \.faceEyeWhites), ("Iris", \.faceIris))
             add("Teeth", \.faceTeeth)
             add("Lips", \.faceLips)
-            add("Hair", \.faceHair)
+            pair("Hair", ("Hair Definition", \.faceHairDefinition), ("Hair Color", \.faceHairColor))
             add("Brow Shadow", \.faceBrowShadow)
             add("Under Eyes", \.faceUnderEyes)
             return (parts + layerParts(group)).joined(separator: " · ").nonEmpty ?? "nothing to paste"
         case .regions:
-            let plain = Set(MaskRegion.allCases.compactMap { s.layerIndex($0) })
-            // As the paste takes them with gradients on: gradients and regions, never People.
+            let plain = Set(MaskRegion.found.compactMap { s.layerIndex($0) })
+            // As the paste takes them with gradients on: gradients and combined regions, never
+            // Portrait's.
             let custom = s.layers.indices.filter { i in
                 !plain.contains(i) && s.layers[i].selections.allSatisfy { $0.gradient != nil || $0.autoMask.map { !$0.kind.isPeople } ?? false }
             }.count

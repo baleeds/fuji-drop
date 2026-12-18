@@ -48,10 +48,48 @@ extension EditSettings {
         return items
     }
 
-    /// The item holding the layer `selected` (an editor's selection), else the first.
-    public func maskItem(selected: UUID?) -> MaskItem? {
-        let items = maskItems
+    /// The Masks list where Portrait has the person and their skin (docs/PORTRAIT-PLAN.md; both
+    /// editors): every item but those two. A People mask (`MaskRegion.people`) is listed.
+    public var listedMaskItems: [MaskItem] { maskItems.filter { !$0.isPeople } }
+
+    /// The listed item holding the layer `selected` (an editor's selection), else the first.
+    public func listedMaskItem(selected: UUID?) -> MaskItem? {
+        let items = listedMaskItems
         return items.first { $0.layers.contains { $0.id == selected } } ?? items.first
+    }
+
+    /// Whether Portrait changes the picture: its Person's or Skin's sliders (the person and skin
+    /// layers), or Face Enhance.
+    public var usesPortrait: Bool { !self[.person].isIdentity || !self[.skin].isIdentity || usesFaces }
+
+    /// Portrait's Person and Skin can be adjusted (both editors): a person was found (`masks`; nil
+    /// until they are), or they're in use.
+    public func portraitHasPeople(found masks: EditMasks?) -> Bool {
+        masks?.hasPersonMask == true || !self[.person].isIdentity || !self[.skin].isIdentity
+    }
+
+    /// Its Face, Eyes, Mouth and Hair can: a face was found, or they're in use.
+    public func portraitHasFaces(found masks: EditMasks?) -> Bool { masks?.hasFaces == true || usesFaces }
+
+    /// The Portrait tab shows: the photo has people or faces (`photoHasPeople`, checked as it
+    /// opens, `PhotoReading.hasPeople`), or Portrait can be adjusted.
+    public func showsPortrait(photoHasPeople: Bool, found masks: EditMasks?) -> Bool {
+        photoHasPeople || portraitHasPeople(found: masks) || portraitHasFaces(found: masks)
+    }
+
+    /// The picture a mask's colour editor reads (its dropper, its hue strip): the colour editor's
+    /// input (`colourEditorInput`), without the layer `id`'s own ranges either.
+    public func colourEditorInput(withoutLayer id: UUID?) -> EditSettings {
+        var s = self
+        if let id { s[layer: id].colorStudio = ColorStudio() }
+        return s.colourEditorInput
+    }
+
+    /// Portrait's Reset: its Person, Skin and Face Enhance at none; the layers stay.
+    public mutating func resetPortrait() {
+        // At none, the region subscript adds no layer.
+        for region in [MaskRegion.person, .skin] { self[region] = MaskAdjustments() }
+        clearFaceEnhance()
     }
 
     /// The adjustments of the layer with `id` (none if there's no such layer; set: ignored then):
@@ -192,12 +230,15 @@ extension EditSettings {
 }
 
 extension EditMasks {
-    /// What the Masks tool's + offers, in its order (`MaskRegion.toolOrder`): People (when
-    /// there are people or faces), the Subject and Background, and the scene regions found.
+    /// What the Masks tool's + offers, in its order (`MaskRegion.toolOrder`): People (when a
+    /// person was found), the Subject and Background, and the scene regions found. Not Portrait's
+    /// person and skin (docs/PORTRAIT-PLAN.md).
     public var addableRegions: [MaskRegion] {
         MaskRegion.toolOrder.filter { region in
             switch region {
-            case .person: return hasPeople
+            case .person: return false
+            // The person mask: not on faces alone.
+            case .people: return hasPersonMask
             case .subject, .background: return subject != nil
             default: return region.sceneGroup != nil && has(region)
             }
@@ -238,7 +279,7 @@ extension EditMasks {
         return coverage(item.main).map { Self.percent($0) } ?? ""
     }
 
-    private static func percent(_ v: Double?) -> String {
+    static func percent(_ v: Double?) -> String {
         let v = v ?? 0
         return v < 0.01 ? "<1%" : "\(Int((v * 100).rounded()))%"
     }
@@ -254,9 +295,15 @@ public struct MaskOverlay: Equatable, Sendable {
     public var faces: Bool
     /// A removal being marked (`RemovalDraft`): red, nothing dimmed round it.
     public var removing = false
+    /// A removal selected in the Remove tool's list: its area's edge as a line, so its fill shows
+    /// through (nothing tinted or dimmed).
+    public var outlining = false
     /// Show Blur Map (the Detail tool's Lens Blur): what's out of focus, not a mask
     /// (`LensBlur.blurMapTint`).
     public var showsBlurMap = false
+
+    /// What Portrait found (its eye): the person and their skin tinted, and each face's parts.
+    public static let portrait = MaskOverlay(layers: [Mask(.person), Mask(.skin)], faces: true)
 
     /// The blur already there, as Lens Blur reads it.
     public static let blurMap: MaskOverlay = { var o = MaskOverlay(layers: [], faces: false); o.showsBlurMap = true; return o }()
@@ -274,6 +321,11 @@ public struct MaskOverlay: Equatable, Sendable {
         (layers, faces, removing) = ([layer], false, true)
     }
 
+    /// A removal's area outlined (`outlining`).
+    public init(outlining removal: Removal) {
+        (layers, faces, outlining) = ([Mask(MaskSelection(id: removal.id, source: .brush(MaskBrush(file: removal.area))))], false, true)
+    }
+
     /// A removal's red.
     static let removalTint = (red: 1.0, green: 0.12, blue: 0.08)
 
@@ -282,6 +334,7 @@ public struct MaskOverlay: Equatable, Sendable {
         let resolver = EditRenderer.MaskResolver(masks: masks, guide: guide)
         let found = layers.compactMap { layer in resolver.mask(layer).map { (layer.region, $0) } }
         let extent = guide.extent
+        if outlining { return Self.outline(found.map(\.1), extent: extent) }
         // Each layer's colour where it is, at `strength`, stacked in order; then multiplied by the
         // picture in grey (lifted, so dark areas still take it) in one pass, however many layers.
         let colours = found.map { region, mask -> CIImage in
@@ -318,6 +371,26 @@ public struct MaskOverlay: Equatable, Sendable {
         return tints.reduce(below) { below, layer in below.map { layer.composited(over: $0) } ?? layer }
     }
 
+    /// The masks' edges: a white line just outside each, on a darker halo so it shows on light
+    /// and dark alike. Its width follows the picture's size, so it's the same on screen.
+    private static func outline(_ masks: [CIImage], extent: CGRect) -> CIImage? {
+        let r = max(1.5, max(extent.width, extent.height) / 600)
+        // What the mask grows into, made hard-edged (a feathered area's edge as a line too).
+        func ring(_ grown: CIImage, _ mask: CIImage) -> CIImage {
+            EditRenderer.channelMatrix(grown.applyingFilter("CIDifferenceBlendMode", parameters: [kCIInputBackgroundImageKey: mask]),
+                                       scale: SIMD3(4, 0, 0))
+                .applyingFilter("CIColorClamp")
+        }
+        let lines = masks.map { mask in
+            // The halo's growth from the line's (r, then 1.5r more: 2.5r), not from the mask again.
+            let line = EditRenderer.morphed(mask, by: r), halo = EditRenderer.morphed(line, by: r * 1.5)
+            return EditRenderer.maskOverlay(ring(line, mask), red: 1, green: 1, blue: 1, alpha: 1)
+                .composited(over: EditRenderer.maskOverlay(ring(halo, mask), red: 0, green: 0, blue: 0, alpha: 0.55))
+        }
+        guard let first = lines.first else { return nil }
+        return lines.dropFirst().reduce(first) { $1.composited(over: $0) }.cropped(to: extent)
+    }
+
     /// How dark Show Mask makes the picture outside the mask, and how much of the tint shows
     /// inside it.
     public static let outsideDim = 0.6, strength = 0.8
@@ -327,7 +400,7 @@ extension MaskRegion {
     /// The SF Symbol for its item.
     public var systemImage: String {
         switch self {
-        case .person, .skin: return "person.2"
+        case .person, .skin, .people: return "person.2"
         case .subject: return "viewfinder"
         case .background: return "person.and.background.dotted"
         case .sky: return "cloud.sun"
@@ -353,7 +426,7 @@ extension MaskRegion {
     /// are yellow with their skin blue, so the two read apart.
     public var tint: (red: Double, green: Double, blue: Double) {
         switch self {
-        case .person: return (1, 0.85, 0.1)
+        case .person, .people: return (1, 0.85, 0.1)
         case .skin: return (0.25, 0.5, 1)
         case .subject: return (1, 0.25, 0.4)
         case .background: return (0.25, 0.55, 1)
@@ -377,7 +450,7 @@ extension MaskRegion {
     /// The Masks tool's order, in both editors (owner, Dec 7): People, Subject, Background, Sky,
     /// Windows, Mountains, Water, Greenery, Ground, then the rest. Skin goes with People.
     public static let toolOrder: [MaskRegion] = {
-        let first: [MaskRegion] = [.person, .subject, .background, .sky, .windows, .mountains, .water, .greenery, .ground]
+        let first: [MaskRegion] = [.person, .people, .subject, .background, .sky, .windows, .mountains, .water, .greenery, .ground]
         return first + allCases.filter { !first.contains($0) && $0 != .skin }
     }()
 

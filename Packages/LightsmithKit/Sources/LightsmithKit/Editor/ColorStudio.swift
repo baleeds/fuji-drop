@@ -238,7 +238,7 @@ public struct ColorRange: Codable, Equatable, Sendable, Identifiable {
         return r
     }
 
-    /// Capture One's Basic colours (and the mixer's), and Skin.
+    /// Capture One's Basic colours, and Skin.
     public enum Preset: String, CaseIterable, Identifiable, Sendable {
         case red, orange, yellow, green, aqua, blue, purple, magenta, skin
         public var id: String { rawValue }
@@ -487,6 +487,14 @@ public struct ColorStudio: Codable, Equatable, Sendable {
         var s = self
         s.curveTable = [:]
         s.warp = ColorWarp()
+        return s
+    }
+
+    /// What a mask keeps (`EditSettings.MaskAdjustments.colorStudio`, docs/PORTRAIT-PLAN.md): its
+    /// ranges and Offset; no Density, curves or warp mesh.
+    public var forMask: ColorStudio {
+        var s = forPhoto
+        s.density = 0
         return s
     }
 

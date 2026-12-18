@@ -276,14 +276,14 @@ final class EditTransferTests: XCTestCase {
     func testPeopleAndSkinGoWithFaces() throws {
         var s = EditSettings()
         s[.person] = .init(exposure: 0.2)
-        s[.skin] = .init(warmth: 0.1)
+        s[.skin] = .init(tint: 0.1)
         s[.sky] = .init(exposure: -0.5)
         let regions = try paste(CopiedEdit(settings: s), onto: PasteTarget(settings: EditSettings()), [.regions: .fixed])
         XCTAssertNil(regions.layerIndex(.person))
         XCTAssertNotNil(regions.layerIndex(.sky))
         let faces = try paste(CopiedEdit(settings: s), onto: PasteTarget(settings: EditSettings()), [.faces: .fixed])
         XCTAssertEqual(faces[.person].exposure, 0.2)
-        XCTAssertEqual(faces[.skin].warmth, 0.1)
+        XCTAssertEqual(faces[.skin].tint, 0.1)
         XCTAssertNil(faces.layerIndex(.sky))
     }
 
@@ -305,6 +305,22 @@ final class EditTransferTests: XCTestCase {
         XCTAssertNil(with.layers[1].selections[0].autoMask?.version, "on the target's own masks")
         let again = try paste(copied, onto: PasteTarget(settings: with), [.regions: .fixed], gradients: true)
         XCTAssertEqual(again.layers.count, 2, "pasting again replaces them")
+    }
+
+    /// A People mask pastes with Regions, as a region on the person's mask: where the target has
+    /// people, not where it hasn't; never with Faces (Portrait's).
+    func testAPeopleMaskPastesWithRegions() throws {
+        var s = EditSettings()
+        let id = s.addMaskItem(.people)
+        s[layer: id].exposure = 0.5
+        let copied = CopiedEdit(settings: s)
+        let withPeople = try paste(copied, onto: PasteTarget(settings: EditSettings(), regions: [.person, .skin]), [.regions: .fixed])
+        XCTAssertEqual(withPeople.layers.map(\.region), [.people])
+        XCTAssertEqual(withPeople[layer: id].exposure, 0.5)
+        let none = try paste(copied, onto: PasteTarget(settings: EditSettings(), regions: [.sky]), [.regions: .fixed])
+        XCTAssertTrue(none.layers.isEmpty, "no people there")
+        let faces = try paste(copied, onto: PasteTarget(settings: EditSettings(), regions: [.person, .skin]), [.faces: .fixed])
+        XCTAssertTrue(faces.layers.isEmpty)
     }
 
     // MARK: Geometry
@@ -390,7 +406,7 @@ final class EditTransferTests: XCTestCase {
         var auto = EditSettings()
         auto[.sky] = .init(exposure: -0.4)
         auto[.person] = .init(exposure: 0.2)
-        auto[.skin] = .init(warmth: 0.1)
+        auto[.skin] = .init(tint: 0.1)
         var s = auto
         s.toggleInverted(id: s.layers[try XCTUnwrap(s.layerIndex(.sky))].id)
         s.addSelection(.linearGradient, mode: .intersect, toLayer: s.layers[try XCTUnwrap(s.layerIndex(.skin))].id)
@@ -407,7 +423,7 @@ final class EditTransferTests: XCTestCase {
     func testDeletingOnePeopleLayerKeepsTheOther() throws {
         var auto = EditSettings()
         auto[.person] = .init(exposure: 0.2)
-        auto[.skin] = .init(warmth: 0.1)
+        auto[.skin] = .init(tint: 0.1)
         var s = auto
         if let i = s.layerIndex(.skin) { s.layers.remove(at: i) }
         let out = try paste(CopiedEdit(settings: s, auto: auto), onto: PasteTarget(settings: auto, auto: auto), [.faces: .fixed])

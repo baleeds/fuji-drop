@@ -72,6 +72,17 @@ public enum FilmTuning {
     /// Gradients, the brush and smart selections: Background's to start with, as they can be over
     /// anything; its own so it can be tuned apart.
     static let drawnHighlights: Shoulder = (knee: 62.0, width: 1.5, slope: 0.8)
+    /// Portrait's Person (docs/PORTRAIT-PLAN.md): the drawn masks' to start with, its own so it
+    /// can be tuned apart.
+    static let personHighlights: Shoulder = (knee: 62.0, width: 1.5, slope: 0.8)
+    /// A mask's Shadows (version 32, `FilmLight.maskedTone`), every region alike: a soft toe from
+    /// where the stock renders a grey at `knee` luma, easing in over `width` stops, then lifting by
+    /// `slope` per stop below at full slider (deepening, the same the other way), measured half
+    /// from the pixel and half from its region as Highlights is. The darkest stay put: the toe
+    /// fades out from `depth` stops below the knee over `fade` more, by the pixel's own light,
+    /// as the whole frame's Shadows keeps the photo's black. Starting values, not yet tuned.
+    typealias Toe = (knee: Double, width: Double, slope: Double, depth: Double, fade: Double)
+    static let maskShadows: Toe = (knee: 35.0, width: 1.5, slope: 0.4, depth: 5.0, fade: 2.5)
     /// The share of a pixel's stops measured from its region (`highlightsRegionShare`).
     static let highlightsRegionShare = 0.5
 }
@@ -96,6 +107,10 @@ enum FilmLight {
 
     static float luminance(float3 c) { return dot(c, float3(0.2126, 0.7152, 0.0722)); }
 
+    // A soft knee: x stops past it, eased in over w (quadratic), then linear. The masks' Highlights
+    // shoulder and Shadows toe alike.
+    static float softKnee(float x, float w) { return x < w ? x * x / (2.0 * w) : x - 0.5 * w; }
+
     // Highlights and Shadows. base.r: the region's luminance. In stops: mid-grey (x), the base
     // layer's shift to this decode (y), protected black (z). Shadows: global weight, a, knee
     // light, local stops (sh); then the same for Highlights (hi).
@@ -119,19 +134,32 @@ enum FilmLight {
     static float regionHighlights(float y, float base, float4 k, float4 r) {
         float region = max(base, 1e-6) * exp2(k.w);
         float x = max(mix(log2(max(y, 1e-6) / k.x), log2(region / k.x), r.x), 0.0);
-        float shoulder = x < k.y ? x * x / (2.0 * k.y) : x - 0.5 * k.y;
-        return clamp(k.z * shoulder, -6.0, 3.0);
+        return clamp(k.z * softKnee(x, k.y), -6.0, 3.0);
     }
 
-    // A mask region's exposure, contrast (t: as filmRegionTone's p) and Highlights (k, r: as
-    // regionHighlights'; k.z 0 for none) as one gain in stops, scaled by the mask (m.r), so a
-    // half-masked pixel gets half the stops (not half the light: −4 EV at half the mask is −2,
-    // where blending the light would leave it nearly as bright as before).
+    // A mask region's Shadows, in stops: a soft toe below knee light s.x, s.y stops wide, s.z
+    // per stop (positive lifts), on stops measured as regionHighlights' (region at s.w stops less
+    // light; share r.x), fading out from r.y stops below the knee over r.z more by the pixel's own.
+    static float regionShadows(float y, float base, float4 s, float4 r) {
+        float region = max(base, 1e-6) * exp2(s.w);
+        float pixel = log2(s.x / max(y, 1e-6));
+        float x = max(mix(pixel, log2(s.x / region), r.x), 0.0);
+        float kept = 1.0 - ease(r.y, r.y + r.z, pixel);
+        return clamp(s.z * softKnee(x, s.y) * kept, -3.0, 3.0);
+    }
+
+    // A mask region's exposure, contrast (t: as filmRegionTone's p), Highlights (k, r: as
+    // regionHighlights'; k.z 0 for none) and Shadows (s: as regionShadows'; s.z 0 for none) as
+    // one gain in stops, scaled by the mask (m.r), so a half-masked pixel gets half the stops (not
+    // half the light: −4 EV at half the mask is −2, where blending the light would leave it nearly
+    // as bright as before). Highlights and Shadows read the light after the exposure.
     [[stitchable]] float4 filmMaskedTone(coreimage::sample_t px, coreimage::sample_t base, coreimage::sample_t m,
-                                         float4 t, float4 k, float4 r) {
+                                         float4 t, float4 k, float4 r, float4 s) {
         float y = max(luminance(px.rgb), t.z / 256.0);
         float g = clamp(t.x + (t.y - 1.0) * log2(y / t.z), -8.0, 8.0);
-        if (k.z != 0.0) { g += regionHighlights(luminance(px.rgb) * exp2(g), base.r, k, r); }
+        float exposed = luminance(px.rgb) * exp2(g);
+        if (k.z != 0.0) { g += regionHighlights(exposed, base.r, k, r); }
+        if (s.z != 0.0) { g += regionShadows(exposed, base.r, s, r); }
         return float4(px.rgb * exp2(g * clamp(m.r, 0.0, 1.0)), px.a);
     }
 
@@ -189,24 +217,31 @@ enum FilmLight {
         1 + FilmTuning.contrastStrength * min(max(contrast, -1), 1)
     }
 
-    /// A mask region's Exposure, Contrast (around `pivot`) and Highlights (−1…1: negative pulls
-    /// its bright end down, `MaskRegion.highlightsTuning`) on linear light as one gain in stops,
+    /// A mask region's Exposure, Contrast (around `pivot`), Highlights (−1…1: negative pulls
+    /// its bright end down, `MaskRegion.highlightsTuning`) and Shadows (−1…1: positive lifts its dark
+    /// end, `FilmTuning.maskShadows`) on linear light as one gain in stops,
     /// scaled by `mask` (`filmMaskedTone`): blended in stops, not light, so a region darkened by
     /// several stops has no bright rim where its mask fades. `base`: the base layer (luminance)
-    /// at `shift` stops less light than `light` (nil without Highlights, which alone read it);
-    /// `stock` and `exposure` (the edit's total): where the shoulder's knee falls in this light.
+    /// at `shift` stops less light than `light` (nil without Highlights and Shadows, which alone
+    /// read it); `stock` and `exposure` (the edit's total): where the knees fall in this light.
     static func maskedTone(_ light: CIImage, mask: CIImage, adjustments a: EditSettings.MaskAdjustments, region: MaskRegion,
                            pivot: Double, base: CIImage?, shift: Double, stock: FilmStock, exposure: Double) -> CIImage {
         let t = CIVector(x: a.exposure, y: contrastPower(a.contrast), z: max(pivot, 1e-6), w: 0)
-        var (k, r) = (CIVector(x: 1, y: 1, z: 0, w: 0), CIVector(x: 0, y: 0, z: 0, w: 0))
-        if a.usesHighlights, base != nil, let h = region.highlightsTuning {
+        var k = CIVector(x: 1, y: 1, z: 0, w: 0), sh = CIVector(x: 1, y: 1, z: 0, w: 0)
+        let toe = FilmTuning.maskShadows
+        let r = CIVector(x: FilmTuning.highlightsRegionShare, y: toe.depth, z: toe.fade, w: 0)
+        if a.usesHighlights, base != nil {
+            let h = region.highlightsTuning
             let knee = Self.light(rendering: h.knee, stock: stock, exposure: exposure)
             // The region's light is measured after its exposure (the kernel adds it to the pixel).
             k = CIVector(x: knee, y: h.width, z: h.slope * min(max(a.highlights, -1), 1), w: shift + a.exposure)
-            r = CIVector(x: FilmTuning.highlightsRegionShare, y: 0, z: 0, w: 0)
+        }
+        if a.usesShadows, base != nil {
+            let knee = Self.light(rendering: toe.knee, stock: stock, exposure: exposure)
+            sh = CIVector(x: knee, y: toe.width, z: toe.slope * min(max(a.shadows, -1), 1), w: shift + a.exposure)
         }
         let unread = CIImage(color: .black).cropped(to: CGRect(x: 0, y: 0, width: 1, height: 1))
-        return apply("filmMaskedTone", light, [base ?? unread, mask, t, k, r])
+        return apply("filmMaskedTone", light, [base ?? unread, mask, t, k, r, sh])
     }
 
     /// The grey linear light `stock` renders at `luma` (0–100; mean of the encoded channels, as

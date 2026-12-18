@@ -94,21 +94,23 @@ struct LibraryPhotoViewer: View {
                 if !editor.selecting { editor.doneSelecting() }
                 return .handled
             }
-            if editor.isRemoving {
-                // As its Remove.
+            // Remove: as its bar's Remove while something's marked; otherwise, as Crop, Done.
+            if editor.hasMarked {
                 editor.removeMarked()
                 return .handled
             }
-            guard editor.cropping else { return .ignored }
-            editor.cropping = false
+            guard editor.frameTool != nil else { return .ignored }
+            editor.finishTool(keep: true)
             return .handled
         }
         .onKeyPress(characters: .init(charactersIn: "\\aAcCrRyY"), phases: .down) { press in
             guard editing, press.modifiers.isDisjoint(with: [.command, .control, .option]) else { return .ignored }
             switch press.characters.lowercased() {
             case "\\": if editor.phase == .ready { editor.showingOriginal.toggle() }
-            case "c": if editor.phase == .ready { editor.cropping.toggle() }
-            case "r": if editor.phase == .ready, !editor.cropping { editor.selectingScopeRegion.toggle() }
+            case "c": editor.startTool(.crop)
+            case "r" where press.modifiers.contains(.shift):
+                if editor.phase == .ready, !editor.cropping { editor.selectingScopeRegion.toggle() }
+            case "r": if !editor.readOnly { editor.startTool(.remove) }
             case "y": if editor.phase == .ready { editor.comparing.toggle() }
             default: editor.auto()
             }

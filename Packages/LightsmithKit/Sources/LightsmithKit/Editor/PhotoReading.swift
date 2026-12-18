@@ -148,6 +148,20 @@ public final class PhotoReading: @unchecked Sendable {
         }
     }
 
+    /// The masks in hand: the photo's saved ones (`use(savedMasks:)`), or measured; nil before.
+    public var masksInHand: EditMasks? { (referenceReading ?? self)._masks.value }
+
+    /// Whether the photo has people or faces, measured ahead of the other masks (and kept for
+    /// them) unless the masks are in hand. Blocking; gives way to interactive renders. Only
+    /// what `prime` measured is read: false for what it skipped (cancelled).
+    public var hasPeople: Bool {
+        if let masks = masksInHand { return masks.hasPeople }
+        prime([.people, .faces], yielding: true)
+        if let masks = masksInHand { return masks.hasPeople }
+        let reading = referenceReading ?? self
+        return (reading._people.value ?? nil) != nil || (reading._faces.value ?? nil) != nil
+    }
+
     /// Gives the reading the photo's saved masks (`PhotoMeasurements`), so `masks` returns them
     /// instead of measuring. False if masks were already measured, or are being.
     @discardableResult

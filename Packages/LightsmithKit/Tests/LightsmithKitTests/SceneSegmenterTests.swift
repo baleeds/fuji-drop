@@ -137,11 +137,11 @@ final class MaskRegionTests: XCTestCase {
     func testRegionsMapOntoSettings() throws {
         var s = EditSettings()
         s[.person].exposure = 0.5
-        s[.skin].hue = -0.3
+        s[.skin].tint = -0.3
         s[.sky].exposure = -0.5
         s[.greenery].saturation = 0.3
         XCTAssertEqual(s[.person].exposure, 0.5, "people keep their saved keys")
-        XCTAssertEqual(s[.skin].hue, -0.3)
+        XCTAssertEqual(s[.skin].tint, -0.3)
         XCTAssertEqual(s.masksInUse, [.person, .skin, .sky, .greenery], "the Masks tool's order")
         XCTAssertTrue(s.usesScene)
         XCTAssertTrue(s.usesPeople)
@@ -165,7 +165,7 @@ final class MaskRegionTests: XCTestCase {
         var s = EditSettings()
         s[.mountains].dehaze = 0.5
         s[.buildings].clarity = 0.4
-        s[.ground].warmth = 0.2
+        s[.ground].temperature = 0.2
         s[.subject].exposure = 0.3
         s[.background].clarity = -0.6
         XCTAssertEqual(s.masksInUse, [.subject, .background, .mountains, .ground, .buildings], "the Masks tool's order")
@@ -212,8 +212,8 @@ final class MaskRegionTests: XCTestCase {
     func testSceneModelRegions() throws {
         XCTAssertEqual(MaskRegion.sceneGroups.count, SceneGroup.allCases.count - 1, "every group but people")
         var s = EditSettings()
-        s[.flowers].hue = 0.2
-        s[.walls].warmth = -0.3
+        s[.flowers].tint = 0.2
+        s[.walls].temperature = -0.3
         s[.windows].exposure = -1
         s[.vehicles].clarity = 0.4
         s[.animals].saturation = 0.1
@@ -299,7 +299,7 @@ final class MaskRegionTests: XCTestCase {
         let src = try EditRendererTests().fixture()
         var s = EditSettings()
         s[.sky].exposure = 1
-        s[.greenery].warmth = 0.5
+        s[.greenery].temperature = 0.5
         let plain = try EditRenderer.render(src, settings: EditSettings())
         let edited = try EditRenderer.render(src, settings: s)
         XCTAssertEqual(edited.extent, plain.extent)
