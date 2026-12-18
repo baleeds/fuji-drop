@@ -1,0 +1,478 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Claude's proposal with masks and people</title>
+<style>
+  :root { --bg:#1b1b1d; --panel:#252528; --row:#2e2e32; --line:#3a3a3f; --text:#e8e8ea; --dim:#9a9aa2; --accent:#4f8cff; --claude:#ff9f0a; --green:#30d158; }
+  * { box-sizing:border-box; }
+  body { margin:0; background:#111; color:var(--text); font:13px/1.4 -apple-system, system-ui, sans-serif; }
+  header.top, section.opt { max-width:1240px; margin:0 auto; padding:0 24px; }
+  header.top { padding-top:32px; }
+  h1 { font-size:24px; margin:0 0 6px; }
+  h2 { font-size:19px; margin:0 0 4px; }
+  h3 { font-size:12px; text-transform:uppercase; letter-spacing:.05em; color:var(--dim); margin:0 0 4px; }
+  p.lede { color:var(--dim); max-width:900px; margin:4px 0; }
+  section.opt { margin-top:40px; }
+  section.opt:last-child { padding-bottom:60px; }
+  .cap { font-size:12px; color:var(--dim); margin:6px 0 0; }
+  .notes { display:grid; grid-template-columns:1fr 1fr 1fr; gap:16px; margin-top:14px; }
+  .notes ul { margin:0; padding-left:18px; }
+  .notes li { margin:3px 0; }
+  .muted { color:var(--dim); }
+
+  .picker { display:flex; gap:2px; background:#1f1f22; border-radius:7px; padding:2px; width:max-content; margin-top:12px; }
+  .picker button { all:unset; cursor:pointer; padding:4px 12px; border-radius:5px; font-size:12px; color:var(--text); }
+  .picker button.on { background:var(--accent); color:white; }
+
+  /* Mac window */
+  .mac { background:var(--bg); border:1px solid var(--line); border-radius:10px; overflow:hidden; margin-top:12px; }
+  .tb { display:flex; align-items:center; gap:6px; height:38px; padding:0 10px; background:#2a2a2d; border-bottom:1px solid var(--line); font-size:12px; color:var(--dim); }
+  .tb .lights { display:flex; gap:6px; margin-right:8px; }
+  .tb .lights i { width:11px; height:11px; border-radius:50%; background:#555; }
+  .body { display:flex; height:640px; }
+  .canvas { flex:1; position:relative; display:flex; align-items:center; justify-content:center; background:#161617; }
+  .frame { position:relative; width:690px; height:460px; }
+  .frame svg { width:100%; height:100%; display:block; }
+  .frame .mark { position:absolute; inset:0; border:3px solid var(--claude); pointer-events:none; transition:opacity .15s; }
+  .labels { position:absolute; left:10px; top:10px; display:flex; gap:6px; pointer-events:none; }
+  .labels span { background:rgba(0,0,0,.6); border-radius:5px; padding:2px 8px; font-size:11.5px; }
+  .labels .c { color:var(--claude); }
+
+  .side { width:330px; background:var(--panel); border-left:1px solid var(--line); padding:10px 12px; position:relative; overflow:hidden; }
+  .scopes { height:54px; border-radius:6px; background:linear-gradient(90deg,#1d1d20,#2a2a2e 40%,#1d1d20); margin-bottom:8px; }
+  .toolrow { display:flex; gap:2px; margin-bottom:10px; opacity:.18; }
+  .tab { flex:1; text-align:center; font-size:9.5px; padding:6px 0; border-radius:5px; color:var(--dim); background:#1f1f22; }
+
+  /* Claude's proposal over the tabs (OverTabsPanel) */
+  .pp { position:absolute; left:8px; right:8px; top:70px; bottom:8px; background:#2b2b2f; border:1px solid var(--claude); border-radius:10px; box-shadow:0 10px 30px rgba(0,0,0,.55); display:flex; flex-direction:column; }
+  .pp .th { display:flex; align-items:center; gap:8px; padding:9px 12px; border-bottom:1px solid var(--line); font-weight:600; font-size:14px; }
+  .pp .th .ic { color:var(--claude); }
+  .pp .scroll { flex:1; overflow-y:auto; padding:10px 12px 14px; scroll-behavior:smooth; }
+  .pp .tf { display:flex; align-items:center; gap:10px; padding:10px 12px; border-top:1px solid var(--line); }
+  .btn { all:unset; cursor:pointer; display:inline-block; padding:5px 12px; border-radius:6px; background:var(--row); font-size:12.5px; text-align:center; }
+  .btn.pri { flex:1; background:var(--claude); color:#1a1a1a; font-weight:600; padding:7px 12px; }
+  .btn.pri.off { opacity:.35; cursor:default; }
+  .btn.wide { display:block; margin:8px 0 4px; }
+  .reason { font-size:12.5px; line-height:1.45; }
+  .summary { display:flex; flex-wrap:wrap; gap:4px; margin-top:8px; font-size:11.5px; color:var(--dim); align-items:center; }
+  .summary a { color:var(--text); background:var(--row); padding:1px 8px; border-radius:10px; cursor:pointer; text-decoration:none; }
+  .summary a:hover { background:#3a3a40; }
+  .summary .dot { opacity:.5; }
+
+  .ghdr { font-size:11px; font-weight:600; color:var(--dim); text-transform:uppercase; letter-spacing:.04em; margin:16px 0 6px; display:flex; justify-content:space-between; }
+  .card { background:#323236; border:1px solid transparent; border-radius:8px; margin:0 0 6px; transition:opacity .12s; }
+  .card:hover { border-color:rgba(255,159,10,.55); }
+  .card.off .rows, .card.off .ct, .card.off .who { opacity:.4; }
+  .card .ch { display:flex; align-items:center; gap:8px; padding:6px 8px; cursor:default; }
+  .card input[type=checkbox] { accent-color:var(--claude); margin:0; width:14px; height:14px; cursor:pointer; }
+  .card .who { display:flex; align-items:center; gap:8px; flex:1; min-width:0; }
+  .card .ct { font-weight:600; font-size:12.5px; white-space:nowrap; }
+  .card .count { font-size:11px; color:var(--dim); white-space:nowrap; }
+  .card .chev { cursor:pointer; color:var(--dim); width:16px; text-align:center; transition:transform .12s; user-select:none; }
+  .card.closed .chev { transform:rotate(-90deg); }
+  .card.closed .rows { display:none; }
+  .card .rows { padding:0 8px 6px 30px; }
+  .tag { font-size:10px; font-weight:600; padding:0 5px; border-radius:4px; background:var(--claude); color:#1a1a1a; }
+  .swatch { width:22px; height:22px; border-radius:5px; display:flex; align-items:center; justify-content:center; font-size:12px; flex:none; }
+  .face { width:28px; height:28px; border-radius:6px; overflow:hidden; position:relative; flex:none; background:#000; }
+  .face svg { width:100%; height:100%; display:block; }
+  .face b { position:absolute; right:1px; bottom:1px; font-size:9px; line-height:1; background:rgba(0,0,0,.7); color:white; padding:1px 3px; border-radius:3px; }
+  .face.all { display:grid; grid-template-columns:1fr 1fr; gap:1px; }
+  .face.all svg { width:100%; height:100%; }
+
+  .row { display:flex; align-items:baseline; gap:6px; font-size:12px; padding:2px 0; }
+  .row .n { flex:1; white-space:nowrap; }
+  .row .v { font-variant-numeric:tabular-nums; white-space:nowrap; }
+  .row .own { font-size:9.5px; font-weight:600; padding:0 4px; border-radius:3px; border:1px solid var(--claude); color:var(--claude); }
+  .row .all { color:var(--dim); font-size:11px; }
+  .row.follows .v { color:var(--dim); }
+  .row .kept { color:var(--dim); cursor:help; border-bottom:1px dotted var(--dim); }
+
+  /* what Claude sees */
+  .claude-view { display:flex; gap:24px; align-items:flex-start; margin-top:12px; }
+  .claude-view .pic { width:600px; flex:none; background:#000; border:1px solid var(--line); border-radius:6px; overflow:hidden; }
+  .claude-view .pic svg { display:block; width:100%; }
+  .claude-view pre { margin:0; background:#1b1b1d; border:1px solid var(--line); border-radius:6px; padding:12px; font:11.5px/1.5 ui-monospace, Menlo, monospace; color:#cfcfd4; white-space:pre-wrap; flex:1; }
+</style>
+</head>
+<body>
+
+<header class="top">
+  <h1>Claude's proposal with masks and people</h1>
+  <p class="lede">docs/CLAUDE-TOOLS-PLAN.md › The proposal panel. The panel over the tabs while Claude's proposal is open,
+  once a proposal can change masks and each person's Portrait values as well as the whole picture. Try it: switch the
+  proposal's size, uncheck a card (the picture follows at once), fold a card, hover a mask or a person (the picture
+  marks it; nothing zooms), click a part of the summary line.</p>
+</header>
+
+<!-- The photo, drawn once and shown everywhere (the canvas, the faces' squares) -->
+<svg width="0" height="0" style="position:absolute">
+  <defs>
+    <filter id="fWhole" color-interpolation-filters="sRGB"><feColorMatrix id="fWholeSat" type="saturate" values="1"/><feComponentTransfer><feFuncR id="fWholeR" type="linear" slope="1" intercept="0"/><feFuncG id="fWholeG" type="linear" slope="1" intercept="0"/><feFuncB id="fWholeB" type="linear" slope="1" intercept="0"/></feComponentTransfer></filter>
+    <filter id="fBg" color-interpolation-filters="sRGB"><feColorMatrix id="fBgSat" type="saturate" values="1"/><feComponentTransfer><feFuncR id="fBgR" type="linear" slope="1"/><feFuncG id="fBgG" type="linear" slope="1"/><feFuncB id="fBgB" type="linear" slope="1"/></feComponentTransfer></filter>
+    <filter id="fSky" color-interpolation-filters="sRGB"><feColorMatrix id="fSkySat" type="saturate" values="1"/><feComponentTransfer><feFuncR id="fSkyR" type="linear" slope="1"/><feFuncG id="fSkyG" type="linear" slope="1"/><feFuncB id="fSkyB" type="linear" slope="1"/></feComponentTransfer></filter>
+    <filter id="fP1" color-interpolation-filters="sRGB"><feComponentTransfer><feFuncR id="fP1R" type="linear" slope="1"/><feFuncG id="fP1G" type="linear" slope="1"/><feFuncB id="fP1B" type="linear" slope="1"/></feComponentTransfer></filter>
+    <filter id="fP2" color-interpolation-filters="sRGB"><feComponentTransfer><feFuncR id="fP2R" type="linear" slope="1"/><feFuncG id="fP2G" type="linear" slope="1"/><feFuncB id="fP2B" type="linear" slope="1"/></feComponentTransfer></filter>
+    <filter id="fP3" color-interpolation-filters="sRGB"><feComponentTransfer><feFuncR id="fP3R" type="linear" slope="1"/><feFuncG id="fP3G" type="linear" slope="1"/><feFuncB id="fP3B" type="linear" slope="1"/></feComponentTransfer></filter>
+    <linearGradient id="skyGrad" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#cfe3f5"/><stop offset="1" stop-color="#f4efe4"/></linearGradient>
+    <radialGradient id="vig" cx=".5" cy=".5" r=".75"><stop offset=".55" stop-color="#000" stop-opacity="0"/><stop offset="1" stop-color="#000" stop-opacity=".85"/></radialGradient>
+    <linearGradient id="shade" x1="0" y1="0" x2="1" y2="0"><stop offset="0" stop-color="#000" stop-opacity="0"/><stop offset=".55" stop-color="#000" stop-opacity="0"/><stop offset=".7" stop-color="#000" stop-opacity=".38"/><stop offset="1" stop-color="#000" stop-opacity=".45"/></linearGradient>
+
+    <g id="photo">
+      <g filter="url(#fWhole)" data-filter="1">
+        <g filter="url(#fBg)" data-filter="1">
+          <g filter="url(#fSky)" data-filter="1">
+            <rect width="600" height="240" fill="url(#skyGrad)"/>
+            <circle cx="510" cy="70" r="34" fill="#fffbe9"/>
+          </g>
+          <polygon points="0,215 80,150 150,190 240,120 330,185 420,140 520,195 600,160 600,260 0,260" fill="#7f93a3"/>
+          <rect y="240" width="600" height="160" fill="#7a8a4a"/>
+          <ellipse cx="560" cy="250" rx="70" ry="90" fill="#4c6a3a"/>
+          <rect x="553" y="270" width="12" height="80" fill="#4a3a2c"/>
+          <rect y="240" width="600" height="160" fill="url(#shade)"/>
+        </g>
+        <!-- Person 1: the adult, middle (largest face) -->
+        <g filter="url(#fP1)" data-filter="1">
+          <path d="M262,400 L266,236 Q300,214 334,236 L338,400 Z" fill="#3c5a7a"/>
+          <ellipse cx="300" cy="186" rx="30" ry="36" fill="#d9a684"/>
+          <path d="M270,176 Q272,144 300,142 Q330,144 330,176 Q318,158 300,160 Q282,160 270,176 Z" fill="#3a281d"/>
+          <circle cx="289" cy="186" r="2.6" fill="#2a1d16"/><circle cx="311" cy="186" r="2.6" fill="#2a1d16"/>
+          <path d="M290,203 Q300,209 310,203" stroke="#9b5848" stroke-width="2.4" fill="none"/>
+        </g>
+        <!-- Person 2: the girl, left -->
+        <g filter="url(#fP2)" data-filter="1">
+          <path d="M146,400 L150,282 Q172,266 194,282 L198,400 Z" fill="#b04a5a"/>
+          <ellipse cx="172" cy="246" rx="21" ry="25" fill="#e2b293"/>
+          <path d="M148,250 Q146,214 172,214 Q198,214 196,250 Q192,226 172,226 Q152,226 148,250 Z" fill="#8a5a2c"/>
+          <circle cx="165" cy="246" r="2" fill="#2a1d16"/><circle cx="179" cy="246" r="2" fill="#2a1d16"/>
+          <path d="M166,258 Q172,262 178,258" stroke="#a85a50" stroke-width="2" fill="none"/>
+        </g>
+        <!-- Person 3: the boy, right, in shade -->
+        <g filter="url(#fP3)" data-filter="1">
+          <g opacity=".62">
+            <path d="M410,400 L414,290 Q434,276 454,290 L458,400 Z" fill="#4f7a4a"/>
+            <ellipse cx="434" cy="258" rx="19" ry="23" fill="#c99a7a"/>
+            <path d="M415,252 Q414,228 434,228 Q456,228 454,252 Q446,238 434,240 Q420,240 415,252 Z" fill="#2c2018"/>
+            <circle cx="428" cy="258" r="2" fill="#2a1d16"/><circle cx="440" cy="258" r="2" fill="#2a1d16"/>
+            <path d="M428,269 Q434,273 440,269" stroke="#8a4a40" stroke-width="2" fill="none"/>
+          </g>
+        </g>
+        <rect id="vignette" width="600" height="400" fill="url(#vig)" opacity="0"/>
+      </g>
+    </g>
+  </defs>
+</svg>
+
+<section class="opt">
+  <h2>The panel</h2>
+  <div class="picker" id="picker">
+    <button data-p="small">Small: 2 cards</button>
+    <button data-p="mixed" class="on">Mixed: whole picture, a mask, a person</button>
+    <button data-p="large">Large: 9 cards</button>
+  </div>
+
+  <div class="mac">
+    <div class="tb"><span class="lights"><i></i><i></i><i></i></span>DSCF3478 · Lightsmith</div>
+    <div class="body">
+      <div class="canvas">
+        <div class="frame">
+          <svg viewBox="0 0 600 400" id="canvas">
+            <use href="#photo"/>
+            <g id="overlay"></g>
+          </svg>
+          <div class="mark" id="mark"></div>
+          <div class="labels"><span class="c" id="whose">Claude's proposal · not applied</span></div>
+        </div>
+      </div>
+      <div class="side">
+        <div class="scopes"></div>
+        <div class="toolrow"><span class="tab">Light</span><span class="tab">Color</span><span class="tab">Look</span><span class="tab">Detail</span><span class="tab">Portrait</span><span class="tab">Masks</span></div>
+        <div class="pp">
+          <div class="th"><span class="ic">✦</span>Claude's Proposal</div>
+          <div class="scroll" id="scroll"></div>
+          <div class="tf">
+            <button class="btn" id="dismiss" title="Leave your edit as it is (Esc)">Dismiss</button>
+            <button class="btn pri" id="apply" title="Make the checked changes, as one step you can undo (↵)">Apply Claude's Changes</button>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <div class="notes">
+    <div>
+      <h3>Organised</h3>
+      <ul>
+        <li><b>Summary line</b> under the reason: how big the proposal is, each part scrolling to its group.</li>
+        <li><b>Three groups, always in this order</b>: Whole Picture (by section), Masks, People. Empty ones aren't shown.</li>
+        <li><b>A card</b> per section, mask and person. Up to about 8 rows all open; past that, the first card of each group.</li>
+        <li><b>Mask cards</b> carry the Masks list's icon and colour, and <b>New</b> when Apply adds the mask.</li>
+        <li><b>Person cards</b> carry the strip's square with its number: the number Claude used.</li>
+      </ul>
+    </div>
+    <div>
+      <h3>Unchecking</h3>
+      <ul>
+        <li>Every card has a checkbox, on by default. Off, it dims and the picture drops it at once.</li>
+        <li>Apply says how many when some are off: “Apply 7 of 9 Changes”. None checked: Apply is off.</li>
+        <li>The cleanup runs again on what's checked. Large: uncheck <b>All</b>, and Person 1's Uniformity row turns from “follows All” back to their own value.</li>
+        <li>Claude reads it back from get_photo: <code>partly applied</code>, with the cards left out.</li>
+      </ul>
+    </div>
+    <div>
+      <h3>Rows and checking</h3>
+      <ul>
+        <li><b>Moved</b>: from → to, as today.</li>
+        <li><b>Own</b>: a person's own value, All's beside it.</li>
+        <li><b>Follows All</b>: an own value the cleanup removed because it equals All's.</li>
+        <li><b>Kept to range</b>: dotted, its help says what Claude asked.</li>
+        <li><b>Hover</b> a person: their face outlined with their number. Hover a mask: its tint. Nothing selects or zooms.</li>
+      </ul>
+    </div>
+  </div>
+</section>
+
+<section class="opt">
+  <h2>What Claude sees: <code>render(label_people: true)</code></h2>
+  <p class="lede">Claude's copy only. Each face in the strip gets its number beside it, the strip's number. Claude says
+  “the boy on the right is 3” from the same render it judges the photo by, and its change says <code>person: 3</code>.</p>
+  <div class="claude-view">
+    <div class="pic">
+      <svg viewBox="0 0 600 400" id="claudeView">
+        <use href="#photoPlain"/>
+      </svg>
+    </div>
+<pre>propose_plan {
+  "reason": "The boy on the right is in the tree's shade, a stop
+             darker than the others; the sky's bright edge pulls
+             the eye from the faces.",
+  "changes": [
+    { "name": "Exposure",   "value": 0.15 },
+    { "name": "Shadows",    "value": 0.2 },
+    { "mask": "Sky",    "name": "Highlights", "value": -0.35 },
+    { "mask": "Sky",    "name": "Saturation", "value": 0.1 },
+    { "person": 3,      "name": "Exposure",   "value": 0.45 },
+    { "person": 3,      "name": "Shadows",    "value": 0.25 }
+  ]
+}</pre>
+  </div>
+</section>
+
+<script>
+// ---- The photo's parts: faces (the strip's numbers, largest first) and the masks' areas ----
+const faces = {
+  1: { cx:300, cy:186, r:40 },
+  2: { cx:172, cy:244, r:30 },
+  3: { cx:434, cy:256, r:29 },
+};
+const maskAreas = {
+  sky:        { color:'#4aa8ff', path:'M0,0 H600 V160 L520,195 420,140 330,185 240,120 150,190 80,150 0,215 Z' },
+  background: { color:'#c86bff', path:'M0,0 H600 V400 H458 L454,290 Q434,276 414,290 L410,400 H338 L334,236 Q330,150 300,142 Q270,150 266,236 L262,400 H198 L194,282 Q172,210 150,282 L146,400 H0 Z' },
+};
+
+// ---- The proposals: cards in groups, rows of kinds, and what each card does to the picture ----
+// Row kinds: move (from → to), own (a person's own value; All's beside it), follows (own value
+// cleared by the cleanup), dependent (own when All's card is off, follows when it's on), kept (kept to range).
+const P = {
+  small: {
+    reason: "The boy on the right is in the tree's shade, about a stop darker than the others.",
+    cards: [
+      { group:'whole', id:'light', title:'Light', rows:[{k:'move', n:'Exposure', f:'+0.00 EV', t:'+0.10 EV'}], fx:{gain:1.05} },
+      { group:'people', id:'p3', person:3, rows:[{k:'own', n:'Exposure', all:'+0.00', t:'+0.45 EV'}], fx:{p3:1.4} },
+    ],
+  },
+  mixed: {
+    reason: "The boy on the right is in the tree's shade, a stop darker than the others; the sky's bright edge pulls the eye from the faces.",
+    cards: [
+      { group:'whole', id:'light', title:'Light', rows:[{k:'move', n:'Exposure', f:'+0.00 EV', t:'+0.15 EV'},{k:'move', n:'Shadows', f:'0', t:'+20'}], fx:{gain:1.07, lift:.03} },
+      { group:'masks', id:'sky', mask:'sky', title:'Sky', icon:'☁︎', rows:[{k:'move', n:'Highlights', f:'0', t:'−35'},{k:'move', n:'Saturation', f:'0', t:'+10'}], fx:{sky:.86, skySat:1.25} },
+      { group:'people', id:'p3', person:3, rows:[{k:'own', n:'Exposure', all:'+0.00', t:'+0.45 EV'},{k:'own', n:'Shadows', all:'0', t:'+25'}], fx:{p3:1.45} },
+    ],
+  },
+  large: {
+    reason: "A warmer, deeper look for this family picture: the light evened across the three of them, the background quieter so the faces lead, and the boy on the right brought out of the shade. Person 1's own Uniformity matched everyone's, so it now follows All.",
+    cards: [
+      { group:'whole', id:'light', title:'Light', rows:[{k:'move', n:'Exposure', f:'+0.00 EV', t:'+0.15 EV'},{k:'move', n:'Contrast', f:'0', t:'+12'},{k:'move', n:'Shadows', f:'0', t:'+20'}], fx:{gain:1.07, lift:.03} },
+      { group:'whole', id:'color', title:'Color', rows:[{k:'move', n:'Vibrance', f:'0', t:'+15'},{k:'move', n:'Temperature', f:'5600 K', t:'5900 K'}], fx:{sat:1.15, warm:1.04} },
+      { group:'whole', id:'look', title:'Look', rows:[{k:'kept', n:'Vignette', f:'0', t:'−100', asked:'−120'},{k:'move', n:'Grain Amount', f:'0', t:'+20'}], fx:{vig:.55} },
+      { group:'masks', id:'sky', mask:'sky', title:'Sky', icon:'☁︎', rows:[{k:'move', n:'Highlights', f:'0', t:'−35'},{k:'move', n:'Saturation', f:'0', t:'+10'}], fx:{sky:.86, skySat:1.25} },
+      { group:'masks', id:'bg', mask:'background', title:'Background', icon:'◐', isNew:true, rows:[{k:'move', n:'Saturation', f:'0', t:'−20'},{k:'move', n:'Clarity', f:'0', t:'−15'},{k:'move', n:'Exposure', f:'+0.00 EV', t:'−0.20 EV'}], fx:{bg:.9, bgSat:.7} },
+      { group:'people', id:'all', all:true, rows:[{k:'move', n:'Smooth Skin', f:'0', t:'+20'},{k:'move', n:'Uniformity', f:'0', t:'+20'}], fx:{} },
+      { group:'people', id:'p1', person:1, rows:[{k:'dependent', n:'Uniformity', own:'+40', t:'+20', dependsOn:'all'}], fx:{} },
+      { group:'people', id:'p2', person:2, rows:[{k:'own', n:'Eye Whites', all:'0', t:'+30'}], fx:{p2:1.05} },
+      { group:'people', id:'p3', person:3, rows:[{k:'own', n:'Exposure', all:'+0.00', t:'+0.45 EV'},{k:'own', n:'Shadows', all:'0', t:'+25'},{k:'own', n:'Under Eyes', all:'0', t:'+30'}], fx:{p3:1.45} },
+    ],
+  },
+};
+const groupTitles = { whole:'Whole Picture', masks:'Masks', people:'People' };
+
+let current = 'mixed', checked = {}, closed = {}, showingEdit = false, hover = null;
+
+// ---- The faces' squares: the picture cropped on each face ----
+function faceSVG(n) {
+  const f = faces[n], s = f.r * 1.6;
+  return `<svg viewBox="${f.cx - s/2} ${f.cy - s/2} ${s} ${s}"><use href="#photo"/></svg>`;
+}
+
+// ---- The panel ----
+function rowHTML(r, card) {
+  if (r.k === 'dependent') {
+    const allOn = checked[r.dependsOn] !== false;
+    return allOn
+      ? `<div class="row follows"><span class="n">${r.n}</span><span class="v">${r.own} → follows All 🔗</span></div>`
+      : `<div class="row"><span class="n">${r.n} <span class="own">own</span></span><span class="v">${r.own} → ${r.t}</span></div>`;
+  }
+  if (r.k === 'own')  return `<div class="row"><span class="n">${r.n} <span class="own">own</span></span><span class="all">All ${r.all}</span><span class="v">→ ${r.t}</span></div>`;
+  if (r.k === 'kept') return `<div class="row"><span class="n">${r.n}</span><span class="v">${r.f} → <span class="kept" title="Claude asked for ${r.asked}; kept to the slider's range">${r.t}</span></span></div>`;
+  return `<div class="row"><span class="n">${r.n}</span><span class="v">${r.f} → ${r.t}</span></div>`;
+}
+
+function whoHTML(c) {
+  if (c.person) return `<span class="face">${faceSVG(c.person)}<b>${c.person}</b></span><span class="ct">Person ${c.person}</span>`;
+  if (c.all) return `<span class="face all">${[1,2,3].map(faceSVG).join('')}</span><span class="ct">All</span>`;
+  if (c.mask) { const a = maskAreas[c.mask];
+    return `<span class="swatch" style="background:${a.color}33;color:${a.color}">${c.icon}</span><span class="ct">${c.title}</span>${c.isNew ? '<span class="tag">New</span>' : ''}`; }
+  return `<span class="ct">${c.title}</span>`;
+}
+
+function render() {
+  const p = P[current];
+  const rowsTotal = p.cards.reduce((n, c) => n + c.rows.length, 0);
+  const groups = ['whole','masks','people'].filter(g => p.cards.some(c => c.group === g));
+  const count = g => p.cards.filter(c => c.group === g).length;
+  const sliders = p.cards.filter(c => c.group === 'whole').reduce((n, c) => n + c.rows.length, 0);
+  const people = p.cards.filter(c => c.person).length;
+  const parts = [];
+  if (sliders) parts.push(`<a data-go="whole">${sliders} slider${sliders > 1 ? 's' : ''}</a>`);
+  if (count('masks')) parts.push(`<a data-go="masks">${count('masks')} mask${count('masks') > 1 ? 's' : ''}</a>`);
+  if (count('people')) parts.push(`<a data-go="people">${people ? people + (people > 1 ? ' people' : ' person') : ''}${p.cards.some(c => c.all) ? (people ? ' + All' : 'All') : ''}</a>`);
+
+  let html = `<div class="reason">${p.reason}</div>
+    <div class="summary">${parts.join('<span class="dot">·</span>')}</div>
+    <button class="btn wide" id="showEdit">${showingEdit ? '✦ Show Claude\'s Proposal' : '👁 Show Your Edit'}</button>`;
+  for (const g of groups) {
+    html += `<div class="ghdr" id="g-${g}"><span>${groupTitles[g]}</span></div>`;
+    p.cards.filter(c => c.group === g).forEach((c, i) => {
+      if (closed[c.id] === undefined) closed[c.id] = rowsTotal > 8 && i > 0;
+      const on = checked[c.id] !== false;
+      html += `<div class="card ${on ? '' : 'off'} ${closed[c.id] ? 'closed' : ''}" data-card="${c.id}">
+        <div class="ch">
+          <input type="checkbox" ${on ? 'checked' : ''} data-check="${c.id}" title="${on ? 'Leave this out' : 'Put this back'}">
+          <span class="who">${whoHTML(c)}</span>
+          <span class="count">${closed[c.id] ? c.rows.length + (c.rows.length > 1 ? ' changes' : ' change') : ''}</span>
+          <span class="chev" data-fold="${c.id}">▾</span>
+        </div>
+        <div class="rows">${c.rows.map(r => rowHTML(r, c)).join('')}</div>
+      </div>`;
+    });
+  }
+  const scroll = document.getElementById('scroll'), top = scroll.scrollTop;
+  scroll.innerHTML = html;
+  scroll.scrollTop = top;
+
+  // Apply's label: how many of the changes, when any card is off.
+  const onRows = p.cards.filter(c => checked[c.id] !== false).reduce((n, c) => n + c.rows.length, 0);
+  const apply = document.getElementById('apply');
+  apply.textContent = onRows === rowsTotal ? "Apply Claude's Changes" : onRows === 0 ? 'Nothing to Apply' : `Apply ${onRows} of ${rowsTotal} Changes`;
+  apply.classList.toggle('off', onRows === 0);
+
+  paint();
+}
+
+// ---- The picture: the edit plus the checked cards (or the edit as it is) ----
+function setLinear(prefix, gain, lift = 0, warm = 1) {
+  const r = document.getElementById(prefix + 'R'), g = document.getElementById(prefix + 'G'), b = document.getElementById(prefix + 'B');
+  r.setAttribute('slope', gain * warm); g.setAttribute('slope', gain); b.setAttribute('slope', gain / warm);
+  for (const el of [r, g, b]) el.setAttribute('intercept', lift);
+}
+function paint() {
+  const fx = { gain:1, lift:0, sat:1, warm:1, vig:0, sky:1, skySat:1, bg:1, bgSat:1, p1:1, p2:1, p3:1 };
+  if (!showingEdit) for (const c of P[current].cards) {
+    if (checked[c.id] === false) continue;
+    for (const [k, v] of Object.entries(c.fx)) {
+      if (k === 'lift' || k === 'vig') fx[k] += v; else fx[k] *= v;
+    }
+  }
+  setLinear('fWhole', fx.gain, fx.lift, fx.warm);
+  document.getElementById('fWholeSat').setAttribute('values', fx.sat);
+  setLinear('fBg', fx.bg); document.getElementById('fBgSat').setAttribute('values', fx.bgSat);
+  setLinear('fSky', fx.sky); document.getElementById('fSkySat').setAttribute('values', fx.skySat);
+  setLinear('fP1', fx.p1); setLinear('fP2', fx.p2); setLinear('fP3', fx.p3);
+  document.getElementById('vignette').setAttribute('opacity', fx.vig);
+  document.getElementById('mark').style.opacity = showingEdit ? 0 : 1;
+  document.getElementById('whose').textContent = showingEdit ? "Your edit · Claude's proposal is open" : "Claude's proposal · not applied";
+  document.getElementById('whose').classList.toggle('c', !showingEdit);
+
+  // Hover: a person's face outlined with their number, or a mask's tint. Nothing zooms.
+  const o = document.getElementById('overlay');
+  o.innerHTML = '';
+  if (!hover) return;
+  const c = P[current].cards.find(c => c.id === hover);
+  if (!c) return;
+  const ns = 'http://www.w3.org/2000/svg';
+  const facesToMark = c.person ? [c.person] : c.all ? [1,2,3] : [];
+  for (const n of facesToMark) {
+    const f = faces[n];
+    o.insertAdjacentHTML('beforeend',
+      `<rect x="${f.cx - f.r}" y="${f.cy - f.r * 1.1}" width="${f.r * 2}" height="${f.r * 2.2}" rx="6" fill="none" stroke="#ff9f0a" stroke-width="2.5"/>
+       <rect x="${f.cx + f.r - 6}" y="${f.cy - f.r * 1.1 - 10}" width="18" height="16" rx="4" fill="#ff9f0a"/>
+       <text x="${f.cx + f.r + 3}" y="${f.cy - f.r * 1.1 + 2}" text-anchor="middle" font-size="11" font-weight="700" fill="#1a1a1a" font-family="-apple-system,system-ui">${n}</text>`);
+  }
+  if (c.mask) {
+    const a = maskAreas[c.mask];
+    o.insertAdjacentHTML('beforeend', `<path d="${a.path}" fill="${a.color}" opacity=".5"/>`);
+  }
+}
+
+// ---- Claude's copy: the photo as edited, plain, with the strip's numbers ----
+(function claudeCopy() {
+  const plain = document.getElementById('photo').cloneNode(true);
+  plain.id = 'photoPlain';
+  plain.querySelectorAll('[data-filter]').forEach(g => g.removeAttribute('filter'));
+  plain.querySelector('#vignette').remove();
+  document.querySelector('defs').appendChild(plain);
+  const v = document.getElementById('claudeView');
+  for (const [n, f] of Object.entries(faces)) {
+    v.insertAdjacentHTML('beforeend',
+      `<rect x="${f.cx + f.r * .7}" y="${f.cy - f.r * 1.15}" width="20" height="18" rx="4" fill="white" stroke="black" stroke-width="1"/>
+       <text x="${f.cx + f.r * .7 + 10}" y="${f.cy - f.r * 1.15 + 13.5}" text-anchor="middle" font-size="13" font-weight="700" fill="black" font-family="-apple-system,system-ui">${n}</text>`);
+  }
+})();
+
+// ---- Events ----
+const scroll = document.getElementById('scroll');
+scroll.addEventListener('change', e => {
+  const id = e.target.dataset.check;
+  if (id) { checked[id] = e.target.checked; render(); }
+});
+scroll.addEventListener('click', e => {
+  const fold = e.target.closest('[data-fold]');
+  if (fold) { closed[fold.dataset.fold] = !closed[fold.dataset.fold]; render(); return; }
+  const go = e.target.closest('[data-go]');
+  if (go) { const g = document.getElementById('g-' + go.dataset.go); scroll.scrollTop = g.offsetTop - 8; return; }
+  if (e.target.closest('#showEdit')) { showingEdit = !showingEdit; render(); }
+});
+scroll.addEventListener('mouseover', e => {
+  const card = e.target.closest('[data-card]');
+  const id = card ? card.dataset.card : null;
+  if (id !== hover) { hover = id; paint(); }
+});
+scroll.addEventListener('mouseleave', () => { hover = null; paint(); });
+document.getElementById('picker').addEventListener('click', e => {
+  const b = e.target.closest('button'); if (!b) return;
+  document.querySelectorAll('#picker button').forEach(x => x.classList.toggle('on', x === b));
+  current = b.dataset.p; checked = {}; closed = {}; showingEdit = false; hover = null;
+  scroll.scrollTop = 0;
+  render();
+});
+document.getElementById('dismiss').onclick = () => alert('Dismissed: the edit stays as it is.');
+document.getElementById('apply').onclick = () => {
+  const p = P[current], left = p.cards.filter(c => checked[c.id] === false);
+  if (left.length === p.cards.length) return;
+  alert(left.length ? `Applied as one step, without: ${left.map(c => c.person ? 'Person ' + c.person : c.all ? 'All' : c.title).join(', ')}.\nClaude reads "partly applied".` : 'Applied as one step.');
+};
+render();
+</script>
+</body>
+</html>

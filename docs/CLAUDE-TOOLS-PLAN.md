@@ -18,6 +18,8 @@ Owner's decisions (Dec 18) are under "Decided"; what's still open is at the end.
   or zoom the picture.
 - **Claude is told how people work:** each person's slider follows All's unless it's overridden
   for them (`list_people` and the tools' `instructions` say so).
+- **Cards can be unchecked**, and the picture follows at once ("The proposal panel").
+- **Ships at one time**: the read tools, labels and proposals for masks and people together.
 - **Conflicts are cleaned up before the proposal is shown**, not refused (below, "Cleanup").
 - **Claude needs an easy way to name a person** ("the boy on the right"): below, "Naming a
   person".
@@ -130,8 +132,16 @@ stops reading. New elements, kept to what the panel already looks like (`OverTab
   number, in Claude's orange; hovering a mask card shows that mask's tint, as the Masks tool's eye
   does. Off when the pointer leaves. Nothing selects or zooms (owner, Dec 18), so the owner can
   check "is Person 3 the boy on the right?" without leaving the proposal.
-- **Still all or nothing.** No per-card checkboxes: Apply makes every change, Dismiss none, as
-  decided for Propose (CLAUDE-MCP-PLAN.md). (Open question 2.)
+- **Cards can be unchecked** (owner, Dec 18). Each card has a checkbox, on by default; Whole
+  Picture's sections are cards too. Unchecked, the card dims, its rows stay readable, and the
+  **picture updates at once** to the proposal without it, as a slider drag does (interactive
+  render, then exact). Apply makes the checked cards' changes, as one step; the button says how
+  many ("Apply 9 of 12 Changes") when any is unchecked. All unchecked, Apply is off. The cleanup
+  runs again on what's checked: unchecking All's card can make a person's own value no longer
+  equal All's, so their row changes back from "follows All" to "own".
+- **Claude learns what was left out.** `get_photo`'s `lastProposal` becomes `applied`,
+  `partly applied` (with the cards left out, by mask or person number), `dismissed` or
+  `closed`.
 - **Tabs covered** while it shows, Masks and Portrait included (`coversTabs`); the strip's
   selection and zoom stay as they are.
 - **Applied, it's one undo step** (`.claude`), masks added with it.
@@ -157,7 +167,3 @@ the gate, a proposal adding a layer applies as one step and undoes whole.
 
 1. **Gradients later?** Claude placing a linear or radial gradient (two points; centre, radii,
    angle), in finished-picture coordinates converted to the decode's. Left out of this round.
-2. **Per-card Apply?** With masks and people a proposal gets bigger; should the owner be able to
-   leave out one card (a checkbox on it), or stay all or nothing?
-3. **Read-only first?** Ship `list_masks`, `list_people` and the labels before any proposal
-   touches them, or all of step 2 together?
