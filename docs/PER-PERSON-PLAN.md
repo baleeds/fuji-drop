@@ -5,7 +5,39 @@ adjustments" under Later). This plan lets each person found by their face have t
 with All still moving everyone who hasn't been set apart.
 
 The method for finding each person comes from a spike on group photos, `tools/person-split`
-(its README has the pictures, the measurements and what fails). Nothing here is built yet.
+(its README has the pictures, the measurements and what fails).
+
+**Built (Dec 18): milestones 1–4**, on the Mac and the iPhone. Where it differs from the plan
+below, "As built" says how.
+
+## As built
+
+- **Measurement:** `PeopleSplit` (kit, `Editor/PeopleSplit.swift`) and `PeopleFound` (pose,
+  instances, instance crops for faces no instance holds). It is measured with the people when
+  faces are found, saved with the masks as `split.<i>` planes (`MeasurementKey` 3). Masks saved
+  before that are split when Portrait is opened or the edit has people of its own
+  (`PhotoReading.measuringSplit`), and not saved, so they are measured again on the next open.
+  Faces with no person mask, or whose split can't be measured, stay out of the strip: All alone.
+- **The edit:** as planned (`PortraitControl`, `PortraitPerson`, `FaceKey`, version 34). Two
+  changes:
+  - **Lens Blur is All's alone.** People's Lens Blur from older edits has no control; it shows
+    only on All's page.
+  - **A person's value set back to All's clears their own** (`setValue`): a reset (double-click,
+    double tap) goes to All's value, so a slider is theirs only while it differs.
+- **Rendering:** class passes for every Portrait pass, Smooth Skin and Blemishes included
+  (`EditRenderer.PortraitPasses`). Blemishes are healed per class from the one set of grids, and
+  only eye shadows are applied per face. A person's Person or Skin pass copies All's People or Skin
+  layer with the class's values, so their first own value adds the People layers. Each set of
+  faces' share is summed once per render.
+- **UI:** `PortraitStrip` and `PortraitPeopleEditing` (Apps/Shared) serve both editors.
+  - The Mac canvas zooms by a scale (fit, 100 %, or the face). The iPhone's `ZoomableImage` takes
+    a `focus` rect.
+  - Both use `PortraitStrip.zoom(toFit:)` and `fullZoom`.
+  - The squares are cropped from the preview. They keep their crops while a mask's tint shows or
+    a slider drags.
+- **Paste:** overrides never paste.
+- **Tests:** `PeopleSplitTests`, `PortraitPeopleTests`. `PeopleSplitProbeTests` draws the split of
+  the spike's photos (the Per-person workflow uploads them).
 
 ## Decided (owner, Dec 18)
 
