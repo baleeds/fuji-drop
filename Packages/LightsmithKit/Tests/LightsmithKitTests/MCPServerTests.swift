@@ -162,27 +162,29 @@ final class MCPServerTests: XCTestCase {
         var edit = start
         edit.exposure = 0.3
         edit.colorStudio.density = 0.4
-        guard case .array(let changed) = EditControls.describe(edit, start: start, changedOnly: true) else { return XCTFail() }
+        guard case .array(let changed) = EditControls.describe(edit, start: start, source: nil, changedOnly: true) else { return XCTFail() }
         XCTAssertEqual(changed.map { $0["name"] }, ["Exposure", "Density"])
         XCTAssertEqual(changed[0]["value"], .number(0.3))
         XCTAssertEqual(changed[0]["unit"], "EV")
         XCTAssertEqual(changed[0]["max"], .number(3))
 
-        guard case .array(let colour) = EditControls.describe(edit, start: start, section: "colour") else { return XCTFail() }
+        guard case .array(let colour) = EditControls.describe(edit, start: start, source: nil, section: "colour") else { return XCTFail() }
         XCTAssertEqual(colour.map { $0["name"] }, ["Vibrance", "Saturation", "Density", "Soften"])
         XCTAssertEqual(colour[3]["start"], .number(0.2))
-        XCTAssertEqual(Set(EditControls.all.map(\.name)).count, EditControls.all.count, "names are unique")
+        let all = EditControls.all(for: nil)
+        XCTAssertEqual(Set(all.map(\.name)).count, all.count, "names are unique")
+        XCTAssertEqual(Set(all.map { $0.name.lowercased() }).union(["temperature", "tint"]), EditControls.names)
         // Paste's groups, by their titles; Face Enhance's sliders from the shared list.
-        XCTAssertEqual(EditControls.sections, ["Light", "Color", "Look", "Detail", "Geometry", "Faces"])
+        XCTAssertEqual(EditControls.sections, ["Light", "White Balance", "Color", "Look", "Detail", "Geometry", "Faces"])
         XCTAssertEqual(colour.first?["section"], "Color")
-        XCTAssertEqual(EditControls.all.filter { $0.section == .faces }.count, PortraitControl.faceControls.count)
-        XCTAssertTrue(EditControls.all.allSatisfy { !$0.help.isEmpty }, "every control says what it does")
+        XCTAssertEqual(all.filter { $0.section == .faces }.count, PortraitControl.faceControls.count)
+        XCTAssertTrue(all.allSatisfy { !$0.help.isEmpty }, "every control says what it does")
     }
 
     func testApplyingChanges() {
         var start = EditSettings()
         start.exposure = 0.2
-        let resolved = EditControls.resolve([("exposure", 0.5), ("Highlights", 500), ("Smooth Skin", 0.3)])
+        let resolved = EditControls.resolve([("exposure", 0.5), ("Highlights", 500), ("Smooth Skin", 0.3)], source: nil)
         XCTAssertEqual(resolved.unknown, [])
         let (s, changes) = EditControls.apply(resolved.changes, to: start)
         XCTAssertEqual(s.exposure, 0.5)
@@ -193,16 +195,48 @@ final class MCPServerTests: XCTestCase {
         XCTAssertTrue(changes[1].clamped)
         XCTAssertFalse(changes[0].clamped)
         // Read back through the same controls.
-        XCTAssertEqual(EditControls.named("Exposure")?.get(s), 0.5)
+        XCTAssertEqual(EditControls.named("Exposure", source: nil)?.get(s), 0.5)
 
-        XCTAssertEqual(EditControls.resolve([("Exposure", 1), ("Sparkle", 1)]).unknown, ["Sparkle"])
+        XCTAssertEqual(EditControls.resolve([("Exposure", 1), ("Sparkle", 1)], source: nil).unknown, ["Sparkle"])
         // Every control sets what it reads.
-        for c in EditControls.all {
+        for c in EditControls.all(for: nil) {
             var e = EditSettings()
             let v = c.range.lowerBound + (c.range.upperBound - c.range.lowerBound) * 0.3
             c.set(&e, v)
             XCTAssertEqual(c.get(e), v, accuracy: 1e-9, c.name)
         }
+    }
+
+    /// White Balance's, from the photo's as shot: Temperature in kelvin, Tint as its slider;
+    /// each back to as shot (nil) at its slider's middle.
+    func testWhiteBalanceControls() throws {
+        let source = try EditRendererTests().fixture()
+        XCTAssertNil(EditControls.named("Temperature", source: nil), "only with the photo")
+        let temperature = try XCTUnwrap(EditControls.named("Temperature", source: source))
+        let tint = try XCTUnwrap(EditControls.named("tint", source: source))
+        XCTAssertEqual(EditControls.all(for: source).map(\.section.title).firstIndex(of: "White Balance"),
+                       EditControls.all(for: source).firstIndex { $0.name == "Temperature" }, "after Light")
+        XCTAssertEqual(temperature.unit, "K")
+        XCTAssertTrue(temperature.range.contains(source.asShotTemperature))
+        XCTAssertGreaterThan(source.temperature(atSlider: 1), source.asShotTemperature, "higher kelvin is warmer, to the right")
+
+        let asShot = EditSettings()
+        XCTAssertEqual(temperature.get(asShot), source.asShotTemperature, accuracy: 1e-9)
+        XCTAssertEqual(temperature.defaultValue(asShot), source.asShotTemperature, accuracy: 1e-9)
+        XCTAssertEqual(tint.get(asShot), 0)
+
+        let warmer = source.asShotTemperature + 600
+        let (s, changes) = EditControls.apply([(temperature, warmer), (tint, 0.12)], to: asShot)
+        XCTAssertEqual(try XCTUnwrap(s.temperature), warmer, accuracy: 1e-6)
+        XCTAssertEqual(try XCTUnwrap(s.tint), source.asShotTint + 12, accuracy: 1e-9)
+        XCTAssertEqual(changes.map(\.name), ["Temperature", "Tint"])
+        XCTAssertEqual(temperature.text(warmer), EditRenderer.Source.kelvinLabel(warmer))
+
+        var back = s
+        temperature.set(&back, source.asShotTemperature)
+        tint.set(&back, 0)
+        XCTAssertNil(back.temperature, "as shot again")
+        XCTAssertNil(back.tint)
     }
 
     func testHistogramSummary() {

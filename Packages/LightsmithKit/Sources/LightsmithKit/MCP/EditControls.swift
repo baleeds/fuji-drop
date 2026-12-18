@@ -21,6 +21,8 @@ public struct EditControl: Sendable {
         case percent
         /// Grain's size in words.
         case grainSize
+        /// Kelvin, to the nearest 50: White Balance's Temperature.
+        case kelvin
     }
 
     public let name: String
@@ -63,7 +65,11 @@ public struct EditControl: Sendable {
 
     /// The unit Claude is told ("EV", "°"), when the value isn't a plain number.
     public var unit: String? {
-        if case .value(_, let unit) = readout { unit } else { nil }
+        switch readout {
+        case .value(_, let unit): unit
+        case .kelvin: "K"
+        default: nil
+        }
     }
 
     /// `v` as the slider's readout shows it: "25", "+0.30 EV", "80%", "Fine".
@@ -73,6 +79,7 @@ public struct EditControl: Sendable {
         case .value(let decimals, let unit): String(format: "%+.\(decimals)f", Self.rounded(v, decimals)) + (unit == "°" ? unit : " " + unit)
         case .percent: "\(Int(Self.whole(v * 100)))%"
         case .grainSize: v < 0.34 ? "Fine" : v < 0.67 ? "Medium" : "Coarse"
+        case .kelvin: EditRenderer.Source.kelvinLabel(v)
         }
     }
 
@@ -81,7 +88,7 @@ public struct EditControl: Sendable {
     public func text(_ v: Double, signed: Bool = false) -> String {
         let sign = signed || range.lowerBound < 0 ? "+" : ""
         switch readout {
-        case .value: return label(v)
+        case .value, .kelvin: return label(v)
         case .hundredths: return String(format: "%\(sign).0f", Self.whole(v * 100))
         case .percent: return String(format: "%\(sign).0f%%", Self.whole(v * 100))
         case .grainSize: return signed ? String(format: "%+.0f", Self.whole(v * 100)) : label(v)
@@ -146,7 +153,35 @@ extension EditControl {
 }
 
 public enum EditControls {
-    public static let all: [EditControl] = wholeFrame + faces
+    /// Every control on a photo, by section (`sectionOrder`): White Balance's only with its
+    /// `source` (its as-shot values place them).
+    public static func all(for source: EditRenderer.Source?) -> [EditControl] {
+        let controls = wholeFrame + (source.map(whiteBalance) ?? []) + faces
+        return sectionOrder.flatMap { section in controls.filter { $0.section == section } }
+    }
+
+    /// The sections, in the order the panels show them.
+    private static let sectionOrder: [EditSettings.Group] = [.light, .whiteBalance, .colour, .look, .detail, .geometry, .faces]
+
+    /// Every control's name, whatever the photo: to refuse a wrong one before the photo is read.
+    public static let names: Set<String> = Set((wholeFrame + faces).map { $0.name.lowercased() } + ["temperature", "tint"])
+
+    /// Temperature in kelvin and Tint as its slider (−1…1, from as shot), placed by the photo's
+    /// as-shot white balance; each back to as shot (nil) at its slider's middle, as the panel's.
+    public static func whiteBalance(_ source: EditRenderer.Source) -> [EditControl] {
+        let ends = [source.temperature(atSlider: -1), source.temperature(atSlider: 1)]
+        let asShot = source.asShotTemperature
+        return [
+            EditControl("Temperature", .whiteBalance, range: ends.min()!...ends.max()!, readout: .kelvin, track: .temperature,
+                        "The white balance in kelvin: higher makes the picture warmer, lower cooler. Starts as shot (\(Int(asShot)) K)",
+                        defaultValue: { _ in asShot },
+                        get: { $0.temperature ?? asShot },
+                        set: { s, k in s.temperature = abs(source.temperatureSlider(k)) < 0.005 ? nil : k }),
+            EditControl("Tint", .whiteBalance, track: .tint, "Greener (negative) or more magenta (positive), from as shot",
+                        get: { source.tintSlider($0.tint ?? source.asShotTint) },
+                        set: { s, v in s.tint = abs(v) < 0.005 ? nil : source.tint(atSlider: v) }),
+        ]
+    }
 
     /// The whole-frame sliders, in the panels' order within each section.
     public static let wholeFrame: [EditControl] = [
@@ -180,9 +215,9 @@ public enum EditControls {
 
     /// Every control on `settings`, with `start` (what Reset goes back to on this photo).
     /// `section` narrows it to one section, by its title or id (case ignored); `changedOnly` to those moved off `start`.
-    public static func describe(_ settings: EditSettings, start: EditSettings, section: String? = nil,
-                                changedOnly: Bool = false) -> JSONValue {
-        let rows = all.lazy
+    public static func describe(_ settings: EditSettings, start: EditSettings, source: EditRenderer.Source?,
+                                section: String? = nil, changedOnly: Bool = false) -> JSONValue {
+        let rows = all(for: source).lazy
             .filter { c in section.map { asked in [c.section.title, c.section.rawValue].contains { $0.caseInsensitiveCompare(asked) == .orderedSame } } ?? true }
             .map { c in (c, value: c.get(settings), start: c.get(start)) }
             .filter { !changedOnly || abs($0.value - $0.start) > 0.001 }
@@ -198,9 +233,9 @@ public enum EditControls {
         })
     }
 
-    /// The control called `name` (case ignored).
-    public static func named(_ name: String) -> EditControl? {
-        all.first { $0.name.caseInsensitiveCompare(name) == .orderedSame }
+    /// The control called `name` (case ignored) on a photo with `source`.
+    public static func named(_ name: String, source: EditRenderer.Source?) -> EditControl? {
+        all(for: source).first { $0.name.caseInsensitiveCompare(name) == .orderedSame }
     }
 
     /// One slider moved by `apply`: from, to (in its range), and what was asked if that wasn't.
@@ -214,11 +249,16 @@ public enum EditControls {
 
     /// Each `(name, value)`'s control, in order, and the names that aren't one: looked up once,
     /// before anything is set (or the owner asked).
-    public static func resolve(_ asked: [(name: String, value: Double)])
+    public static func resolve(_ asked: [(name: String, value: Double)], source: EditRenderer.Source?)
         -> (changes: [(control: EditControl, value: Double)], unknown: [String]) {
+        let controls = all(for: source)
         var changes: [(control: EditControl, value: Double)] = [], unknown: [String] = []
         for (name, value) in asked {
-            if let c = named(name) { changes.append((c, value)) } else { unknown.append(name) }
+            if let c = controls.first(where: { $0.name.caseInsensitiveCompare(name) == .orderedSame }) {
+                changes.append((c, value))
+            } else {
+                unknown.append(name)
+            }
         }
         return (changes, unknown)
     }
@@ -237,9 +277,7 @@ public enum EditControls {
     }
 
     /// The sections' titles, in the order the controls come.
-    public static var sections: [String] {
-        all.reduce(into: [String]()) { if !$0.contains($1.section.title) { $0.append($1.section.title) } }
-    }
+    public static let sections: [String] = sectionOrder.map(\.title)
 }
 
 /// The histogram as numbers Claude can reason about (`get_scopes`): per channel the mean,

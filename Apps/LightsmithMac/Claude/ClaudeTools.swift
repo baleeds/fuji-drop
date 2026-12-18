@@ -69,13 +69,14 @@ enum ClaudeTools {
                 "stock": .string(StockChoice(e).name ?? e.stock),
                 "whiteBalance": [
                     "kelvin": .int(Int(e.temperature ?? source.asShotTemperature)),
-                    "tint": .rounded(e.tint ?? source.asShotTint, 1),
+                    // As the Tint control takes it (−1…1 from as shot).
+                    "tint": .rounded(source.tintSlider(e.tint ?? source.asShotTint)),
                     "asShot": .bool(e.temperature == nil && e.tint == nil),
                 ],
                 "cropped": .bool(!e.crop.isFull),
                 "masks": .int(e.activeLayers.count),
                 "hasPeople": .bool(s.hasPeople),
-                "changedControls": EditControls.describe(e, start: s.start, changedOnly: true),
+                "changedControls": EditControls.describe(e, start: s.start, source: source, changedOnly: true),
             ]
             if let v = s.variantName { o["variant"] = .string(v) }
             if s.readOnly { o["readOnly"] = "Made by a newer Lightsmith: shown, never written" }
@@ -100,7 +101,7 @@ enum ClaudeTools {
                 ],
                 readOnly: true) { args in
             let s = try await snapshot("Slider values")
-            return .json(EditControls.describe(s.settings, start: s.start, section: args["section"]?.string,
+            return .json(EditControls.describe(s.settings, start: s.start, source: s.engine.source, section: args["section"]?.string,
                                                changedOnly: args["changed_only"]?.bool ?? false))
         }
     }
@@ -165,12 +166,12 @@ enum ClaudeTools {
                     "required": ["changes"],
                 ],
                 readOnly: true) { args in
-            let resolved = try parseChanges(args)
+            let asked = try parseChanges(args)
             let longEdge = parseLongEdge(args)
             let region = try parseRegion(args["region"])
             let withScopes = args["scopes"]?.bool == true
-            let s = try await snapshot("Preview with \(sliders(resolved.count)) moved, \(describe(region).lowercased()), \(longEdge) px")
-            let (settings, changes) = EditControls.apply(resolved, to: s.settings)
+            let s = try await snapshot("Preview with \(sliders(asked.count)) moved, \(describe(region).lowercased()), \(longEdge) px")
+            let (settings, changes) = EditControls.apply(controls(asked, s), to: s.settings)
             let (jpeg, histogram) = try await encodedPicture(s, settings: settings, region: region, longEdge: longEdge,
                                                    scopes: withScopes, what: "preview")
             var content: [MCPToolResult.Content] = [
@@ -194,9 +195,10 @@ enum ClaudeTools {
         ],
     ]
 
-    /// `changes` as controls and values. Unknown names are refused here, before the owner is
-    /// asked: a mistake shouldn't put a question over their photo.
-    static func parseChanges(_ args: JSONValue) throws -> [(control: EditControl, value: Double)] {
+    /// `changes` as names and values, each slider once. Unknown names are refused here, before
+    /// the owner is asked: a mistake shouldn't put a question over their photo. The controls come
+    /// once the photo is read (`controls`): White Balance's need its as-shot values.
+    static func parseChanges(_ args: JSONValue) throws -> [(name: String, value: Double)] {
         guard case .array(let items)? = args["changes"], !items.isEmpty else {
             throw MCPToolError("changes needs at least one {name, value}")
         }
@@ -206,17 +208,23 @@ enum ClaudeTools {
             }
             return (name, value)
         }
-        let resolved = EditControls.resolve(asked)
-        guard resolved.unknown.isEmpty else {
-            throw MCPToolError("Not a slider: \(resolved.unknown.joined(separator: ", ")). Use names from list_controls.")
+        let unknown = asked.map(\.name).filter { !EditControls.names.contains($0.lowercased()) }
+        guard unknown.isEmpty else {
+            throw MCPToolError("Not a slider: \(unknown.joined(separator: ", ")). Use names from list_controls.")
         }
         // A slider named twice: its last value, once (where it was first named).
         var last: [String: Double] = [:]
-        for c in resolved.changes { last[c.control.name] = c.value }
+        for c in asked { last[c.name.lowercased()] = c.value }
         var seen = Set<String>()
-        return resolved.changes.compactMap { c in
-            seen.insert(c.control.name).inserted ? (c.control, last[c.control.name] ?? c.value) : nil
+        return asked.compactMap { c in
+            seen.insert(c.name.lowercased()).inserted ? (c.name, last[c.name.lowercased()] ?? c.value) : nil
         }
+    }
+
+    /// `asked`'s controls on the photo `s` is of.
+    static func controls(_ asked: [(name: String, value: Double)], _ s: MacEditorModel.ToolSnapshot)
+        -> [(control: EditControl, value: Double)] {
+        EditControls.resolve(asked, source: s.engine.source).changes
     }
 
     // MARK: propose_plan
@@ -233,9 +241,10 @@ enum ClaudeTools {
                     "required": ["changes", "reason"],
                 ],
                 readOnly: false) { args in
-            let changes = try parseChanges(args)
+            let asked = try parseChanges(args)
             let reason = args["reason"]?.string?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-            let s = try await snapshot("Proposal with \(sliders(changes.count)) to change")
+            let s = try await snapshot("Proposal with \(sliders(asked.count)) to change")
+            let changes = controls(asked, s)
             let listed = try await MainActor.run {
                 try editor.propose(key: s.key, reason: reason, changes: changes)
                 return EditControls.apply(changes, to: editor.settings).changes
