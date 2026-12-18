@@ -589,26 +589,39 @@ def main():
 
 
 def page(rows):
-    css = """body{font:14px -apple-system,system-ui,sans-serif;background:#111;color:#ddd;margin:24px}
-    h2{margin:40px 0 4px} .note{color:#999;margin-bottom:8px} .strip{display:flex;gap:6px;margin:10px 0;overflow-x:auto}
-    .tile{position:relative;flex:none} .tile img{width:64px;height:64px;border-radius:8px;display:block;border:2px solid transparent}
-    .tile.sel img{border-color:#f5c542} .tile span{position:absolute;bottom:2px;left:5px;font-size:11px;color:#fff;text-shadow:0 0 3px #000}
-    .grid{display:grid;grid-template-columns:repeat(4,1fr);gap:10px} .grid img{width:100%;border-radius:4px}
-    figcaption{color:#aaa;font-size:12px;margin:2px 0 8px}"""
-    out = [f"<!DOCTYPE html><html><head><meta charset=utf-8><title>Person split spike</title><style>{css}</style></head><body>",
-           "<h1>One person per face: spike</h1><p>Each photo: the Portrait strip (All, then faces largest first), each "
-           "variant's split (a colour per face; white is a person with no face, adjusted only by All), and the same "
-           "variant with the selected face's person brightened by one stop.</p>"]
+    css = """:root{color-scheme:dark}*{box-sizing:border-box;min-width:0}
+    body{font:16px/1.5 -apple-system,system-ui,sans-serif;background:#111;color:#ddd;margin:0 auto;padding:16px;max-width:1400px;overflow-x:clip}
+    h1{font-size:36px;line-height:1.1;margin:8px 0 12px} h2{margin:40px 0 4px} p,li{max-width:75ch} .note{color:#aaa;margin-bottom:8px}
+    .strip{display:flex;gap:6px;margin:10px 0;overflow-x:auto} .tile{position:relative;flex:none}
+    .tile img{width:56px;height:56px;border-radius:8px;display:block;border:2px solid transparent}
+    .tile span{position:absolute;bottom:2px;left:5px;font-size:13px;color:#fff;text-shadow:0 0 3px #000}
+    .grid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:10px} .grid img{width:100%;border-radius:4px;display:block}
+    figure{margin:0} figcaption{color:#aaa;font-size:13px;margin:4px 0 8px} b{color:#f5c542;font-weight:600}
+    @media(max-width:800px){.grid{grid-template-columns:repeat(2,minmax(0,1fr))}}"""
+    out = [f"<!DOCTYPE html><html><head><meta charset=utf-8><meta name=viewport content='width=device-width,initial-scale=1'>"
+           "<title>Person split spike</title><meta name='claude:search' content='Results of a spike that splits a photo&#39;s "
+           "person mask between the faces in it, on group photos. Each photo shows a strip of face squares, four coloured "
+           "splits, and the same four with alternate people brightened and darkened to show seams.'>"
+           f"<style>{css}</style></head><body>",
+           "<h1>One person per face: the spike</h1>"
+           "<p><b>Use D.</b> Seeds from face outlines alone (A) hand bodies to the wrong neighbour wherever people touch, and "
+           "give anyone whose face isn't found to someone else. Skeletons (B) make those people faceless, adjusted by All only. "
+           "Instance masks (C) separate people in matching clothes, and running them again on crops (D) covers groups past "
+           "four. The models are open stand-ins for Vision; the split is the part the app would own. Details: "
+           "tools/person-split/README.md and docs/PER-PERSON-PLAN.md.</p>"
+           "<p>Each photo: the Portrait strip (All, then faces largest first); each variant's split, a colour per face, "
+           "<b>white</b> for people with no face; then each variant with odd faces' people up a stop and even faces' down, "
+           "where seams show as light spilling onto a neighbour or cutting through a body.</p>"]
     for r in rows:
         s = r["sample"]
-        out.append(f'<h2>{s["file"]}</h2><div class=note>{s["note"]} · {r["faces"]} faces, {r["bodies"]} bodies · '
+        out.append(f'<h2>{s["file"]}</h2><div class=note>{s["note"]} · {r["faces"]} faces, {r["bodies"]} skeletons, {r["instances"]} instances · '
                    f'Commons: {s["commons"]} ({s["license"]})</div><div class=strip>')
         for t, src in r["strip"]:
             sel = " sel" if t == str(r["pick"]) else ""
             out.append(f'<div class="tile{sel}"><img src="{src}"><span>{t}</span></div>')
         out.append("</div><div class=grid>")
         for v in r["variants"]:
-            out.append(f'<figure><img src="{v["split"]}"><figcaption>{v["name"]}: {v["sure"]:.0%} of people sure, '
+            out.append(f'<figure><img src="{v["split"]}"><figcaption>{v["name"]}: '
                        f'{v["faceless"]:.0%} faceless, split in {v["time"]:.1f} s</figcaption></figure>')
         for v in r["variants"]:
             out.append(f'<figure><img src="{v["bright"]}"><figcaption>{v["name"]}: odd faces +1 stop, even −1</figcaption></figure>')
