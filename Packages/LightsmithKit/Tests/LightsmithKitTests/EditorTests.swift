@@ -365,12 +365,13 @@ final class EditRendererTests: XCTestCase {
     func testPartsCoverEveryToolValue() throws {
         var s = EditSettings()
         s.baseExposure = 0.3
-        // Every coded value except the version, base exposure, Local shares and the Clarity and
-        // blend flags (not a tool's), set away from its default through the JSON keys.
+        // Every coded value except the version, base exposure, the lens's focal length, Local
+        // shares and the Clarity and blend flags (not a tool's), set away from its default
+        // through the JSON keys; lists (removals) set after.
         var json = try XCTUnwrap(JSONSerialization.jsonObject(with: s.encoded()) as? [String: Any])
         let region: [String: Any] = ["exposure": 0.5, "highlights": -0.3, "shadows": 0.2, "contrast": 0.2, "dehaze": 0.1, "saturation": 0.1,
                                      "temperature": 0.1, "tint": 0.1, "texture": 0.1, "clarity": 0.1, "sharpening": 0.1]
-        let skip: Set = ["version", "baseExposure", "shadowsLocal", "highlightsLocal", "unsharpClarity", "linearMaskBlend"]
+        let skip: Set = ["version", "baseExposure", "focal35", "shadowsLocal", "highlightsLocal", "unsharpClarity", "linearMaskBlend"]
         for (key, value) in json where !skip.contains(key) {
             switch value {
             case let n as NSNumber where CFGetTypeID(n) == CFBooleanGetTypeID(): json[key] = !n.boolValue
@@ -386,6 +387,8 @@ final class EditRendererTests: XCTestCase {
         json["stock"] = "portra400"
         json["noise"] = ["luminance": 0.9, "color": 0.9, "sharpness": 0.9]
         var busy = try XCTUnwrap(EditSettings.decode(JSONSerialization.data(withJSONObject: json)))
+        let area = MaskFile(hash: "a", x: 0, y: 0, width: 8, height: 8, left: 0, top: 0, boxWidth: 1, boxHeight: 1)
+        busy.removals = [Removal(kind: .object, area: area)]
         let start = s.cleared
         XCTAssertTrue(EditSettings.Part.allCases.allSatisfy { busy.differs(in: $0, from: start) })
         for part in EditSettings.Part.allCases { busy.copy(part, from: start) }
