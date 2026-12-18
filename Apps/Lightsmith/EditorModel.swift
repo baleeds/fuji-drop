@@ -208,6 +208,14 @@ final class EditorModel: ObservableObject {
     /// A mask's sections (docs/PORTRAIT-PLAN.md, one slider set for every mask): its sliders'
     /// (`MaskRegion.sliderSections`), then Color Tools, one shown at a time.
     static let colorToolsSection = "Color Tools"
+    /// Portrait's and a mask's sections as tabs, one shown at a time; off, every section under its
+    /// header, as on the Mac. A trial (Dec 17, the ⋯ menu), to compare the two on the phone.
+    @Published var sectionTabs = UserDefaults.standard.object(forKey: "editor.sectionTabs") as? Bool ?? true {
+        didSet {
+            UserDefaults.standard.set(sectionTabs, forKey: "editor.sectionTabs")
+            if sectionTabs != oldValue { maskPageChanged() }
+        }
+    }
     /// The mask section shown, by title; one the selected mask hasn't: its first.
     @Published var maskSection = "Light" {
         didSet { if maskSection != oldValue { maskPageChanged() } }
@@ -1604,7 +1612,7 @@ final class EditorModel: ObservableObject {
     /// Ranges show.
     private var maskStudioLayer: UUID? {
         guard frameTool == nil, tool == .masks, let item = selectedItem, item.main.region.hasColorTools,
-              shownMaskSection(of: Self.maskSections(of: item.main.region)) == Self.colorToolsSection,
+              !sectionTabs || shownMaskSection(of: Self.maskSections(of: item.main.region)) == Self.colorToolsSection,
               maskColorPage == .ranges else { return nil }
         return item.id
     }

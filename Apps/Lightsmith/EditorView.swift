@@ -201,6 +201,7 @@ struct EditorView: View {
                         .disabled(model.timingRenders)
                     Button("Time Paste Reading", systemImage: "stopwatch") { model.timePasteReading() }
                         .disabled(model.timingRenders)
+                    Toggle("Section Tabs", systemImage: "rectangle.split.3x1", isOn: $model.sectionTabs)
                     Picker("Zoomed Preview", systemImage: "plus.magnifyingglass", selection: $model.zoomedPreview) {
                         ForEach(EditorModel.ZoomedPreview.allCases) { Text($0.title).tag($0) }
                     }
@@ -1870,6 +1871,14 @@ private struct MaskControls: View {
             let sliderSections = region.sliderSections, adjustments = model.settings[layer: layer.id]
             let sections = EditorModel.maskSections(of: region), shown = model.shownMaskSection(of: sections)
             let sliders = { (title: String) in sliderSections.first { $0.title == title }?.sliders }
+            if !model.sectionTabs {
+                // Every section under its header (the ⋯ menu's Section Tabs off).
+                ForEach(sections, id: \.self) { section in
+                    SectionHeader(section)
+                    MaskSectionControls(model: model, layer: layer, sliders: sliders(section))
+                        .disabled(!model.isAvailable(selected))
+                }
+            } else {
             TabBar {
                 ForEach(sections, id: \.self) { section in
                     // Its dot: its sliders moved, or Color Tools' ranges or wheels set.
@@ -1883,6 +1892,7 @@ private struct MaskControls: View {
             .padding(.top, 4)
             MaskSectionControls(model: model, layer: layer, sliders: sliders(shown))
                 .disabled(!model.isAvailable(selected))
+            }
         }
     }
 
@@ -2557,20 +2567,31 @@ private struct PortraitControls: View {
         .font(.subheadline)
         .frame(minHeight: 32)
         .fadesWhileSliding()
-        TabBar {
+        if !model.sectionTabs {
+            // Every section under its header (the ⋯ menu's Section Tabs off).
             ForEach(PortraitSection.allCases) { section in
-                PageTab(title: section.rawValue, selected: model.portraitSection == section, dot: section.isAdjusted(model.settings)) {
-                    if section != model.portraitSection { Haptics.selection() }
-                    model.portraitSection = section
+                Group {
+                    SectionHeader(section.rawValue)
+                    ForEach(section.sliders(in: model.settings), id: \.self, content: slider)
+                }
+                .disabled(section.isPeople ? !people : !faces)
+            }
+        } else {
+            TabBar {
+                ForEach(PortraitSection.allCases) { section in
+                    PageTab(title: section.rawValue, selected: model.portraitSection == section, dot: section.isAdjusted(model.settings)) {
+                        if section != model.portraitSection { Haptics.selection() }
+                        model.portraitSection = section
+                    }
                 }
             }
+            let section = model.portraitSection
+            Group {
+                Spacer().frame(height: 6)
+                ForEach(section.sliders(in: model.settings), id: \.self, content: slider)
+            }
+            .disabled(section.isPeople ? !people : !faces)
         }
-        let section = model.portraitSection
-        Group {
-            Spacer().frame(height: 6)
-            ForEach(section.sliders(in: model.settings), id: \.self, content: slider)
-        }
-        .disabled(section.isPeople ? !people : !faces)
     }
 
     @ViewBuilder private func slider(_ slider: PortraitSection.Slider) -> some View {
