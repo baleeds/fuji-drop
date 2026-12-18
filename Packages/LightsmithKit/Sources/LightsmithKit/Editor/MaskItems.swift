@@ -85,11 +85,13 @@ extension EditSettings {
         return s.colourEditorInput
     }
 
-    /// Portrait's Reset: its Person, Skin and Face Enhance at none; the layers stay.
+    /// Portrait's Reset: its Person, Skin and Face Enhance at none, and everyone's own values
+    /// gone; the layers stay.
     public mutating func resetPortrait() {
         // At none, the region subscript adds no layer.
         for region in [MaskRegion.person, .skin] { self[region] = MaskAdjustments() }
         clearFaceEnhance()
+        portraitPeople = []
     }
 
     /// The adjustments of the layer with `id` (none if there's no such layer; set: ignored then):

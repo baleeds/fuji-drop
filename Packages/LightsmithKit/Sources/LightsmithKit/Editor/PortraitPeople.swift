@@ -177,12 +177,6 @@ extension EditSettings {
         portraitPeople.removeAll { $0.face == person }
     }
 
-    /// Every Portrait slider back to nothing: All's and everyone's own.
-    public mutating func resetPortrait() {
-        for control in PortraitControl.allCases { setValue(control, 0) }
-        portraitPeople = []
-    }
-
     private func person(_ key: FaceKey) -> PortraitPerson? { portraitPeople.first { $0.face == key } }
 
     /// Whether some person's own value changes the picture where All's doesn't: what keeps the
