@@ -151,15 +151,15 @@ public struct PeopleSplit: @unchecked Sendable {
         let black = CIImage(color: .black).cropped(to: extent)
         var shares: [CIImage] = []
         for (i, weight) in weights.enumerated() {
-            let up = EditRenderer.lumaImage(weight, width: grid.width, height: grid.height)
-                .samplingLinear()
-                .transformed(by: CGAffineTransform(scaleX: Double(w) / Double(grid.width), y: Double(h) / Double(grid.height)))
-            // No CIFilterBuiltins wrapper for it: by name.
-            let guided = up.clampedToExtent().applyingFilter("CIGuidedFilter", parameters: [
-                "inputGuideImage": raw.clampedToExtent(),
-                "inputRadius": Tuning.guidedRadius,
-                "inputEpsilon": Tuning.guidedEpsilon,
-            ]).applyingFilter("CIColorClamp")
+            // `CIGuidedFilter` brings the grid's weight up to its guide's size itself (by their
+            // extents, so both finite). No CIFilterBuiltins wrapper for it: by name.
+            let guided = EditRenderer.lumaImage(weight, width: grid.width, height: grid.height)
+                .applyingFilter("CIGuidedFilter", parameters: [
+                    "inputGuideImage": raw,
+                    "inputRadius": Tuning.guidedRadius,
+                    "inputEpsilon": Tuning.guidedEpsilon,
+                ])
+                .applyingFilter("CIColorClamp")
             let covered = grid.covered(weights[i], people: p, pad: Tuning.guidedRadius + 2 / k, height: h).intersection(extent).integral
             let share = covered.isEmpty ? nil : MaskPlane.eightBit(guided.cropped(to: covered))?.image
             shares.append((share?.composited(over: black) ?? black).cropped(to: extent))
