@@ -1,0 +1,40 @@
+name: Kit tests
+
+# Chosen LightsmithKit tests on demand (the whole suite outlasts Build's 30 minutes), optionally
+# with the Core Image kernels rebuilt first (tools/build-kernels.sh); the rebuilt libraries are
+# uploaded, to commit when they fix KernelLibraryTests.
+on:
+  workflow_dispatch:
+    inputs:
+      filter:
+        description: "swift test --filter"
+        required: true
+      rebuild_kernels:
+        description: "Rebuild the kernels first"
+        type: boolean
+        default: false
+
+jobs:
+  test:
+    runs-on: macos-26
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v5
+      - name: Download an X-T1 RAF
+        run: |
+          curl -sSfL --retry 3 -o "$RUNNER_TEMP/xt1.RAF" \
+            https://raw.pixls.us/download/data/Fujifilm/X-T1/20171229_110916.RAF
+          echo "LIGHTSMITH_TEST_RAF=$RUNNER_TEMP/xt1.RAF" >> "$GITHUB_ENV"
+      - name: Rebuild the kernels
+        if: ${{ inputs.rebuild_kernels }}
+        run: |
+          xcodebuild -downloadComponent MetalToolchain || true
+          zsh tools/build-kernels.sh
+          git status --short Packages/LightsmithKit/Sources/LightsmithKit/Resources/Kernels | head -40
+      - uses: actions/upload-artifact@v4
+        if: ${{ inputs.rebuild_kernels }}
+        with:
+          name: kernels
+          path: Packages/LightsmithKit/Sources/LightsmithKit/Resources/Kernels
+      - name: Tests
+        run: swift test --package-path Packages/LightsmithKit --filter '${{ inputs.filter }}'

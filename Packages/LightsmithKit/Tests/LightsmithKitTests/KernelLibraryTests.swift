@@ -18,9 +18,24 @@ final class KernelLibraryTests: XCTestCase {
                 }
             }
             XCTAssert(MetalKernels.precompiled(source) != nil || MetalKernels.precompiledGeneral(source) != nil,
-                      "\(label): precompiled kernels don't load")
+                      "\(label): precompiled kernels don't load: \(Self.loadErrors(source))")
         }
         XCTAssert(missing.isEmpty, "Run tools/build-kernels.sh. Missing: \(missing.joined(separator: ", "))")
+    }
+
+    /// Why each of `source`'s precompiled kernels doesn't load, as a colour kernel and as a general one.
+    private static func loadErrors(_ source: String) -> String {
+        MetalKernels.names(in: source).map { name -> String in
+            guard let url = MetalKernels.libraryURL(source, kernel: name), let data = try? Data(contentsOf: url) else {
+                return "\(name): no library"
+            }
+            func why(_ load: () throws -> Any) -> String {
+                do { _ = try load(); return "loads" } catch { return String(describing: error) }
+            }
+            let color = why { try CIColorKernel(functionName: name, fromMetalLibraryData: data) }
+            let general = why { try CIKernel(functionName: name, fromMetalLibraryData: data) }
+            return "\(name) (\(data.count) bytes): colour \(color); general \(general)"
+        }.joined(separator: "; ")
     }
 
     /// No library is left for a source that's gone (a changed kernel's old build).
