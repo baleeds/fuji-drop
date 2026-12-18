@@ -28,6 +28,15 @@ The method for finding each person comes from a spike on group photos, `tools/pe
   out to fit. This is on both the iPhone and the Mac, never past 100 %.
 - **The People mask in Masks stays all people.** Per-person is Portrait only.
 
+### Answers to the plan's questions (owner, Dec 18)
+
+- **Leaving Portrait while zoomed on a person zooms back to fit.**
+- **The squares show the edited picture.** They may be taken from a cheaper render, before
+  sharpening and other finishing steps, if that's what keeps them quick.
+- **No count of overridden people beside All's sliders**, not yet.
+- **Overrides never paste**, not even to another version of the same photo, not yet.
+- **24 faces at most**, as today. The rest are All only.
+
 ## What the spike found
 
 - **Face outlines alone don't split people well.** Where people touch, a body goes to the nearest
@@ -192,10 +201,9 @@ The aim is that a photo with no overrides renders exactly as today, at today's c
 
 - **Auto** sets All only and never touches overrides. Per-person Auto, such as each face's Shine
   from its own skin, is later.
-- **Paste, sync, presets and batch** copy All as today (the Faces group). Overrides go only to
-  another version of the same photo, where the faces match by `FaceKey`. On any other photo they
-  are dropped, since no face there is the same person. The paste summary says "Portrait (and N
-  people)" when they go.
+- **Paste, sync, presets and batch** copy All as today (the Faces group). Overrides never go,
+  not even to another version of the same photo (owner, Dec 18: not yet). Pasting Faces leaves the
+  target's own overrides as they are.
 - **Masks' People mask:** unchanged, all people.
 
 ## The UI
@@ -206,8 +214,9 @@ The aim is that a photo with no overrides renders exactly as today, at today's c
   doesn't fit.
   - The first square is **All**: up to four of the faces tiled 2×2, or one face when there's one.
   - Then **each face, largest first** (`FaceParts.faces` order). The crop is `FaceBox.cropRect`'s
-    square, 1.6× the face's longer side, taken from the shown preview so it follows the edit
-    (re-cropped when the preview finishes, throttled).
+    square, 1.6× the face's longer side, from the edited picture so it follows the edit
+    (re-cropped when the preview finishes, throttled). It may come from a cheaper render, before
+    sharpening and other finishing steps (the owner's choice), if cropping the preview is slow.
 - **The selected square** has the accent border used for selected chips. A **dot** at its top right
   means overrides.
 - **Faces cropped out** (centre outside the crop, `EditRenderer.shownPoint`) are left out of the
@@ -232,8 +241,8 @@ The aim is that a photo with no overrides renders exactly as today, at today's c
   they mean today.
 - **Reset** says "Reset Person" with a person selected and clears their overrides. With All selected,
   "Reset Portrait" clears All and every override.
-- With **All** selected, a slider whose value some people override shows a small count beside its
-  value ("2 set apart"). Moving it doesn't move them. This is optional; see Questions.
+- With **All** selected, nothing marks a slider some people override (owner, Dec 18: not yet). The
+  squares' dots say who has overrides.
 
 ### Zoom
 
@@ -243,7 +252,8 @@ The aim is that a photo with no overrides renders exactly as today, at today's c
   pixel, as the Mac's 100 % is today (`EditorCanvas.zoomScale`). The iPhone uses the same
   definition.
 - Selecting All zooms back to fit. Selecting another person while zoomed animates from face to face.
-- Leaving Portrait doesn't change the zoom (see Questions).
+- **Leaving Portrait zooms back to fit** when a person's zoom is on (owner, Dec 18). The selection is
+  kept, and coming back to Portrait with a person selected zooms onto them again.
 - **Mac:**
   - `EditorCanvas`'s zoom is two states (`zoomed: Bool`, private). It becomes a scale
     (1 = fit … `zoomScale` = 100 %) and a centre, held by the model so Portrait can set them, and
@@ -302,16 +312,6 @@ The Mac comes first, then the iPhone, as for Portrait. Each milestone is tried b
    - remembering a person by face across photos;
    - a per-person tone pivot.
 
-## Questions for the owner
+## Open questions
 
-My default comes first in each; the plan follows it unless you say otherwise.
-
-1. **Leaving Portrait while zoomed on a person:** stay zoomed (default), or zoom back to fit?
-2. **The strip's squares:** from the edited preview, so they change as you edit (default), or from
-   the unedited photo, which is steadier?
-3. **With All selected, show which sliders some people override** (a small "2 set apart" by the
-   value)? Default: yes. It explains why a person didn't move with All.
-4. **Overrides on paste to another version of the same photo** (a virtual copy): carry them (default),
-   or never?
-5. **More than 24 faces:** keep today's 24 (default; the rest are All only), or raise it for the strip?
-   Measuring each face's parts costs time per face.
+None. The owner answered the plan's five (Dec 18, under "Decided").
