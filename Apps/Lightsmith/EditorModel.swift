@@ -100,6 +100,7 @@ final class EditorModel: ObservableObject {
         didSet {
             guard tool != oldValue else { return }
             if tool == .masks || tool == .portrait { findMasks() }
+            if tool == .portrait { measureSplitIfMissing() }
             if tool == .stock { scheduleThumbnails(); Task { await refreshRefinedStocks() } }
             Haptics.selection()
             // A slider torn down mid-drag may never report the drag's end.
@@ -189,7 +190,10 @@ final class EditorModel: ObservableObject {
 
     @Published private(set) var masks = MasksState.unknown {
         // Masked adjustments change the picture the colour editor gets: read again.
-        didSet { colourProbeTask?.cancel(); colourProbe = nil; colourProbePending = nil; refreshColourProbe() }
+        didSet {
+            colourProbeTask?.cancel(); colourProbe = nil; colourProbePending = nil; refreshColourProbe()
+            if masks.masks != nil { measureSplitIfMissing() }
+        }
     }
     /// The Masks tool's selected item (a layer's id; docs/MASKS-PLAN.md M3); nil: the first.
     @Published var selectedMask: UUID? {
@@ -255,6 +259,53 @@ final class EditorModel: ObservableObject {
     }
     /// The faces found, for Portrait's count; nil until the masks are.
     var portraitFaceCount: Int? { masks.masks.map { $0.faces?.faces.count ?? 0 } }
+
+    // MARK: Portrait's people (docs/PER-PERSON-PLAN.md)
+
+    /// Portrait's selected person: a face's index in the masks' faces (largest first); nil: All.
+    /// Kept while switching sections and tools (this model is one photo's).
+    @Published var portraitPerson: Int? {
+        didSet { if portraitPerson != oldValue, overlay != nil { overlayChanged() } }
+    }
+    /// The faces in Portrait's strip: those shown, largest first, with their people.
+    var portraitFaces: [PortraitFace] {
+        guard let source else { return [] }
+        return settings.portraitFaces(found: masks.masks, source: source.size)
+    }
+    /// The selected person's face, while it shows.
+    var portraitSelected: PortraitFace? {
+        guard let i = portraitPerson else { return nil }
+        return portraitFaces.first { $0.index == i }
+    }
+    /// Where the picture zooms for Portrait: the selected person's face, while Portrait shows;
+    /// nil otherwise (back to fit).
+    var portraitZoom: CGRect? {
+        guard tool == .portrait, frameTool == nil else { return nil }
+        return portraitSelected?.square
+    }
+    /// The finished picture's size, pixels: the face zoom's 100 %.
+    var finishedPixels: CGSize { source.map { settings.finishedSize(of: $0.size) } ?? .zero }
+    /// Whether a person's sliders can move: their share of the people is measured.
+    var portraitSplitReady: Bool { masks.masks?.split != nil }
+
+    private var measuringSplit = false
+
+    /// Masks saved before people were split (`MeasurementKey` 3) split now, for Portrait's people:
+    /// not saved, measured again the next time the photo opens.
+    private func measureSplitIfMissing() {
+        guard !measuringSplit, tool == .portrait || !settings.portraitPeople.isEmpty, let found = masks.masks, found.lacksSplit,
+              let reading else { return }
+        measuringSplit = true
+        Task {
+            let measured = await Background.editor { reading.measuringSplit(found) }
+            measuringSplit = false
+            guard var current = masks.masks, current.split == nil, let split = measured.split else { return }
+            current.split = split
+            masks = .found(current)
+            if !settings.portraitPeople.isEmpty { pictureChanged() }
+        }
+    }
+
     /// Portrait's section shown (one at a time on the phone).
     @Published var portraitSection = PortraitSection.person {
         didSet { if portraitSection != oldValue, dragging { setDragging(nil) } }
@@ -966,7 +1017,7 @@ final class EditorModel: ObservableObject {
         }
         if cropping { return nil }
         if tool == .detail { return showBlurMap ? .blurMap : nil }
-        if tool == .portrait { return showPortrait && !showingOriginal ? .portrait : nil }
+        if tool == .portrait { return showPortrait && !showingOriginal ? .portrait(person: portraitPerson) : nil }
         guard showMask, tool == .masks, let item = selectedItem else { return nil }
         return MaskOverlay(item)
     }
@@ -1413,6 +1464,7 @@ final class EditorModel: ObservableObject {
         switch panelTool {
         case .masks: return selectedItem?.title ?? tool.rawValue
         case .color: return colorPage.rawValue
+        case .portrait where portraitSelected != nil: return "Person"
         default: return panelTool.rawValue
         }
     }
@@ -1434,8 +1486,9 @@ final class EditorModel: ObservableObject {
         case .masks: return resettingSelectedMask(s)
         case .color: return resetting(colorPage, s)
         case .portrait:
+            // A person selected: their own values only (they follow All again).
             var s = s
-            s.resetPortrait()
+            if let person = portraitSelected?.key { s.resetPortrait(person: person) } else { s.resetPortrait() }
             return s
         default:
             var s = s

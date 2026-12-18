@@ -265,7 +265,9 @@ private struct EditorCanvas: View {
                                   onImageFrame: !model.inDrawMode ? nil : { [imageFrame] frame in
                                       DispatchQueue.main.async { imageFrame.rect = frame }
                                   },
-                                  onStroke: strokeHandler(frame: imageFrame))
+                                  onStroke: strokeHandler(frame: imageFrame),
+                                  // Portrait's person: onto their face; All, another tool: back to fit.
+                                  focus: model.portraitZoom, fullPixels: model.finishedPixels)
                         .overlay(alignment: .topLeading) {
                             if model.inDrawMode { DrawnOverlay(model: model, frame: imageFrame) }
                         }
@@ -2520,44 +2522,60 @@ private struct MaskSliderRow: View {
     let region: MaskRegion
     let value: Binding<Double>
     var title: String?
+    /// Where a double tap puts it back: a Portrait person's is All's value.
+    var defaultValue: Double = 0
 
     var body: some View {
         let name = title ?? kind.title
         switch kind {
-        case .exposure: EditSlider(name, value: value, range: region.exposureRange, format: "%+.2f EV", model: model)
+        case .exposure:
+            EditSlider(name, value: value, range: region.exposureRange, format: "%+.2f EV", defaultValue: defaultValue, model: model)
         case .sharpening:
             HStack(spacing: 8) {
                 EditSlider(name, value: value, model: model)
                 SharpeningEye(model: model)
             }
         case .temperature:
-            EditSlider(name, value: value, model: model, display: { v in
+            EditSlider(name, value: value, defaultValue: defaultValue, model: model, display: { v in
                 model.source?.regionTemperatureLabel(slider: v, edit: model.settings.temperature) ?? EditRenderer.Source.tintLabel(v)
             }, track: kind.track)
-        case .tint: EditSlider(name, value: value, model: model, display: EditRenderer.Source.tintLabel, track: kind.track)
-        case .uniformity: EditSlider(name, value: value, range: 0...1, model: model, display: wholePercent)
-        default: EditSlider(name, value: value, model: model, track: kind.track)
+        case .tint: EditSlider(name, value: value, defaultValue: defaultValue, model: model, display: EditRenderer.Source.tintLabel, track: kind.track)
+        case .uniformity: EditSlider(name, value: value, range: 0...1, defaultValue: defaultValue, model: model, display: wholePercent)
+        default: EditSlider(name, value: value, defaultValue: defaultValue, model: model, track: kind.track)
         }
     }
 }
 
-/// Portrait (docs/PORTRAIT-PLAN.md): everyone in the photo at once. How many faces were found and
-/// the eye that shows what was found; then its sections as tabs (`PortraitSection`, a dot on
-/// those changed), one shown at a time. Person and Skin are the person and skin layers (moving
-/// one adds them); Face, Eyes, Mouth and Hair are Face Enhance, on each face.
+/// Portrait (docs/PORTRAIT-PLAN.md): everyone in the photo at once, or one person
+/// (docs/PER-PERSON-PLAN.md). The strip of faces (All, then each face) and the eye that shows what
+/// was found; then its sections as tabs (`PortraitSection`, a dot on those changed, or with a
+/// person selected, on those with their own values), one shown at a time. Person and Skin are the
+/// person and skin layers (moving one adds them); Face, Eyes, Mouth and Hair are Face Enhance, on
+/// each face. A person's sliders start at All's values, and a double tap goes back to them.
 private struct PortraitControls: View {
     @ObservedObject var model: EditorModel
 
     var body: some View {
         let people = model.portraitHasPeople, faces = model.portraitHasFaces
+        let shown = model.portraitFaces
+        let person = model.portraitPerson.flatMap { i in shown.first { $0.index == i }?.key }
         HStack(spacing: 8) {
             if model.masks.isFinding {
                 ProgressView().controlSize(.mini)
                 Text("Finding people…").foregroundStyle(.secondary)
             } else if model.masks.masks != nil, !people, !faces {
                 Text("No people found in this photo.").foregroundStyle(.secondary)
-            } else if let count = model.portraitFaceCount {
-                Text(count == 0 ? "No faces" : count == 1 ? "1 face" : "\(count) faces").foregroundStyle(.secondary)
+            } else if model.masks.masks != nil {
+                if shown.isEmpty {
+                    Text("No faces").foregroundStyle(.secondary)
+                } else {
+                    PortraitStrip(picture: model.preview?.cgImage, tinted: !model.showsEditAsSaved, faces: shown,
+                                  selected: model.portraitPerson, select: { i in
+                                      if i != model.portraitPerson { Haptics.selection() }
+                                      model.portraitPerson = i
+                                  }, side: 48)
+                        .equatable()
+                }
                 Spacer(minLength: 4)
                 IconButton(model.showPortrait ? "eye.fill" : "eye", on: model.showPortrait,
                            label: model.showPortrait ? "Hide What Was Found" : "Show What Was Found") { model.showPortrait.toggle() }
@@ -2567,19 +2585,29 @@ private struct PortraitControls: View {
         .font(.subheadline)
         .frame(minHeight: 32)
         .fadesWhileSliding()
+        if person != nil, !model.portraitSplitReady {
+            HStack(spacing: 6) {
+                ProgressView().controlSize(.mini)
+                Text("Finding people…").foregroundStyle(.secondary)
+            }
+            .font(.footnote)
+        }
+        // A person's sliders wait for their share of the people.
+        let ready = person == nil || model.portraitSplitReady
         if !model.sectionTabs {
             // Every section under its header (the ⋯ menu's Section Tabs off).
             ForEach(PortraitSection.allCases) { section in
                 Group {
                     SectionHeader(section.rawValue)
-                    ForEach(section.sliders(in: model.settings), id: \.self, content: slider)
+                    ForEach(section.sliders(in: model.settings, person: person), id: \.self) { slider($0, person: person) }
                 }
-                .disabled(section.isPeople ? !people : !faces)
+                .disabled((section.isPeople ? !people : !faces) || !ready)
             }
         } else {
             TabBar {
                 ForEach(PortraitSection.allCases) { section in
-                    PageTab(title: section.rawValue, selected: model.portraitSection == section, dot: section.isAdjusted(model.settings)) {
+                    let dot = person.map { section.isOverridden(model.settings, person: $0) } ?? section.isAdjusted(model.settings)
+                    PageTab(title: section.rawValue, selected: model.portraitSection == section, dot: dot) {
                         if section != model.portraitSection { Haptics.selection() }
                         model.portraitSection = section
                     }
@@ -2588,18 +2616,25 @@ private struct PortraitControls: View {
             let section = model.portraitSection
             Group {
                 Spacer().frame(height: 6)
-                ForEach(section.sliders(in: model.settings), id: \.self, content: slider)
+                ForEach(section.sliders(in: model.settings, person: person), id: \.self) { slider($0, person: person) }
             }
-            .disabled(section.isPeople ? !people : !faces)
+            .disabled((section.isPeople ? !people : !faces) || !ready)
         }
     }
 
-    @ViewBuilder private func slider(_ slider: PortraitSection.Slider) -> some View {
+    @ViewBuilder private func slider(_ slider: PortraitSection.Slider, person: FaceKey?) -> some View {
+        let control = slider.control
+        // All's value is a person's default: their double tap goes back to it.
+        let anchor = person == nil ? 0 : control.map(model.settings.allValue) ?? 0
+        // People's Lens Blur from older edits (no control): All's alone.
+        let own = control.map { $model.settings.portrait($0, person: person) }
         switch slider {
         case let .layer(region, kind, title):
-            MaskSliderRow(model: model, kind: kind, region: region, value: $model.settings[region][dynamicMember: kind.keyPath], title: title)
+            MaskSliderRow(model: model, kind: kind, region: region, value: own ?? $model.settings[region][dynamicMember: kind.keyPath],
+                          title: title, defaultValue: anchor)
         case let .face(title, path):
-            EditSlider(title, value: $model.settings[dynamicMember: path], range: SliderRange.unit, model: model, display: wholePercent)
+            EditSlider(title, value: own ?? $model.settings[dynamicMember: path], range: SliderRange.unit, defaultValue: anchor,
+                       model: model, display: wholePercent)
         }
     }
 }
