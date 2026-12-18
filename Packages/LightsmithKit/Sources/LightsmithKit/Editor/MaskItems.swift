@@ -304,6 +304,11 @@ public struct MaskOverlay: Equatable, Sendable {
     /// Portrait's one person (a face's index): only their share of what's shown (`PeopleSplit`).
     public var person: Int?
 
+    /// While a brush paints the mask: its colour at `paintingStrength`, as much as the mask is
+    /// there, over the photo as it is (nothing dimmed, no grey), so what's painted over stays
+    /// readable and a feathered edge shows as the fade it is.
+    public var painting = false
+
     /// What Portrait found (its eye): the person and their skin tinted, and each face's parts.
     public static let portrait = MaskOverlay(layers: [Mask(.person), Mask(.skin)], faces: true)
 
@@ -352,6 +357,16 @@ public struct MaskOverlay: Equatable, Sendable {
         }
         let found = layers.compactMap { layer in resolver.mask(layer).map { (layer.region, theirs($0)) } }
         if outlining { return Self.outline(found.map(\.1), extent: extent) }
+        if painting {
+            let colours = found.map { region, mask -> CIImage in
+                let c = region.tint
+                let alpha = EditRenderer.maskOverlay(mask, red: 1, green: 1, blue: 1, alpha: Self.paintingStrength)
+                return CIImage(color: CIColor(red: c.red, green: c.green, blue: c.blue)).cropped(to: extent)
+                    .applyingFilter("CISourceInCompositing", parameters: [kCIInputBackgroundImageKey: alpha])
+            }
+            guard let first = colours.first else { return nil }
+            return colours.dropFirst().reduce(first) { $1.composited(over: $0) }.cropped(to: extent)
+        }
         // Each layer's colour where it is, at `strength`, stacked in order; then multiplied by the
         // picture in grey (lifted, so dark areas still take it) in one pass, however many layers.
         let colours = found.map { region, mask -> CIImage in
@@ -419,6 +434,8 @@ public struct MaskOverlay: Equatable, Sendable {
     /// How dark Show Mask makes the picture outside the mask, and how much of the tint shows
     /// inside it.
     public static let outsideDim = 0.6, strength = 0.8
+    /// How much of the mask's colour shows where it's full while painting (`painting`).
+    public static let paintingStrength = 0.5
 }
 
 extension MaskRegion {

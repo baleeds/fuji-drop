@@ -376,7 +376,10 @@ final class EditorModel: ObservableObject {
         /// dropped).
         let id = UUID()
     }
-    @Published private(set) var drawing: Drawing?
+    @Published private(set) var drawing: Drawing? {
+        // A brush picked or put down: the overlay in its painting look, or back.
+        didSet { if drawing?.layer != oldValue?.layer || drawing?.selection != oldValue?.selection { overlayChanged() } }
+    }
 
     /// The part being drawn, if it's still there.
     var drawnSelection: MaskSelection? {
@@ -1000,7 +1003,10 @@ final class EditorModel: ObservableObject {
         var s = settings
         if let p = livePainting { s[brush: p.layer, selection: p.selection] = p.brush }
         guard showMask || livePainting != nil, tool == .masks, let item = s.listedMaskItem(selected: selectedMask) else { return nil }
-        return MaskOverlay(item)
+        // Painting: the photo as it is under the mask's colour, not dimmed.
+        var o = MaskOverlay(item)
+        o.painting = drawsBrush
+        return o
     }
 
     /// The overlay over the picture (`PhotoEngine.renderOverlay`): a layer of its own, so a mask

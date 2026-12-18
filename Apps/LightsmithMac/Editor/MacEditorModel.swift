@@ -1934,7 +1934,10 @@ final class MacEditorModel: ObservableObject {
         var s = settings
         if let p = livePainting { s[brush: p.layer, selection: p.selection] = p.brush }
         guard showMask || livePainting != nil, tool == .masks, let item = s.listedMaskItem(selected: selectedMask) else { return nil }
-        return MaskOverlay(item)
+        // Painting: the photo as it is under the mask's colour, not dimmed.
+        var o = MaskOverlay(item)
+        o.painting = brushTarget != nil
+        return o
     }
 
     private func overlayChanged() { requestOverlay() }
@@ -2029,6 +2032,8 @@ final class MacEditorModel: ObservableObject {
            let file = selected.file, !unmattable.contains(file) {
             matte(p.layer, p.selection.id)
         }
+        // A brush picked or put down: the overlay in its painting look, or back.
+        requestOverlay()
     }
 
     /// The gradient whose handles show over the picture: `drawnTarget` when it's a gradient.
