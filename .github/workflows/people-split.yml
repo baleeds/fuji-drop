@@ -24,7 +24,7 @@ jobs:
       - name: Per-person tests
         run: |
           swift test --package-path Packages/LightsmithKit \
-            --filter 'EditScopeTests|PeopleSplitTests|PortraitPeopleTests|PortraitFormatTests|EyeShadowsTests|EditTransferTests|MeasurementSnapshotTests|PhotoMeasurementsTests'
+            --filter 'EditScopeTests|EditHistoryTests|PeopleSplitTests|PortraitPeopleTests|PortraitFormatTests|EyeShadowsTests|EditTransferTests|MeasurementSnapshotTests|PhotoMeasurementsTests'
       - name: Download the samples
         if: always()
         run: python3 tools/person-split/fetch.py || true
