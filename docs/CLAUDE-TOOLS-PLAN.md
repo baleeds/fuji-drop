@@ -6,7 +6,21 @@ included". This plan lets Claude read, preview and propose **mask adjustments** 
 per-person values**, through the same gate, preview and proposal as today. Claude still never
 changes the edit itself: the owner applies a proposal or dismisses it.
 
-Draft for the owner's decisions: the open questions are at the end.
+Owner's decisions (Dec 18) are under "Decided"; what's still open is at the end.
+
+## Decided (owner, Dec 18)
+
+- **Start simple.** Claude moves sliders on masks; it doesn't make or reshape them. No brush or
+  smart selection, and no Choke, Feather or Invert on any mask. (Adding a found region's plain
+  layer, as a slider change on "Sky" does, is the one structural change; gradients are later.)
+- **Mask colour** (wheels, ranges) stays out for now, as the whole frame's does.
+- **No zoom for Claude's people.** A proposal touching a person doesn't select them on the strip
+  or zoom the picture.
+- **Claude is told how people work:** each person's slider follows All's unless it's overridden
+  for them (`list_people` and the tools' `instructions` say so).
+- **Conflicts are cleaned up before the proposal is shown**, not refused (below, "Cleanup").
+- **Claude needs an easy way to name a person** ("the boy on the right"): below, "Naming a
+  person".
 
 ## What there is to work with
 
@@ -42,17 +56,47 @@ A mask's slider and a person's slider are made as `EditControl`s on the fly, the
   - `mask` and `person` together are refused.
 - **Names Claude reads back** and the panel shows: "Sky · Exposure", "Person 2 · Smooth Skin".
   The panel groups changes under the mask or person, after the whole-frame sections.
+- **Cleanup before it's shown.** The proposal is normalized once, as Apply would make it: every
+  whole-frame and All change first, then each person's; then any person's value equal to All's
+  final value becomes "follows All" (the override cleared, `clearOverride`), and a change that
+  ends where it started is dropped. So "All Exposure +0.3, Person 2 Exposure +0.3" shows as All's
+  change alone; if Person 2 had their own Exposure, the panel shows it cleared ("Person 2 ·
+  Exposure: own → follows All"). Claude's tool result reads back the cleaned list, so it learns
+  what happened.
 - **Faces are keyed, not numbered, once read.** The number is resolved to a `FaceKey` when the
   change is parsed, so the proposal still points at the same face if the strip's order shifts.
 - **Unknown masks, people or sliders are refused before the owner is asked**, as unknown
   slider names are now. A slider the region doesn't offer (`MaskRegion.sliders`) is refused too.
+
+## Naming a person
+
+Claude sees "the boy on the right needs to be brighter" in a render; it must turn that into a
+person it can name in a change, cheaply and without guessing. Three ways, best first:
+
+1. **Numbers on the picture** (recommended, the main way). `render` (and `preview_changes`)
+   gain `label_people: true`: each face in the strip gets its number drawn beside it (a small
+   tag, the strip's order, 1 = largest), on Claude's copy only, never the owner's view. Claude
+   already renders to judge the photo, so the same call says "the boy on the right is 3". No
+   coordinates to estimate, which is where a model's reading of a picture is weakest: two children
+   side by side would be easy to mix up by position, hard to mix up by a number on each.
+2. **Positions in `list_people`**, for text-only reasoning and as a check: each person's face
+   centre and box and their body's box (`PeopleSplit`'s share, `covered`), in the finished
+   picture's 0–1 coordinates (as `region` takes them), and a rough place in words ("right
+   third, middle") and their size rank.
+3. **A point** (maybe later): `person: {x, y}` meaning whoever's share is largest there. Fewest
+   calls, but it relies on Claude placing a point on the right body; refused where no one's share
+   is clear, and the result names the person (number and face box) it picked.
+
+Whichever way it's named, the owner can check it: the proposal panel shows each person's square
+(the strip's crop) beside their changes, so a change to the wrong child is plain to see before
+Apply. (A label tells Claude who; the panel tells the owner.)
 
 ## New read tools
 
 | Tool | Gives |
 | --- | --- |
 | `list_masks` | The edit's layers in render order: id, title, what its selections are ("Sky − Person", inverted, drawn), Choke and Feather, and each slider's value and range (only the region's sliders). Then the regions found in this photo that have no layer yet, with their coverage (% of the picture), which a change can name to add. Whether masks are still being found |
-| `list_people` | The faces in the strip, largest first: number, region (the strip's square, ready for `render`), whether they have values of their own, and with `values` each Portrait slider's All value and theirs where it differs. Says when people couldn't be told apart (All only) |
+| `list_people` | The faces in the strip, largest first: number, region (the strip's square, ready for `render`), face and body boxes and a place in words ("Naming a person"), whether they have values of their own, and with `values` each Portrait slider's All value and theirs where it differs. Says that a person's slider follows All's unless it's their own, and when people couldn't be told apart (All only) |
 
 `get_photo` keeps its counts and adds the number of faces in the strip.
 
@@ -67,13 +111,13 @@ eye does with one person selected.
   per mask ("Sky", "Mask 3 (new)") and per person (the strip's square beside "Person 2").
 - **Applied, it's one undo step** (`.claude`), masks added with it.
 - **While a proposal shows**, the Masks and Portrait tabs are covered as the others are
-  (`coversTabs`); a person-only proposal could select that person on the strip so the picture
-  zooms to them. (Question 4.)
+  (`coversTabs`). The strip's selection and the zoom stay as they are.
 
 ## Build order
 
-1. **People, read and propose.** `list_people`; `person` on changes; per-person `EditControl`s;
-   panel grouping. Smallest step: the values model and face list already exist.
+1. **People, read and propose.** `list_people`; `render`'s `label_people`; `person` on changes;
+   per-person `EditControl`s; the cleanup; the panel's people with their squares. Smallest step:
+   the values model and face list already exist.
 2. **Masks on existing layers.** `list_masks`; `mask` by id; per-layer `EditControl`s.
 3. **Adding a found region's layer** from a change (`mask: "Sky"`).
 4. **`render` with `show_mask`** (and a person's share).
@@ -84,19 +128,9 @@ the gate, a proposal adding a layer applies as one step and undoes whole.
 
 ## Open questions (owner)
 
-1. **Adding masks.** Can Claude propose new masks? Options: (a) only adjust layers that exist;
-   (b) also add a found region's plain layer (Sky, Subject, Background, People…) — this plan's
-   default; (c) also place gradients (linear: two points; radial: centre, radii, angle,
-   feather), given in finished-picture coordinates and converted to the decode's. Brush and
-   smart selection stay the owner's in every option.
-2. **Mask edges.** Should Claude be able to change Choke and Feather, or invert a mask? Or only
-   the sliders?
-3. **Mask colour.** Leave each mask's wheels and colour ranges out for now (as the whole frame's
-   are)?
-4. **People in the panel.** Should a proposal that touches one person select them on the strip
-   (zooming to their face) when the owner opens Portrait, or leave the strip as it is?
-5. **All vs a person.** When Claude sets a person's value equal to All's, it's no override (as in
-   the editor). Fine to report that to Claude as "follows All", or should Claude be told to set
-   All instead?
-6. **Read-only first?** Ship `list_masks`, `list_people` and `show_mask` before any proposal
-   touches them, to see how Claude uses them?
+1. **Gradients later?** Claude placing a linear or radial gradient (two points; centre, radii,
+   angle), in finished-picture coordinates converted to the decode's. Left out of this round.
+2. **Naming a person:** numbers on the render as the main way, positions in `list_people` as
+   the check; a point (`{x, y}`) only if those prove clumsy?
+3. **Read-only first?** Ship `list_masks`, `list_people` and the labels before any proposal
+   touches them, or all of step 1 together?
