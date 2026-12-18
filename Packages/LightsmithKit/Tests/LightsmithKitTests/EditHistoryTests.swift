@@ -78,8 +78,10 @@ final class EditHistoryTests: XCTestCase {
         XCTAssertNil(h.undo(from: edit(1)), "the floor")
         XCTAssertFalse(h.canUndo(edit(1)))
         XCTAssertFalse(h.canUndoAuto(edit(1)))
-        h.clearFloor()
-        XCTAssertEqual(h.undo(from: edit(1)), edit(0))
+        let reopened = h.reopened(at: edit(1))
+        XCTAssertTrue(reopened.canUndo(edit(1)), "reopened: no floor")
+        var r = reopened
+        XCTAssertEqual(r.undo(from: edit(1)), edit(0))
 
         // 10 steps under the floor, then enough to drop the 5 oldest: the floor moves down 5,
         // and the steps over it can all still be undone.

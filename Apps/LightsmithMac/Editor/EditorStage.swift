@@ -102,7 +102,7 @@ struct EditorMenuItems: View {
             .keyboardShortcut("d", modifiers: .command)
             .disabled(!editable)
         Button("Undo Changes") { editor.undoChanges() }
-            .disabled(!editor.canUndoChanges)
+            .disabled(!editable || !editor.canUndoChanges)
             .help("Back to the edit as the photo opened (one step: it can be undone)")
         Button("Reset to Original") { editor.resetAll() }
             .disabled(!editable)

@@ -88,7 +88,7 @@ final class MacEditorModel: ObservableObject {
     @Published var settings = EditSettings() {
         didSet {
             guard settings != oldValue else { return }
-            if !dragging, replacing == nil { commit() }
+            if commitsOnChange { commit() }
             refreshChanges()
             // The scopes' area is a place in the finished picture: re-framed, it's somewhere else.
             if scopeRegion != nil, settings.differs(in: .geometry, from: oldValue) { scopeRegion = nil }
@@ -691,7 +691,7 @@ final class MacEditorModel: ObservableObject {
     private func takeDraftOff() {
         guard let checkpoint = refining else { return }
         refining = nil
-        rollBackKeepingMattes(to: checkpoint)
+        rollBack(to: checkpoint)
         autosaveTask?.cancel()
         unsaved = false
         if writeBeforeDraftFailed {
@@ -742,7 +742,7 @@ final class MacEditorModel: ObservableObject {
                 let before = checkpoint.committed.settings
                 if let was = EditRenderer.refinedStock(before), was.stock == r.stock { final.stockAmount = before.stockAmount }
                 refining = nil
-                rollBackKeepingMattes(to: checkpoint)
+                rollBack(to: checkpoint)
                 settings = final
             }
             refinery = nil
@@ -1436,54 +1436,32 @@ final class MacEditorModel: ObservableObject {
 
     /// The photo's undo history.
     var history = EditHistory()
-    /// The whole edit is being set at once (`setEdit`): not an undo step of its own; written or not.
-    private enum Replacing { case saved, unsaved }
-    private var replacing: Replacing?
+    var replacing: EditReplacing?
     /// Each variant's history while Lightsmith runs, so going back to a photo keeps it.
     private var histories: [VariantRef: EditHistory] = [:]
 
     var canStep: Bool { phase == .ready }
 
-    func setEdit(_ s: EditSnapshot, saves: Bool) {
-        replacing = saves ? .saved : .unsaved
-        autoBaseline = s.auto
-        settings = s.settings
-        replacing = nil
-        syncAspect()
+    func editReplaced(_ s: EditSnapshot) {
         if s.settings.needsMasks { findMasks() }
     }
 
-    /// The edit as it was at `checkpoint`, the steps since gone, but the edges refined meanwhile
-    /// kept (`keepingMattes`).
-    private func rollBackKeepingMattes(to checkpoint: EditHistory) {
-        let now = settings
-        rollBack(to: checkpoint) { $0.keepingMattes(of: now) }
-    }
+    func willStep() { endStroke() }
 
     /// ⌘Z: while marking what to remove, its last tap or stroke taken back (it isn't in the edit
     /// yet); else the last step, a removal taken back whole. In the Refinery, back to the draft's
     /// first step at most (the history's floor): Cancel takes the draft off.
     func undo() {
         if undoMark() { return }
-        endStroke()
-        guard !(refining != nil && savingRefinery) else { return }
+        guard refining == nil || !savingRefinery else { return }
         undoEdit()
     }
 
-    func redo() {
-        endStroke()
-        redoEdit()
-    }
+    func redo() { redoEdit() }
 
     var canUndo: Bool { canUndoMark || canUndoEdit }
     var canRedo: Bool { canRedoEdit }
 
-    /// Undo Changes (the ⋯ menu): back to the edit as the photo opened, as one step.
-    func undoChanges() {
-        endStroke()
-        undoChanges(to: opened)
-    }
-    var canUndoChanges: Bool { canStep && !readOnly && currentEdit != opened }
 
     private func saveHistory() {
         guard let photo else { return }
@@ -1498,9 +1476,9 @@ final class MacEditorModel: ObservableObject {
         history = photo.flatMap { histories[$0] }?.reopened(at: currentEdit) ?? EditHistory(currentEdit)
     }
 
-    /// The edit the photo opened with: Undo Changes goes back to it; leaving stores a new preview
-    /// when it changed.
-    private var opened = EditSnapshot()
+    /// The edit the photo opened with: Undo Changes goes back to it (`EditHistoryHosting`);
+    /// leaving stores a new preview when it changed.
+    var opened = EditSnapshot()
 
     // MARK: Editing
 
@@ -1626,7 +1604,6 @@ final class MacEditorModel: ObservableObject {
         // Over the edit as saved, not the Refinery's draft, which goes back on after.
         takeDraftOff()
         defer { applyDraft() }
-        commit()
         autosaveTask?.cancel()
         unsaved = false
         step(to: pasted, kind: .fromLibrary, saves: false)
@@ -2136,7 +2113,7 @@ final class MacEditorModel: ObservableObject {
     func cancelSelecting() {
         guard let s = selectingObject else { return }
         selectingObject = nil
-        rollBackKeepingMattes(to: s.start)
+        rollBack(to: s.start)
         if selectedItem == nil { selectedMask = nil }
         selectionOpen = s.stripWasOpen
     }
@@ -3066,7 +3043,7 @@ final class MacEditorModel: ObservableObject {
         conflict = nil
         unsaved = false
         replaceEdit(EditSnapshot(settings: theirs, auto: theirsAuto), saves: false)
-        opened = EditSnapshot(settings: theirs, auto: theirsAuto)
+        opened = currentEdit
     }
 
     func keepMine() {

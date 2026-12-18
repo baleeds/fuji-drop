@@ -24,12 +24,7 @@ public struct VariantChange: Sendable {
 /// What a change to many photos did, for undoing it in one go (`LightsmithLibrary.undo`).
 public struct BatchEdit: Sendable {
     /// A variant's recipe and Auto baseline.
-    public struct Recipe: Equatable, Sendable {
-        public var settings: EditSettings
-        public var auto: EditSettings?
-
-        public init(_ variant: Variant) { (settings, auto) = (variant.settings, variant.auto) }
-    }
+    public typealias Recipe = EditSnapshot
 
     /// A variant the change wrote: as it was (nil: the change made it) and as it left it.
     public struct Write: Sendable {

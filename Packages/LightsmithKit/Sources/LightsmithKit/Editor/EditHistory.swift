@@ -4,7 +4,7 @@ import Foundation
 // what made it, with a floor undo stops at and points to come back to. A value: the editor keeps
 // one per photo open (the Mac one per variant while it runs).
 
-/// One undoable state: the edit and its Auto baseline.
+/// The edit and its Auto baseline: one undoable state, a variant's recipe (`BatchEdit.Recipe`).
 public struct EditSnapshot: Equatable, Sendable {
     public var settings: EditSettings
     public var auto: EditSettings?
@@ -12,6 +12,8 @@ public struct EditSnapshot: Equatable, Sendable {
     public init(settings: EditSettings = EditSettings(), auto: EditSettings? = nil) {
         (self.settings, self.auto) = (settings, auto)
     }
+
+    public init(_ variant: Variant) { self.init(settings: variant.settings, auto: variant.auto) }
 
     /// Both edits changed alike (pinning masks, say).
     public func map(_ change: (EditSettings) -> EditSettings) -> EditSnapshot {
@@ -39,14 +41,17 @@ public struct EditHistory: Equatable, Sendable {
     public struct Step: Equatable, Sendable {
         public let state: EditSnapshot
         public let kind: EditStepKind
+
+        func map(_ change: (EditSettings) -> EditSettings) -> Step { Step(state: state.map(change), kind: kind) }
     }
 
     /// The edit as of the last step: what undo goes back from, a change since not yet a step.
     public private(set) var committed: EditSnapshot
     private var undoSteps: [Step] = []
     private var redoSteps: [Step] = []
-    /// The steps undo can't take back (the Refinery's draft, Remove's draw bar): nil, none.
-    private var floor: Int?
+    /// The steps undo can't take back (the Refinery's draft, Remove's draw bar).
+    private var floor = 0
+    private var hasStepAboveFloor: Bool { undoSteps.count > floor }
 
     public init(_ opened: EditSnapshot = EditSnapshot()) { committed = opened }
 
@@ -58,7 +63,7 @@ public struct EditHistory: Equatable, Sendable {
         undoSteps.append(Step(state: committed, kind: kind))
         if undoSteps.count > Self.limit {
             undoSteps.removeFirst()
-            floor = floor.map { max($0 - 1, 0) }
+            floor = max(floor - 1, 0)
         }
         redoSteps = []
         committed = current
@@ -70,14 +75,14 @@ public struct EditHistory: Equatable, Sendable {
     public mutating func replace(with s: EditSnapshot) { committed = s }
 
     /// Whether undo would change the edit: a step above the floor, or a change not yet a step.
-    public func canUndo(_ current: EditSnapshot) -> Bool { undoSteps.count > (floor ?? 0) || current != committed }
+    public func canUndo(_ current: EditSnapshot) -> Bool { hasStepAboveFloor || current != committed }
     public var canRedo: Bool { !redoSteps.isEmpty }
 
     /// One step back from `current` (a change not yet a step becomes one first, so redo comes
     /// back to it): the edit to show, nil at the floor.
     public mutating func undo(from current: EditSnapshot) -> EditSnapshot? {
         commit(current)
-        guard undoSteps.count > (floor ?? 0), let step = undoSteps.popLast() else { return nil }
+        guard hasStepAboveFloor, let step = undoSteps.popLast() else { return nil }
         redoSteps.append(Step(state: committed, kind: step.kind))
         committed = step.state
         return step.state
@@ -93,12 +98,12 @@ public struct EditHistory: Equatable, Sendable {
 
     /// Whether the edit is still what the last step's Auto made: Auto's button undoes it.
     public func canUndoAuto(_ current: EditSnapshot) -> Bool {
-        current == committed && undoSteps.last?.kind == .auto && undoSteps.count > (floor ?? 0)
+        // The cheap checks first: this is read on every render.
+        undoSteps.last?.kind == .auto && hasStepAboveFloor && current == committed
     }
 
     /// Undo stops here: at the steps there are now (commit first).
     public mutating func setFloor() { floor = undoSteps.count }
-    public mutating func clearFloor() { floor = nil }
 
     /// A point to come back to (`rollBack`): the edit (a change not yet a step made one first),
     /// with its steps.
@@ -115,8 +120,8 @@ public struct EditHistory: Equatable, Sendable {
 
     /// Every step's edits changed alike (masks pinned when they're regenerated).
     public mutating func mapStates(_ change: (EditSettings) -> EditSettings) {
-        undoSteps = undoSteps.map { Step(state: $0.state.map(change), kind: $0.kind) }
-        redoSteps = redoSteps.map { Step(state: $0.state.map(change), kind: $0.kind) }
+        undoSteps = undoSteps.map { $0.map(change) }
+        redoSteps = redoSteps.map { $0.map(change) }
         committed = committed.map(change)
     }
 
@@ -124,7 +129,7 @@ public struct EditHistory: Equatable, Sendable {
     public func reopened(at s: EditSnapshot) -> EditHistory {
         var h = self
         h.committed = s
-        h.floor = nil
+        h.floor = 0
         return h
     }
 }
