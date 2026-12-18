@@ -364,7 +364,7 @@ the owner before the next.
   and MaskTests pass (35 run, 3 skipped). Nothing was tried on a phone.
 
 Later, not scheduled:
-- per-person adjustments, remembered by face
+- per-person adjustments, remembered by face (planned Dec 18: docs/PER-PERSON-PLAN.md)
 - Wrinkles in Face (Blemishes is built, Dec 18)
 - Skin as a mask in Masks
 - **Better skin smoothing** (owner, Dec 17; built Dec 18, below). In the owner's experience, Smooth Skin's largest
