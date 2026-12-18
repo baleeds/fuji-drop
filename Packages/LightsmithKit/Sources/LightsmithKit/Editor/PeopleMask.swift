@@ -93,15 +93,15 @@ public struct PeopleMask: @unchecked Sendable {
             return sum / Float(r.width * r.height)
         }
 
-        let found = PeopleFound.find(in: cg, handler: whole.handler, faces: (faces.results ?? []).map { pixels($0.boundingBox) })
+        let faceBoxes = (faces.results ?? []).map { pixels($0.boundingBox) }
+        let found = PeopleFound.find(in: cg, handler: whole.handler, faces: faceBoxes)
 
         // Crops for the people the whole-frame pass missed, biggest first. A face's crop
         // reaches down for the body; a body's crop has room around it.
         var crops: [(size: Double, rect: CGRect)] = []
-        for face in faces.results ?? [] {
-            let f = pixels(face.boundingBox)
+        for f in faceBoxes {
             guard f.width >= 8, covered(f.insetBy(dx: f.width * 0.2, dy: f.height * 0.2)) < 0.5 else { continue }
-            crops.append((f.width, CGRect(x: f.midX - f.width * 3, y: f.minY - f.height * 1.5, width: f.width * 6, height: f.height * 10)))
+            crops.append((f.width, PeopleFound.bodyCrop(face: f)))
         }
         for body in bodies.results ?? [] {
             let b = pixels(body.boundingBox)

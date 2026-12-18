@@ -293,8 +293,7 @@ extension EditMasks {
         }
         if let people {
             guard add(S.person, people.person), add(S.skin, people.skin) else { return nil }
-            // Kept over the area each covers (`PeopleSplit.planes`), not the whole decode.
-            for (i, plane) in (split?.planes ?? []).enumerated() { out.planes[S.split(i)] = plane }
+            for (i, share) in (split?.shares ?? []).enumerated() { guard add(S.split(i), share) else { return nil } }
             if let mattedPerson { guard add(S.matted(S.person), mattedPerson) else { return nil } }
             out.people = .init(personCoverage: people.personCoverage, skinCoverage: people.skinCoverage,
                                personMidtone: people.personTones.midtone)
@@ -385,9 +384,9 @@ extension EditMasks {
                       }))
         }
         // All the faces' shares, or none (a share missing would shift the others' faces).
-        if let people, let count = faces?.faces.count, count > 0 {
-            let planes = (0..<count).compactMap { planes[S.split($0)] }
-            if planes.count == count { split = PeopleSplit(planes: planes, extent: people.person.extent) }
+        if people != nil, let count = faces?.faces.count, count > 0 {
+            let shares = (0..<count).compactMap { planes[S.split($0)]?.image }
+            if shares.count == count { split = PeopleSplit(shares: shares) }
         }
     }
 }

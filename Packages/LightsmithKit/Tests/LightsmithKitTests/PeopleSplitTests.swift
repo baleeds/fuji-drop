@@ -123,8 +123,11 @@ final class PeopleSplitTests: XCTestCase {
         XCTAssertEqual(snapshot.planes.keys.filter { $0.hasPrefix("split.") }.sorted(), ["split.0", "split.1"])
         XCTAssertEqual(EditMasks.Snapshot.group(ofKind: "split.1"), "people", "regenerated with the people")
         let restored = try XCTUnwrap(EditMasks(restoring: snapshot)?.split)
-        XCTAssertEqual(restored.planes, split.planes)
-        XCTAssertEqual(value(restored.shares[0], 60, 100), value(split.shares[0], 60, 100))
+        XCTAssertEqual(restored.shares.map(\.extent), split.shares.map(\.extent))
+        for (x, y) in [(60, 100), (105, 120), (160, 100)] {
+            XCTAssertEqual(value(restored.shares[0], x, y), value(split.shares[0], x, y))
+            XCTAssertEqual(value(restored.shares[1], x, y), value(split.shares[1], x, y))
+        }
 
         var partial = snapshot
         partial.planes["split.1"] = nil

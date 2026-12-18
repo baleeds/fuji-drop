@@ -17,18 +17,9 @@ import Vision
 /// A share is smooth and covers more than the person: a face's person is its share × the person
 /// mask (or the skin, or a face part), so their outline is the mask's own.
 public struct PeopleSplit: @unchecked Sendable {
-    /// Each face's share (`FaceParts.faces` order), 0…1, over the decode's extent: zero outside the
-    /// area its plane covers.
+    /// Each face's share (`FaceParts.faces` order), 0…1, 8-bit, over the decode's extent. Saved as
+    /// the masks are (`MaskFile` keeps only what's over 0).
     public let shares: [CIImage]
-    /// The shares as kept (8-bit, each over the area it covers), for `MeasurementSnapshot`.
-    let planes: [MaskPlane]
-
-    /// The shares from their planes, laid over `extent` (the decode's).
-    init(planes: [MaskPlane], extent: CGRect) {
-        self.planes = planes
-        let black = CIImage(color: .black).cropped(to: extent)
-        shares = planes.map { $0.image.composited(over: black).cropped(to: extent) }
-    }
 
     /// The share of the faces in `faces` together (nil for none, or none of them split).
     public func share<S: Sequence<Int>>(of faces: S) -> CIImage? {
@@ -82,9 +73,11 @@ public struct PeopleSplit: @unchecked Sendable {
                         scale: Float(face.width * k), top: Float(face.bounds.minY * k))
         }
         let match = Self.match(faces.faces, found.poses)
-        for (i, j) in match { seeds[i].cells.formUnion(grid.limbs(found.poses[j], scale: k).filter { p[$0] > 0.3 }) }
+        // Each skeleton's limbs on the people.
+        let limbs = found.poses.map { grid.limbs($0, scale: k).filter { p[$0] > 0.3 } }
+        for (i, j) in match { seeds[i].cells.formUnion(limbs[j]) }
         for (j, pose) in found.poses.enumerated() where !match.values.contains(j) {
-            let cells = grid.limbs(pose, scale: k).filter { p[$0] > 0.3 }
+            let cells = limbs[j]
             guard cells.count >= 6 else { continue }
             let shoulders = pose.shoulderWidth.map { Float($0 * k) / 2.2 } ?? Float(pose.bounds.width * k) / 2
             seeds.append(Seed(cells: Set(cells), scale: max(shoulders, 8 * Float(k)), top: Float(pose.bounds.minY * k)))
@@ -122,54 +115,65 @@ public struct PeopleSplit: @unchecked Sendable {
             for c in inside where inst[c] > strength[c] { owner[c] = index; strength[c] = inst[c] }
         }
 
-        // Each seed's distance in its face widths, then the softmax across seeds.
-        var best = [Float](repeating: .infinity, count: grid.count)
-        var distances = [[Float]]()
-        for (i, s) in seeds.enumerated() {
+        // Each seed's distance in its face widths (the seeds side by side), then the softmax
+        // across seeds; only the faces' weights are kept (a faceless person only takes a share).
+        let results = Distances(count: seeds.count), allSeeds = seeds, owners = owner
+        DispatchQueue.concurrentPerform(iterations: allSeeds.count) { i in
+            let s = allSeeds[i], scale = max(s.scale, 1)
             var d = grid.distances(from: s.cells, cost: cost)
-            let scale = max(s.scale, 1)
             for c in d.indices {
                 var v = d[c] / scale
                 let y = Float(c / grid.width)
                 v += Tuning.abovePenalty * max(s.top - Tuning.aboveAllowance * scale - y, 0) / scale
-                if owner[c] >= 0 { v = owner[c] == i ? v * Tuning.instanceOwn : v + Tuning.instanceOther }
+                if owners[c] >= 0 { v = owners[c] == i ? v * Tuning.instanceOwn : v + Tuning.instanceOther }
                 d[c] = v
-                best[c] = min(best[c], v)
             }
-            distances.append(d)
+            results.set(i, d)
         }
-        var total = [Float](repeating: 0, count: grid.count)
-        var weights = distances.map { d in
-            d.indices.map { c -> Float in
-                let e = d[c].isFinite && best[c].isFinite ? exp(-(d[c] - best[c]) / Tuning.tau) : 0
-                total[c] += e
-                return e
+        let distances = results.all
+        var weights = [[Float]](repeating: [Float](repeating: 0, count: grid.count), count: faces.faces.count)
+        for c in 0..<grid.count {
+            let best = distances.reduce(Float.infinity) { min($0, $1[c]) }
+            guard best.isFinite else { continue }
+            var total: Float = 0
+            for (i, d) in distances.enumerated() {
+                let e = d[c].isFinite ? exp(-(d[c] - best) / Tuning.tau) : 0
+                total += e
+                if i < weights.count { weights[i][c] = e }
             }
+            for i in weights.indices { weights[i][c] /= total }
         }
-        for i in weights.indices { for c in weights[i].indices { weights[i][c] = total[c] > 0 ? weights[i][c] / total[c] : 0 } }
 
-        // Each face's share up to the decode, along the picture; kept over the area it covers.
-        let extent = CGRect(x: 0, y: 0, width: w, height: h)
-        let guide = raw
-        let planes = faces.faces.indices.compactMap { i -> MaskPlane? in
-            let up = EditRenderer.lumaImage(weights[i], width: grid.width, height: grid.height)
+        // Each face's share up to the decode along the picture (`CIGuidedFilter`, as in the spike:
+        // the shares must stay a partition of unity, which a linear filter keeps), rendered over the
+        // area it covers.
+        let extent = raw.extent
+        let black = CIImage(color: .black).cropped(to: extent)
+        var shares: [CIImage] = []
+        for (i, weight) in weights.enumerated() {
+            let up = EditRenderer.lumaImage(weight, width: grid.width, height: grid.height)
                 .samplingLinear()
                 .transformed(by: CGAffineTransform(scaleX: Double(w) / Double(grid.width), y: Double(h) / Double(grid.height)))
             let filter = CIFilter.guidedFilter()
             filter.inputImage = up.clampedToExtent()
-            filter.guideImage = guide.clampedToExtent()
+            filter.guideImage = raw.clampedToExtent()
             filter.radius = Float(Tuning.guidedRadius)
             filter.epsilon = Float(Tuning.guidedEpsilon)
             guard let guided = filter.outputImage?.applyingFilter("CIColorClamp") else { return nil }
-            let area = grid.covered(weights[i], people: p, pad: Tuning.guidedRadius + 2 / k, height: h) ?? .zero
-            let covered = area.intersection(extent).integral
-            guard !covered.isEmpty else {
-                return MaskPlane(x: 0, y: 0, width: 1, height: 1, depth: .uint8, data: Data([0]))
-            }
-            return MaskPlane.eightBit(guided.cropped(to: covered))
+            let covered = grid.covered(weights[i], people: p, pad: Tuning.guidedRadius + 2 / k, height: h).intersection(extent).integral
+            let share = covered.isEmpty ? nil : MaskPlane.eightBit(guided.cropped(to: covered))?.image
+            shares.append((share?.composited(over: black) ?? black).cropped(to: extent))
         }
-        guard planes.count == faces.faces.count else { return nil }
-        return PeopleSplit(planes: planes, extent: extent)
+        return PeopleSplit(shares: shares)
+    }
+
+    /// Each seed's distances, filled side by side.
+    private final class Distances: @unchecked Sendable {
+        private let lock = NSLock()
+        private var values: [[Float]]
+        init(count: Int) { values = Array(repeating: [], count: count) }
+        func set(_ i: Int, _ d: [Float]) { lock.withLock { values[i] = d } }
+        var all: [[Float]] { lock.withLock { values } }
     }
 
     struct Seed {
@@ -203,8 +207,8 @@ public struct PeopleSplit: @unchecked Sendable {
                 edge[y * w + x] = sum
             }
         }
-        let onPeople = edge.indices.filter { p[$0] > 0.5 }.map { edge[$0] }.sorted()
-        let norm = onPeople.isEmpty ? 1 : max(onPeople[Int(Double(onPeople.count - 1) * 0.9)], 1e-6)
+        let onPeople = edge.indices.filter { p[$0] > 0.5 }.map { edge[$0] }
+        let norm = onPeople.isEmpty ? 1 : max(percentile(onPeople, 0.9), 1e-6)
         return (0..<n).map { i in
             1 + Tuning.edgeCost * min(edge[i] / norm, Tuning.edgeCap) + Tuning.outsideCost * max(0.5 - p[i], 0)
         }
@@ -221,8 +225,7 @@ public struct PeopleSplit: @unchecked Sendable {
                 let head = pose.head
                 let inside = head.filter { b.contains($0) }.count
                 guard inside >= 2 else { continue }
-                let nose = pose.joints[.nose]?.point ?? CGPoint(x: head.map(\.x).reduce(0, +) / Double(head.count),
-                                                                y: head.map(\.y).reduce(0, +) / Double(head.count))
+                let nose = pose.joints[.nose]?.point ?? pose.headCenter!
                 pairs.append((inside, hypot(nose.x - f.bounds.midX, nose.y - f.bounds.midY) / max(f.width, 1), i, j))
             }
         }
@@ -253,35 +256,19 @@ public struct PeopleSplit: @unchecked Sendable {
         /// cell, rows top first, raw (not colour-managed).
         func sample(_ image: CIImage, channels: Int) -> [Float] {
             let e = image.extent
-            let sx = Double(width) / e.width, sy = Double(height) / e.height
-            let small = image.clampedToExtent()
-                .applyingFilter("CILanczosScaleTransform", parameters: [kCIInputScaleKey: sy, kCIInputAspectRatioKey: sx / sy])
-            let rgba = EditRenderer.rgbaFloats(small, bounds: CGRect(x: 0, y: 0, width: width, height: height), colorSpace: nil)
-            return (0..<count).flatMap { i in (0..<channels).map { rgba[i * 4 + $0] } }
+            let rgba = EyeShadows.sample(image, CGAffineTransform(scaleX: Double(width) / e.width, y: Double(height) / e.height),
+                                         width: width, height: height)
+            return (0..<count * channels).map { rgba[$0 / channels * 4 + $0 % channels] }
         }
 
         func index(_ x: Int, _ y: Int) -> Int? {
             x >= 0 && y >= 0 && x < width && y < height ? y * width + x : nil
         }
 
-        /// The cells inside a polygon (grid coordinates, top-left origin), by scanlines.
+        /// The cells inside a polygon (grid coordinates, top-left origin).
         func filled(_ polygon: [CGPoint]) -> [Int] {
-            guard polygon.count >= 3 else { return [] }
-            var out: [Int] = []
-            let ys = polygon.map(\.y)
-            for y in max(0, Int(ys.min()!.rounded(.down)))...min(height - 1, Int(ys.max()!.rounded(.up))) {
-                let cy = Double(y) + 0.5
-                var xs: [Double] = []
-                for (a, b) in zip(polygon, polygon.dropFirst() + [polygon[0]]) where (a.y <= cy) != (b.y <= cy) {
-                    xs.append(a.x + (cy - a.y) / (b.y - a.y) * (b.x - a.x))
-                }
-                xs.sort()
-                for pair in stride(from: 0, to: xs.count - 1, by: 2) {
-                    let x0 = max(0, Int((xs[pair] - 0.5).rounded(.up))), x1 = min(width - 1, Int((xs[pair + 1] - 0.5).rounded(.down)))
-                    if x0 <= x1 { out += (x0...x1).map { y * width + $0 } }
-                }
-            }
-            return out
+            let inside = EyeShadows.fill(polygon, width, height)
+            return inside.indices.filter { inside[$0] > 0.5 }
         }
 
         /// The cells along a line (grid coordinates).
@@ -298,11 +285,8 @@ public struct PeopleSplit: @unchecked Sendable {
             func at(_ j: PeopleFound.Joint) -> CGPoint? { pose.joints[j].map { CGPoint(x: $0.point.x * k, y: $0.point.y * k) } }
             var out: [Int] = []
             for (a, b) in PeopleFound.limbs { if let p = at(a), let q = at(b) { out += line(p, q) } }
-            if let l = at(.leftShoulder), let r = at(.rightShoulder), !pose.head.isEmpty {
-                let neck = CGPoint(x: (l.x + r.x) / 2, y: (l.y + r.y) / 2)
-                let head = pose.head
-                out += line(neck, CGPoint(x: head.map(\.x).reduce(0, +) / Double(head.count) * k,
-                                          y: head.map(\.y).reduce(0, +) / Double(head.count) * k))
+            if let l = at(.leftShoulder), let r = at(.rightShoulder), let head = pose.headCenter {
+                out += line(CGPoint(x: (l.x + r.x) / 2, y: (l.y + r.y) / 2), CGPoint(x: head.x * k, y: head.y * k))
             }
             return out
         }
@@ -330,14 +314,14 @@ public struct PeopleSplit: @unchecked Sendable {
         }
 
         /// The decode's area (Core Image coordinates: origin at the bottom left) where a face's
-        /// weight on the people is above a level's worth, grown by `pad` decode pixels. Nil if none.
-        func covered(_ weight: [Float], people p: [Float], pad: Double, height h: Int) -> CGRect? {
+        /// weight on the people is above a level's worth, grown by `pad` decode pixels. Empty if none.
+        func covered(_ weight: [Float], people p: [Float], pad: Double, height h: Int) -> CGRect {
             var x0 = width, y0 = height, x1 = -1, y1 = -1
             for c in 0..<count where weight[c] * p[c] > 1 / 255 {
                 let x = c % width, y = c / width
                 x0 = min(x0, x); x1 = max(x1, x); y0 = min(y0, y); y1 = max(y1, y)
             }
-            guard x1 >= 0 else { return nil }
+            guard x1 >= 0 else { return .null }
             let px0 = Double(x0) / scale - pad, px1 = Double(x1 + 1) / scale + pad
             let py0 = Double(y0) / scale - pad, py1 = Double(y1 + 1) / scale + pad
             return CGRect(x: px0, y: Double(h) - py1, width: px1 - px0, height: py1 - py0)
@@ -396,6 +380,7 @@ struct PeopleFound: Sendable {
     static func find(in cg: CGImage, handler: VNImageRequestHandler? = nil, faces: [CGRect]) -> PeopleFound {
         let w = cg.width, h = cg.height, picture = CGRect(x: 0, y: 0, width: w, height: h)
         let grid = PeopleSplit.Grid(width: w, height: h)
+        guard !faces.isEmpty else { return PeopleFound() }
         let handler = handler ?? VNImageRequestHandler(cgImage: cg, options: [:])
         let poses = VNDetectHumanBodyPoseRequest(), instances = VNGeneratePersonInstanceMaskRequest()
         try? VisionGate.perform([poses, instances], on: handler)
@@ -404,8 +389,7 @@ struct PeopleFound: Sendable {
         for f in faces.filter({ $0.width >= 8 }).sorted(by: { $0.width > $1.width }).prefix(maxCrops) {
             guard let middle = grid.index(Int(f.midX * grid.scale), Int(f.midY * grid.scale)),
                   !found.instances.contains(where: { $0[middle] > 0.5 }) else { continue }
-            let r = CGRect(x: f.midX - f.width * 3, y: f.minY - f.height * 1.5, width: f.width * 6, height: f.height * 10)
-                .integral.intersection(picture)
+            let r = bodyCrop(face: f).integral.intersection(picture)
             guard r.width >= 32, r.height >= 32, let image = cg.cropping(to: r) else { continue }
             let request = VNGeneratePersonInstanceMaskRequest()
             let cropHandler = VNImageRequestHandler(cgImage: image, options: [:])
@@ -413,6 +397,12 @@ struct PeopleFound: Sendable {
             found.instances += gridInstances(request, handler: cropHandler, crop: r, size: picture.size, grid: grid)
         }
         return found
+    }
+
+    /// The crop round a face (pixels, top-left origin) that takes in their body, for a pass where
+    /// they're one of a few.
+    static func bodyCrop(face f: CGRect) -> CGRect {
+        CGRect(x: f.midX - f.width * 3, y: f.minY - f.height * 1.5, width: f.width * 6, height: f.height * 10)
     }
 
     /// At most this many instance passes on crops.
@@ -482,6 +472,13 @@ struct PeopleFound: Sendable {
             Joint.head.compactMap { j in joints[j].flatMap { $0.confidence >= PeopleSplit.Tuning.headConfidence ? $0.point : nil } }
         }
 
+        /// The middle of `head`, if any.
+        var headCenter: CGPoint? {
+            let head = self.head
+            guard !head.isEmpty else { return nil }
+            return CGPoint(x: head.map(\.x).reduce(0, +) / Double(head.count), y: head.map(\.y).reduce(0, +) / Double(head.count))
+        }
+
         var shoulderWidth: Double? {
             guard let l = joints[.leftShoulder]?.point, let r = joints[.rightShoulder]?.point else { return nil }
             return hypot(l.x - r.x, l.y - r.y)
@@ -495,14 +492,13 @@ struct PeopleFound: Sendable {
             return CGRect(x: x0, y: y0, width: x1 - x0, height: y1 - y0)
         }
 
-        /// From Vision's observation over a picture `size` (pixels), offset by `origin` (the
-        /// crop's, top-left).
-        init(_ observation: VNHumanBodyPoseObservation, size: CGSize, origin: CGPoint = .zero) {
+        /// From Vision's observation over a picture `size` (pixels).
+        init(_ observation: VNHumanBodyPoseObservation, size: CGSize) {
             var joints: [Joint: (point: CGPoint, confidence: Float)] = [:]
             let points = (try? observation.recognizedPoints(.all)) ?? [:]
             for j in Joint.allCases {
                 guard let p = points[j.vision], p.confidence >= PeopleSplit.Tuning.jointConfidence else { continue }
-                joints[j] = (CGPoint(x: origin.x + p.location.x * size.width, y: origin.y + (1 - p.location.y) * size.height), p.confidence)
+                joints[j] = (CGPoint(x: p.location.x * size.width, y: (1 - p.location.y) * size.height), p.confidence)
             }
             self.joints = joints
         }

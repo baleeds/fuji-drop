@@ -194,9 +194,12 @@ public final class PhotoReading: @unchecked Sendable {
             if let head = refined.headSkin { faces = f.with(skin: head) }
         }
         let scene: (mask: SceneMask?, error: String?) = wantsScene ? self.scene : (nil, nil)
-        let split = people.flatMap { p in
-            faces.flatMap { f in p.found.flatMap { PeopleSplit.measure(picture: cg, person: p.person, faces: f, found: $0) } }
+        var split: PeopleSplit?
+        if let p = people, let f = faces, let found = p.found {
+            split = PeopleSplit.measure(picture: cg, person: p.person, faces: f, found: found)
         }
+        // What Vision found is only for the split: not kept with the masks.
+        people?.found = nil
         var masks = EditMasks(people: people, scene: scene.mask, sceneError: scene.error,
                               subject: wantsSubject ? subject : nil, faces: faces, split: split)
         // The scene regions' conditions: which light, and whether there's snow (`SkyRange`).
@@ -220,7 +223,7 @@ public final class PhotoReading: @unchecked Sendable {
         guard masks.split == nil, let people = masks.people, let faces = masks.faces, !faces.faces.isEmpty,
               let cg = try? picture, people.person.extent == CGRect(x: 0, y: 0, width: cg.width, height: cg.height)
         else { return masks }
-        let found = people.found ?? PeopleFound.find(in: cg, faces: faces.faces.map(\.bounds))
+        let found = PeopleFound.find(in: cg, faces: faces.faces.map(\.bounds))
         var out = masks
         out.split = PeopleSplit.measure(picture: cg, person: people.person, faces: faces, found: found)
         return out

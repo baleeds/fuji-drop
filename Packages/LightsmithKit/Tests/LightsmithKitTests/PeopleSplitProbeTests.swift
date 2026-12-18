@@ -2,7 +2,6 @@
 import CoreImage
 import Foundation
 import ImageIO
-import UniformTypeIdentifiers
 import XCTest
 @testable import LightsmithKit
 
@@ -78,11 +77,7 @@ final class PeopleSplitProbeTests: XCTestCase {
         let image = try XCTUnwrap(CGImage(width: w, height: h, bitsPerComponent: 8, bitsPerPixel: 32, bytesPerRow: w * 4,
                                           space: SRGB.space, bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.noneSkipLast.rawValue),
                                           provider: provider, decode: nil, shouldInterpolate: false, intent: .defaultIntent))
-        let data = NSMutableData()
-        let dest = try XCTUnwrap(CGImageDestinationCreateWithData(data, UTType.jpeg.identifier as CFString, 1, nil))
-        CGImageDestinationAddImage(dest, image, [kCGImageDestinationLossyCompressionQuality: 0.85] as CFDictionary)
-        XCTAssertTrue(CGImageDestinationFinalize(dest))
-        return data as Data
+        return try XCTUnwrap(LocalFiles.jpegData(image))
     }
 }
 #endif
