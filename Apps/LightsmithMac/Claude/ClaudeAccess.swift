@@ -372,6 +372,10 @@ struct ClaudePhotoActivity: View {
                 Button("Turn Off Claude") { connection.enabled = false }
             }
         }
+        // The app's green, as plain text, is too dim on the popover's glass: standard grey
+        // buttons with the label in the primary colour.
+        .buttonStyle(.bordered)
+        .tint(.primary)
         .padding(14)
         .frame(width: 320)
     }
