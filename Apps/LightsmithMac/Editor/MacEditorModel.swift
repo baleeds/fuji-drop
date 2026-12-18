@@ -2203,13 +2203,9 @@ final class MacEditorModel: ObservableObject {
                 }
                 if let png { saveDrawn(matted, png: png, of: key) }
                 selected.matted = matted
-                guard !dragging else {
-                    settings[selected: layer, selection: selection] = selected
-                    return
-                }
                 var s = settings
                 s[selected: layer, selection: selection] = selected
-                replaceEdit(EditSnapshot(settings: s, auto: autoBaseline), saves: true)
+                applyResult(s)
             case .success(nil):
                 unmattable.insert(file)
             case .failure(let error):
@@ -2411,11 +2407,7 @@ final class MacEditorModel: ObservableObject {
             queueSave { await $0.saveRemoval(filled.made, of: key) }
             var s = settings
             s.setRemovalPatch(filled.made.patch, id: removal.id)
-            if why == .noise, !dragging {
-                replaceEdit(EditSnapshot(settings: s, auto: autoBaseline), saves: true)
-            } else {
-                settings = s
-            }
+            if why == .noise { applyResult(s) } else { settings = s }
         }, failed: fillFailed)
     }
 

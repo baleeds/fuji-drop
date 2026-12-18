@@ -62,6 +62,12 @@ extension EditHistoryHosting {
     /// Changed since opened (Cancel's "discard changes?", a new preview on leaving).
     var hasChanges: Bool { settings != opened.settings }
 
+    /// A result that came in the background (a refill for new noise, an object's refined edge):
+    /// part of the step that asked for it, not one of its own. Mid-drag, the drag's step takes it.
+    func applyResult(_ s: EditSettings) {
+        if dragging { settings = s } else { replaceEdit(EditSnapshot(settings: s, auto: autoBaseline), saves: true) }
+    }
+
     /// One step to `s` (Auto, a recipe from the library, Undo Changes): what's changed since the
     /// last step is a step first.
     /// False when it changed nothing.

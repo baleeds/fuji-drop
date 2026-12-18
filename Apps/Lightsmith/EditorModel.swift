@@ -626,7 +626,11 @@ final class EditorModel: ObservableObject {
         fills.fillAgain(removal, why, source: source, settings: settings, done: { [weak self] filled in
             guard let self, why != .noise || settings.noise == noise else { return }
             queueSave { await $0.saveRemoval(filled.made, of: key) }
-            settings.setRemovalPatch(filled.made.patch, id: removal.id)
+            // For noise reduction, part of the step that changed it (undoing that brings back the
+            // fill made for it); Fill Again is a step of its own.
+            var s = settings
+            s.setRemovalPatch(filled.made.patch, id: removal.id)
+            if why == .noise { applyResult(s) } else { settings = s }
         }, failed: fillFailed)
     }
 
@@ -925,7 +929,9 @@ final class EditorModel: ObservableObject {
                 }
                 if let png { saveDrawn(matted, png: png, of: key) }
                 now.matted = matted
-                settings[selected: layer, selection: selection] = now
+                var s = settings
+                s[selected: layer, selection: selection] = now
+                applyResult(s)
             case .success(nil):
                 // Its pixels aren't here (a too small one is kept as selected, not nil).
                 unmattable.insert(file)
@@ -1105,7 +1111,16 @@ final class EditorModel: ObservableObject {
     @Published private(set) var activeSlider: UUID?
     /// Straighten, Vertical or Horizontal is being dragged: the crop frame shows a fine grid.
     @Published var straightening = false
-    var dragging: Bool { activeSlider != nil }
+    /// A slider, or the crop frame (`setFrameDragging`), is being dragged.
+    var dragging: Bool { activeSlider != nil || draggingFrame }
+    private var draggingFrame = false
+
+    /// The crop frame's drag starts or ends (`CropOverlay`): one undo step per drag. Not through
+    /// `activeSlider`, which a SwiftUI gesture mustn't set (`FadesWhileSliding`), and nothing fades.
+    func setFrameDragging(_ on: Bool) {
+        guard on != draggingFrame else { return }
+        if on { draggingFrame = true } else { setDragging(nil) }
+    }
     /// The picture is zoomed in.
     @Published private(set) var zoomed = false
 
@@ -1281,6 +1296,7 @@ final class EditorModel: ObservableObject {
 
     /// A slider's drag starts (`slider`, its id) or ends (nil).
     func setDragging(_ slider: UUID?) {
+        if slider == nil { draggingFrame = false }
         if (slider == nil) != (activeSlider == nil) {
             RenderLog.write(slider == nil ? "drag ended" : "drag began")
             // The drag's preview frames, on one line (the zoomed preview trial).
