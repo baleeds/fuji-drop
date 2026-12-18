@@ -59,8 +59,10 @@ extension EditSettings {
     }
 
     /// Whether Portrait changes the picture: its Person's or Skin's sliders (the person and skin
-    /// layers), or Face Enhance.
-    public var usesPortrait: Bool { !self[.person].isIdentity || !self[.skin].isIdentity || usesFaces }
+    /// layers), Face Enhance, or someone's own values (its tab's dot).
+    public var usesPortrait: Bool {
+        !self[.person].isIdentity || !self[.skin].isIdentity || usesFaces || portraitPeople.contains { !$0.values.isEmpty }
+    }
 
     /// Portrait's Person and Skin can be adjusted (both editors): a person was found (`masks`; nil
     /// until they are), or they're in use.

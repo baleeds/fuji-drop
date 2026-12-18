@@ -288,6 +288,8 @@ final class PortraitFormatTests: XCTestCase {
         s.resetPortrait()
         XCTAssertFalse(s.usesPortrait)
         XCTAssertNotNil(s.layerIndex(.person), "the layers stay")
+        s.setValue(.personExposure, 0.5, person: FaceKey(x: 0.5, y: 0.3, width: 0.1))
+        XCTAssertTrue(s.usesPortrait, "one person's own value")
     }
 
     /// An older edit's People (the person and skin) opens as Portrait's Person and Skin, its
