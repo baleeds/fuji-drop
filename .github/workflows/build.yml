@@ -16,6 +16,14 @@ jobs:
     steps:
       - uses: actions/checkout@v5
 
+      - name: Select the newest Xcode
+        # The kit uses the 27 SDKs (MaskSelected's GenerateIterativeSegmentationRequest).
+        run: |
+          ls -d /Applications/Xcode*.app
+          newest=$(ls -d /Applications/Xcode_*.app | sort -V | tail -1)
+          echo "Selecting $newest"
+          sudo xcode-select -s "$newest"
+
       - name: Toolchain versions
         run: |
           xcodebuild -version
