@@ -208,6 +208,31 @@ final class PortraitPeopleTests: XCTestCase {
         XCTAssertEqual(try maxDifference(render(own, unsplit), render(s, unsplit)), 0, "masks without the split: All alone")
     }
 
+    /// An editor splits unsplit masks one at a time, drops a split measured for the photo before,
+    /// and stops asking once people couldn't be split.
+    func testSplitMeasuringOneAtATime() throws {
+        let masks = try masks()
+        var unsplit = masks
+        unsplit.split = nil
+        var measuring = SplitMeasuring()
+        XCTAssertNil(measuring.start(unsplit, wanted: false), "not wanted")
+        XCTAssertNil(measuring.start(masks, wanted: true), "split already")
+        let first = try XCTUnwrap(measuring.start(unsplit, wanted: true))
+        XCTAssertNil(measuring.start(unsplit, wanted: true), "one at a time")
+        XCTAssertNotNil(measuring.finish(masks, ticket: first.ticket, into: unsplit)?.split)
+
+        let stale = try XCTUnwrap(measuring.start(unsplit, wanted: true))
+        measuring.reset()
+        XCTAssertNil(measuring.finish(masks, ticket: stale.ticket, into: unsplit), "the photo changed")
+
+        let failing = try XCTUnwrap(measuring.start(unsplit, wanted: true))
+        XCTAssertNil(measuring.finish(unsplit, ticket: failing.ticket, into: unsplit))
+        XCTAssertTrue(measuring.failed)
+        XCTAssertNil(measuring.start(unsplit, wanted: true), "failed: not asked again")
+        measuring.reset()
+        XCTAssertFalse(measuring.failed)
+    }
+
     /// One person's Exposure brightens them and no one else: not the other face's person, not the
     /// person with no face.
     func testOnePersonsExposureIsTheirsAlone() throws {

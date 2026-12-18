@@ -272,22 +272,18 @@ final class EditorModel: ObservableObject {
     /// The finished picture's size, pixels: the face zoom's 100 %.
     var finishedPixels: CGSize { source.map { settings.finishedSize(of: $0.size) } ?? .zero }
 
-    private var measuringSplit = false
-    @Published private(set) var portraitSplitFailed = false
+    @Published private var splitMeasuring = SplitMeasuring()
+    var portraitSplitFailed: Bool { splitMeasuring.failed }
 
-    /// Masks saved before people were split (`MeasurementKey` 3) split now, for Portrait's people:
-    /// not saved, measured again the next time the photo opens.
+    /// Masks saved before people were split (`MeasurementKey` 3) split now (`SplitMeasuring`).
     private func measureSplitIfMissing() {
-        guard !measuringSplit, !portraitSplitFailed, tool == .portrait || !settings.portraitPeople.isEmpty, let found = masks.masks, found.lacksSplit,
-              let reading else { return }
-        measuringSplit = true
+        guard let reading,
+              let started = splitMeasuring.start(masks.masks, wanted: tool == .portrait || !settings.portraitPeople.isEmpty)
+        else { return }
         Task {
-            let measured = await Background.editor { reading.measuringSplit(found) }
-            measuringSplit = false
-            guard var current = masks.masks, current.split == nil else { return }
-            guard let split = measured.split else { portraitSplitFailed = true; return }
-            current.split = split
-            masks = .found(current)
+            let measured = await Background.editor { reading.measuringSplit(started.masks) }
+            guard let split = splitMeasuring.finish(measured, ticket: started.ticket, into: masks.masks) else { return }
+            masks = .found(split)
             if !settings.portraitPeople.isEmpty { pictureChanged() }
         }
     }

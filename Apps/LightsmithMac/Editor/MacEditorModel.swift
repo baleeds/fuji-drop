@@ -1058,23 +1058,18 @@ final class MacEditorModel: ObservableObject {
     var portraitSourceSize: CGSize? { source?.size }
     var portraitShown: Bool { tool == .portrait && frameTool == nil }
 
-    private var measuringSplit = false
-    @Published private(set) var portraitSplitFailed = false
+    @Published private var splitMeasuring = SplitMeasuring()
+    var portraitSplitFailed: Bool { splitMeasuring.failed }
 
-    /// Masks saved before people were split (`MeasurementKey` 3) split now, for Portrait's people:
-    /// not saved, measured again the next time the photo opens.
+    /// Masks saved before people were split (`MeasurementKey` 3) split now (`SplitMeasuring`).
     private func measureSplitIfMissing() {
-        guard !measuringSplit, !portraitSplitFailed, tool == .portrait || !settings.portraitPeople.isEmpty, let found = masks.masks, found.lacksSplit,
-              let reading = engine?.reading else { return }
-        measuringSplit = true
-        let generation = self.generation
+        guard let reading = engine?.reading,
+              let started = splitMeasuring.start(masks.masks, wanted: tool == .portrait || !settings.portraitPeople.isEmpty)
+        else { return }
         Task {
-            let measured = await Background.editor { reading.measuringSplit(found) }
-            measuringSplit = false
-            guard generation == self.generation, var current = masks.masks, current.split == nil else { return }
-            guard let split = measured.split else { portraitSplitFailed = true; return }
-            current.split = split
-            masks = .found(current)
+            let measured = await Background.editor { reading.measuringSplit(started.masks) }
+            guard let split = splitMeasuring.finish(measured, ticket: started.ticket, into: masks.masks) else { return }
+            masks = .found(split)
             if !settings.portraitPeople.isEmpty { pictureChanged() }
         }
     }
@@ -1290,7 +1285,7 @@ final class MacEditorModel: ObservableObject {
         masks = .unknown
         masksTask = nil
         portraitPerson = nil
-        portraitSplitFailed = false
+        splitMeasuring.reset()
         autoStage = nil
         autoReport = nil
         autoUndo = nil

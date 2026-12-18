@@ -261,3 +261,38 @@ extension EditMasks {
     /// `PhotoReading.measuringSplit` fills it in.
     public var lacksSplit: Bool { split == nil && people != nil && faces?.faces.isEmpty == false }
 }
+
+/// An editor's splitting of the people in masks saved before they were split (`EditMasks.lacksSplit`),
+/// for Portrait's people: not saved, measured again the next time the photo opens. One at a time;
+/// `reset()` when the photo changes, so a split measured for the one before is dropped.
+public struct SplitMeasuring: Sendable {
+    /// People couldn't be told apart in these masks: Portrait's strip isn't shown.
+    public private(set) var failed = false
+    private var running = false
+    private var ticket = 0
+
+    public init() {}
+
+    /// The masks to split, and the ticket `finish` takes back, when `masks` lack a split, none is
+    /// being measured and it hasn't failed. `wanted`: Portrait open, or people with their own values.
+    public mutating func start(_ masks: EditMasks?, wanted: Bool) -> (masks: EditMasks, ticket: Int)? {
+        guard wanted, !running, !failed, let masks, masks.lacksSplit else { return nil }
+        running = true
+        return (masks, ticket)
+    }
+
+    /// `current` with `measured`'s split, or nil when there's nothing to show: the photo changed
+    /// since `start`, `current` is split already, or the people couldn't be split (`failed`).
+    public mutating func finish(_ measured: EditMasks, ticket: Int, into current: EditMasks?) -> EditMasks? {
+        guard ticket == self.ticket else { return nil }
+        running = false
+        guard var current, current.split == nil else { return nil }
+        guard let split = measured.split else { failed = true; return nil }
+        current.split = split
+        return current
+    }
+
+    public mutating func reset() { self = SplitMeasuring(ticket: ticket + 1) }
+
+    private init(ticket: Int) { self.ticket = ticket }
+}
