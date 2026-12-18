@@ -241,4 +241,26 @@ final class MCPServerTests: XCTestCase {
         let same = try XCTUnwrap(MCPImages.jpeg(image, longEdge: 1000))
         XCTAssertEqual(same.width, 400)
     }
+
+    /// Over a real socket, a reply arrives whole: head and body, then the connection closes
+    /// (Dec 18: sent in two pieces, the body never went out and Claude Desktop timed out).
+    func testListenerSendsTheWholeReply() async throws {
+        let port = UInt16.random(in: 49_200...49_900)
+        let ready = expectation(description: "listening")
+        let listener = MCPHTTPListener(gateway: MCPHTTPGateway(server: server, token: "secret")) { state in
+            if case .ready = state { ready.fulfill() }
+        }
+        listener.start(port: port)
+        defer { listener.stop() }
+        await fulfillment(of: [ready], timeout: 5)
+
+        var request = URLRequest(url: URL(string: "http://127.0.0.1:\(port)/mcp")!, timeoutInterval: 5)
+        request.httpMethod = "POST"
+        request.setValue("Bearer wrong", forHTTPHeaderField: "Authorization")
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.httpBody = Data("{}".utf8)
+        let (data, response) = try await URLSession(configuration: .ephemeral).data(for: request)
+        XCTAssertEqual((response as? HTTPURLResponse)?.statusCode, 401)
+        XCTAssertFalse(data.isEmpty, "the body arrived")
+    }
 }

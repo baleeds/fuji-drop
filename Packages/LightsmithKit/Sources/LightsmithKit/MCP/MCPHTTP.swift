@@ -229,9 +229,9 @@ public final class MCPHTTPListener: @unchecked Sendable {
     }
 
     private func send(_ response: HTTPResponse, on connection: NWConnection) {
-        // Head and body apart: a large picture isn't copied again to join them.
-        connection.send(content: response.head, isComplete: false, completion: .idempotent)
-        connection.send(content: response.body, contentContext: .finalMessage, isComplete: true,
+        // One send: sent as head then body (the head not complete, the body as the final message),
+        // the body never went out and every reply hung after its headers (Dec 18).
+        connection.send(content: response.serialized(), contentContext: .finalMessage, isComplete: true,
                         completion: .contentProcessed { _ in connection.cancel() })
     }
 }
