@@ -497,7 +497,7 @@ final class MacEditorModel: ObservableObject {
     @Published private(set) var refinery: Refinery?
     /// The open photo's edit before the draft went on it: what Cancel or leaving puts back. Set
     /// while the draft is on the photo; autosave waits meanwhile.
-    private var refining: Checkpoint?
+    private var refining: EditHistory?
     /// The saved refined stocks, for the stock grid (`LightsmithLibrary.refinedStocks`).
     @Published private(set) var refinedStocks: [RefinedStock] = []
     /// The last update of photos to a stock's new version, until undone or another is made.
@@ -587,7 +587,7 @@ final class MacEditorModel: ObservableObject {
             if unsaved, let photo, let library = session.library {
                 // Written now, as the draft's never is; if it fails, it's written again once the
                 // draft comes off (`takeDraftOff`).
-                let edit = current
+                let edit = currentEdit
                 unsaved = false
                 autosaveTask?.cancel()
                 writeBeforeDraftFailed = false
@@ -604,7 +604,7 @@ final class MacEditorModel: ObservableObject {
             s = StockChoice.refined(r.draft.id).applied(to: s)
             s.stockAmount = 1
             settings = s
-            draftFloor = undoStack.count
+            history.setFloor()
         } else {
             settings.stock = RefinedStocks.stockID(forVersion: r.draft.id)
         }
@@ -691,7 +691,7 @@ final class MacEditorModel: ObservableObject {
     private func takeDraftOff() {
         guard let checkpoint = refining else { return }
         refining = nil
-        rollBack(to: checkpoint)
+        rollBackKeepingMattes(to: checkpoint)
         autosaveTask?.cancel()
         unsaved = false
         if writeBeforeDraftFailed {
@@ -703,9 +703,6 @@ final class MacEditorModel: ObservableObject {
     /// The edit's change waiting when the draft went on couldn't be written: it's tried again
     /// when the draft comes off.
     private var writeBeforeDraftFailed = false
-    /// The undo steps before the draft's first change (and that change): ⌘Z in the Refinery
-    /// stops there. Kept as old steps drop off the history's end (`pushUndo`).
-    private var draftFloor = 0
 
     /// Save: the stock written (a new one, or a new version of the one changed), the photo kept on
     /// it as one undo step; then, for a stock changed, whether to update the photos and presets on
@@ -742,10 +739,10 @@ final class MacEditorModel: ObservableObject {
                 // On the version written, whatever the draft became meanwhile.
                 var final = settings
                 final.stock = RefinedStocks.stockID(forVersion: d.id)
-                let before = checkpoint.edit.settings
+                let before = checkpoint.committed.settings
                 if let was = EditRenderer.refinedStock(before), was.stock == r.stock { final.stockAmount = before.stockAmount }
                 refining = nil
-                rollBack(to: checkpoint)
+                rollBackKeepingMattes(to: checkpoint)
                 settings = final
             }
             refinery = nil
@@ -1104,10 +1101,6 @@ final class MacEditorModel: ObservableObject {
     /// A recipe from a newer version of Lightsmith: shown, never written.
     @Published private(set) var readOnly = false
 
-    /// Undo and redo for the photo open: a stack of edits, kept per variant while Lightsmith runs.
-    var canUndo: Bool { canUndoMark || !undoStack.isEmpty || (phase == .ready && current != committed) }
-    var canRedo: Bool { !redoStack.isEmpty }
-
     private(set) var source: EditRenderer.Source? {
         didSet { shownRAW.set(source?.url) }
     }
@@ -1207,7 +1200,7 @@ final class MacEditorModel: ObservableObject {
                 fresh = start.cleared
                 fresh.noise = engine.source.tunedNoise
                 readOnly = variant.isReadOnly
-                replaceEdit(Snapshot(settings: start, auto: variant.auto), saves: false)
+                replaceEdit(EditSnapshot(settings: start, auto: variant.auto), saves: false)
                 restoreHistory()
                 watchOtherDevices(key: key)
                 phase = .ready
@@ -1285,7 +1278,6 @@ final class MacEditorModel: ObservableObject {
         splitMeasuring.reset()
         autoStage = nil
         autoReport = nil
-        autoUndo = nil
         stockThumbnails = [:]
         thumbnailsFor = nil
         conflict = nil
@@ -1305,8 +1297,7 @@ final class MacEditorModel: ObservableObject {
         variantName = nil
         downloadProgress = nil
         scopes.clear()
-        undoStack = []
-        redoStack = []
+        history = EditHistory()
         refining = nil
         // A drag the last photo's overlay didn't see end (it went with the photo).
         strokes.reset()
@@ -1337,8 +1328,8 @@ final class MacEditorModel: ObservableObject {
         saveHistory()
         autosaveTask?.cancel()
         guard !readOnly, conflict == nil, let library = session.library else { return }
-        let edited = unsaved || settings != openedSettings
-        let edit = current, needsWrite = unsaved
+        let edited = unsaved || settings != opened.settings
+        let edit = currentEdit, needsWrite = unsaved
         unsaved = false
         guard needsWrite || edited else { return }
         let shown = lastExact?.settings == edit.settings ? lastExact?.image : nil
@@ -1441,114 +1432,75 @@ final class MacEditorModel: ObservableObject {
         message = nil
     }
 
-    // MARK: Undo and redo
+    // MARK: Undo and redo (`EditHistoryHosting`)
 
-    private struct Snapshot: Equatable {
-        var settings: EditSettings
-        var auto: EditSettings?
-    }
-    private var undoStack: [Snapshot] = []
-    private var redoStack: [Snapshot] = []
-    /// The edit as of the last undo step.
-    private var committed = Snapshot(settings: EditSettings(), auto: nil)
-    /// The whole edit is being replaced at once (`replaceEdit`): not an undo step of its own.
+    /// The photo's undo history.
+    var history = EditHistory()
+    /// The whole edit is being set at once (`setEdit`): not an undo step of its own; written or not.
     private enum Replacing { case saved, unsaved }
     private var replacing: Replacing?
-    /// Each variant's undo and redo while Lightsmith runs, so going back to a photo keeps them.
-    private var histories: [VariantRef: (undo: [Snapshot], redo: [Snapshot])] = [:]
+    /// Each variant's history while Lightsmith runs, so going back to a photo keeps it.
+    private var histories: [VariantRef: EditHistory] = [:]
 
-    private var current: Snapshot { Snapshot(settings: settings, auto: autoBaseline) }
+    var canStep: Bool { phase == .ready }
 
-    /// Makes the edit as it is now an undo step (after a click, a drag's end, Auto).
-    private func commit() {
-        guard phase == .ready, current != committed else { return }
-        pushUndo(committed)
-        committed = current
-    }
-
-    /// A new undo step back to `s` (at most 200 kept); redo's steps go.
-    private func pushUndo(_ s: Snapshot) {
-        undoStack.append(s)
-        if undoStack.count > 200 {
-            undoStack.removeFirst()
-            if refining != nil { draftFloor = max(draftFloor - 1, 0) }
-        }
-        redoStack = []
-    }
-
-    /// A point to come back to (`rollBack`): the edit, and its undo and redo, as they are.
-    private struct Checkpoint {
-        let edit: Snapshot
-        let undo: [Snapshot]
-        let redo: [Snapshot]
-    }
-
-    /// The edit as it is now, an undo step first, to come back to.
-    private func checkpoint() -> Checkpoint {
-        commit()
-        return Checkpoint(edit: current, undo: undoStack, redo: redoStack)
-    }
-
-    /// The edit, and its undo and redo, as they were at `checkpoint`: the steps since gone (but
-    /// the edges refined meanwhile, `keepingMattes`).
-    private func rollBack(to checkpoint: Checkpoint) {
-        undoStack = checkpoint.undo
-        redoStack = checkpoint.redo
-        var edit = checkpoint.edit
-        edit.settings = edit.settings.keepingMattes(of: settings)
-        replaceEdit(edit, saves: true)
-    }
-
-    /// ⌘Z: while marking what to remove, its last tap or stroke taken back (it isn't in the edit
-    /// yet); else the last step, a removal taken back whole.
-    func undo() {
-        if undoMark() { return }
-        endStroke()
-        commit()
-        // In the Refinery, back to the draft's first step at most: Cancel takes the draft off.
-        if refining != nil, savingRefinery || undoStack.count <= draftFloor { return }
-        guard let previous = undoStack.popLast() else { return }
-        redoStack.append(current)
-        replaceEdit(previous, saves: true)
-    }
-
-    func redo() {
-        endStroke()
-        guard let next = redoStack.popLast() else { return }
-        undoStack.append(current)
-        replaceEdit(next, saves: true)
-    }
-
-    /// Replaces the whole edit at once (opening, undo and redo, another device's): one change,
-    /// not an undo step, saved if `saves`.
-    private func replaceEdit(_ s: Snapshot, saves: Bool) {
+    func setEdit(_ s: EditSnapshot, saves: Bool) {
         replacing = saves ? .saved : .unsaved
         autoBaseline = s.auto
         settings = s.settings
         replacing = nil
-        committed = s
         syncAspect()
         if s.settings.needsMasks { findMasks() }
     }
+
+    /// The edit as it was at `checkpoint`, the steps since gone, but the edges refined meanwhile
+    /// kept (`keepingMattes`).
+    private func rollBackKeepingMattes(to checkpoint: EditHistory) {
+        let now = settings
+        rollBack(to: checkpoint) { $0.keepingMattes(of: now) }
+    }
+
+    /// ⌘Z: while marking what to remove, its last tap or stroke taken back (it isn't in the edit
+    /// yet); else the last step, a removal taken back whole. In the Refinery, back to the draft's
+    /// first step at most (the history's floor): Cancel takes the draft off.
+    func undo() {
+        if undoMark() { return }
+        endStroke()
+        guard !(refining != nil && savingRefinery) else { return }
+        undoEdit()
+    }
+
+    func redo() {
+        endStroke()
+        redoEdit()
+    }
+
+    var canUndo: Bool { canUndoMark || canUndoEdit }
+    var canRedo: Bool { canRedoEdit }
+
+    /// Undo Changes (the ⋯ menu): back to the edit as the photo opened, as one step.
+    func undoChanges() {
+        endStroke()
+        undoChanges(to: opened)
+    }
+    var canUndoChanges: Bool { canStep && !readOnly && currentEdit != opened }
 
     private func saveHistory() {
         guard let photo else { return }
         // A stroke under way ends first: the history never holds one half painted.
         endStroke()
         commit()
-        histories[photo] = (undoStack, redoStack)
+        histories[photo] = history
     }
 
     private func restoreHistory() {
-        committed = current
-        openedSettings = settings
-        let h = photo.flatMap { histories[$0] }
-        undoStack = h?.undo ?? []
-        redoStack = h?.redo ?? []
+        opened = currentEdit
+        history = photo.flatMap { histories[$0] }?.reopened(at: currentEdit) ?? EditHistory(currentEdit)
     }
 
-    /// The settings the photo opened with (for whether leaving stores a new preview).
-    private var openedSettings = EditSettings()
+    /// The edit the photo opened with: Undo Changes goes back to it; leaving stores a new preview
+    /// when it changed.
+    private var opened = EditSnapshot()
 
     // MARK: Editing
 
@@ -1594,19 +1546,12 @@ final class MacEditorModel: ObservableObject {
 
     // MARK: Auto
 
-    /// The edit before the last Auto and what Auto made of it: while the edit is still Auto's,
-    /// the button undoes it; once anything changes, it solves again (as on the iPhone).
-    /// `baseline`: the Auto baseline before it, back with Undo Auto.
-    private var autoUndo: (before: EditSettings, after: EditSettings, baseline: EditSettings?)?
-    var canUndoAuto: Bool { autoUndo?.after == settings }
-
-    /// Auto (`AutoAdjust`) from the edit as it is, or Undo Auto right after it. Its values
-    /// become the edit and its baseline; ⌘Z undoes it too.
+    /// Auto (`AutoAdjust`) from the edit as it is, or Undo Auto right after it (`canUndoAuto`:
+    /// the edit is still what Auto made, its step undone). Its values become the edit and its
+    /// baseline, one step; ⌘Z undoes it too, and redo puts it back.
     func auto() {
-        if canUndoAuto, let undo = autoUndo {
-            autoBaseline = undo.baseline
-            settings = undo.before
-            autoUndo = nil
+        if canUndoAuto {
+            undoEdit()
             return
         }
         guard !autoRunning, phase == .ready, let source, let reading = engine?.reading else { return }
@@ -1646,9 +1591,7 @@ final class MacEditorModel: ObservableObject {
                     return
                 }
                 autoReport = report(true)
-                autoUndo = (before, result.settings, autoBaseline)
-                autoBaseline = result.settings
-                settings = result.settings
+                applyAuto(result.settings)
                 Self.log.notice("Auto on \(self.name, privacy: .public) in \(seconds, format: .fixed(precision: 2)) s")
             case .failure(let error):
                 say("Auto didn't work on this photo.", error: true)
@@ -1673,7 +1616,7 @@ final class MacEditorModel: ObservableObject {
     /// undo step, not written over the library's.
     func takeFromLibrary(settings: EditSettings, auto: EditSettings?) {
         guard phase == .ready, !readOnly else { return }
-        let pasted = Snapshot(settings: settings, auto: auto)
+        let pasted = EditSnapshot(settings: settings, auto: auto)
         guard !dragging else {
             pendingFromLibrary = (photo, pasted)
             return
@@ -1686,13 +1629,11 @@ final class MacEditorModel: ObservableObject {
         commit()
         autosaveTask?.cancel()
         unsaved = false
-        guard pasted != current else { return }
-        pushUndo(committed)
-        replaceEdit(pasted, saves: false)
+        step(to: pasted, kind: .fromLibrary, saves: false)
     }
 
     /// A recipe from the library that came mid-drag, for the photo then open.
-    private var pendingFromLibrary: (photo: VariantRef?, recipe: Snapshot)?
+    private var pendingFromLibrary: (photo: VariantRef?, recipe: EditSnapshot)?
 
     // MARK: Looks
 
@@ -2082,7 +2023,7 @@ final class MacEditorModel: ObservableObject {
             setBrush(brush, layer: ended.layer, selection: ended.selection)
         } else {
             say("Couldn't keep the stroke.", error: true)
-            settings = committed.settings
+            settings = history.committed.settings
         }
         setDragging(nil)
     }
@@ -2119,7 +2060,7 @@ final class MacEditorModel: ObservableObject {
     private struct Selecting {
         let layer: UUID
         let selection: UUID
-        let start: Checkpoint
+        let start: EditHistory
         /// Whether the Selection strip was open before: Done and Cancel put it back (a new object's
         /// mask from the list closes it: adjusting is next).
         let stripWasOpen: Bool
@@ -2165,7 +2106,7 @@ final class MacEditorModel: ObservableObject {
 
     /// Starts selecting the smart selection picked, from the edit as it was at `start`: before
     /// it was added, when it's new.
-    private func beginSelecting(from start: Checkpoint, stripWasOpen: Bool) {
+    private func beginSelecting(from start: EditHistory, stripWasOpen: Bool) {
         guard canSmartSelect, let p = picked, p.selection.selected != nil else { return }
         selectionOpen = true
         selectingObject = Selecting(layer: p.layer, selection: p.selection.id, start: start, stripWasOpen: stripWasOpen)
@@ -2195,7 +2136,7 @@ final class MacEditorModel: ObservableObject {
     func cancelSelecting() {
         guard let s = selectingObject else { return }
         selectingObject = nil
-        rollBack(to: s.start)
+        rollBackKeepingMattes(to: s.start)
         if selectedItem == nil { selectedMask = nil }
         selectionOpen = s.stripWasOpen
     }
@@ -2299,7 +2240,7 @@ final class MacEditorModel: ObservableObject {
                 }
                 var s = settings
                 s[selected: layer, selection: selection] = selected
-                replaceEdit(Snapshot(settings: s, auto: autoBaseline), saves: true)
+                replaceEdit(EditSnapshot(settings: s, auto: autoBaseline), saves: true)
             case .success(nil):
                 unmattable.insert(file)
             case .failure(let error):
@@ -2502,7 +2443,7 @@ final class MacEditorModel: ObservableObject {
             var s = settings
             s.setRemovalPatch(filled.made.patch, id: removal.id)
             if why == .noise, !dragging {
-                replaceEdit(Snapshot(settings: s, auto: autoBaseline), saves: true)
+                replaceEdit(EditSnapshot(settings: s, auto: autoBaseline), saves: true)
             } else {
                 settings = s
             }
@@ -2968,10 +2909,7 @@ final class MacEditorModel: ObservableObject {
                 // moves on, as an undo step. Changes not yet committed (mid-drag) become a step
                 // first, so they're pinned with the rest.
                 commit()
-                func pin(_ s: Snapshot) -> Snapshot { Snapshot(settings: s.settings.pinningMasks(before), auto: s.auto?.pinningMasks(before)) }
-                undoStack = undoStack.map(pin)
-                redoStack = redoStack.map(pin)
-                committed = pin(committed)
+                history.mapStates { $0.pinningMasks(before) }
                 let moved = settings.unpinningMasks(Set(before.keys))
                 loadedMaskVersions = moved.maskVersions
                 loadedRemovals = nil
@@ -3048,12 +2986,12 @@ final class MacEditorModel: ObservableObject {
         // Mid-drag (a slider, a handle, a brush stroke): saved when it ends (`setDragging`).
         guard unsaved, !dragging, conflict == nil, refining == nil, let photo, let library = session.library else { return }
         unsaved = false
-        if await !write(current, to: photo, in: library) { unsaved = true }
+        if await !write(currentEdit, to: photo, in: library) { unsaved = true }
     }
 
     /// Writes an edit to its variant (autosave, and leaving the photo). False if it couldn't.
     /// `flush` false: written here and sent to the store later (`flushOutbox`).
-    private func write(_ edit: Snapshot, to photo: VariantRef, in library: LightsmithLibrary, flush: Bool = true) async -> Bool {
+    private func write(_ edit: EditSnapshot, to photo: VariantRef, in library: LightsmithLibrary, flush: Bool = true) async -> Bool {
         // Its brushes' files first.
         await drawnSaving?.value
         do {
@@ -3081,7 +3019,7 @@ final class MacEditorModel: ObservableObject {
                 let ref = VariantRef(key: photo.key, id: copy.id)
                 self.photo = ref
                 variantName = copy.name
-                histories[ref] = (undoStack, redoStack)
+                histories[ref] = history
                 if refinery?.colourFrom == photo { refinery?.colourFrom = ref }
                 session.changed()
                 say("Now editing “\(copy.name)”")
@@ -3127,8 +3065,8 @@ final class MacEditorModel: ObservableObject {
         finishTool(keep: true)
         conflict = nil
         unsaved = false
-        replaceEdit(Snapshot(settings: theirs, auto: theirsAuto), saves: false)
-        openedSettings = theirs
+        replaceEdit(EditSnapshot(settings: theirs, auto: theirsAuto), saves: false)
+        opened = EditSnapshot(settings: theirs, auto: theirsAuto)
     }
 
     func keepMine() {
@@ -3230,7 +3168,7 @@ extension CGPoint {
 
 extension MacEditorModel: MaskPartEditing {}
 
-extension MacEditorModel: EditResetting {}
+extension MacEditorModel: EditHistoryHosting {}
 
 extension MacEditorModel: PasteEditor {}
 
