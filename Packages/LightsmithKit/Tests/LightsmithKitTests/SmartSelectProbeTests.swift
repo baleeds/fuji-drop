@@ -6,6 +6,7 @@ import UniformTypeIdentifiers
 import Vision
 import XCTest
 
+#if compiler(>=6.4)
 /// Smart select (docs/MASKS-PLAN.md M5): what Vision's `GenerateIterativeSegmentationRequest`
 /// (macOS 27, iOS 27) selects on the sample photos, and how long it takes. On each photo's
 /// reference decode (1500 px): a tap at each point of a 3×3 grid; a box around the Subject
@@ -241,3 +242,4 @@ private struct Probe {
         "<figure style='margin:0;width:330px'><img src='\(file)' style='width:330px'><figcaption>\(caption)</figcaption></figure>"
     }
 }
+#endif

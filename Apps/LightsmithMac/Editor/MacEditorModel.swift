@@ -196,6 +196,7 @@ final class MacEditorModel: ObservableObject {
         didSet {
             guard tool != oldValue else { return }
             if tool == .masks || tool == .portrait { findMasks() }
+            if tool == .portrait { measureSplitIfMissing() }
             if tool == .stock { scheduleThumbnails(); Task { await refreshRefinedStocks() } }
             if tool != .masks { selectionOpen = false; showMask = false }
             if tool != .detail { showBlurMap = false }
@@ -1001,7 +1002,9 @@ final class MacEditorModel: ObservableObject {
         didSet { if pickingNeutral { selectingScopeRegion = false } }
     }
 
-    @Published private(set) var masks = MasksState.unknown
+    @Published private(set) var masks = MasksState.unknown {
+        didSet { if masks.masks != nil { measureSplitIfMissing() } }
+    }
     /// The Masks tool's selected item (a layer's id; docs/MASKS-PLAN.md M3); nil: the first.
     @Published var selectedMask: UUID? {
         didSet {
@@ -1042,8 +1045,34 @@ final class MacEditorModel: ObservableObject {
     @Published var showPortrait = false {
         didSet { if showPortrait != oldValue { overlayChanged() } }
     }
-    /// The faces found, for Portrait's count; nil until the masks are.
-    var portraitFaceCount: Int? { masks.masks.map { $0.faces?.faces.count ?? 0 } }
+
+    // MARK: Portrait's people (docs/PER-PERSON-PLAN.md)
+
+    /// Portrait's selected person: a face's index in the masks' faces (largest first); nil: All.
+    /// Kept while switching tools; All again on another photo.
+    @Published var portraitPerson: Int? {
+        didSet { if portraitPerson != oldValue, overlay != nil { overlayChanged() } }
+    }
+    // `PortraitPeopleEditing`: the strip's faces, the selection, the zoom and Reset.
+    var portraitMasks: EditMasks? { masks.masks }
+    var portraitSourceSize: CGSize? { source?.size }
+    var portraitShown: Bool { tool == .portrait && frameTool == nil }
+
+    @Published private var splitMeasuring = SplitMeasuring()
+    var portraitSplitFailed: Bool { splitMeasuring.failed }
+
+    /// Masks saved before people were split (`MeasurementKey` 3) split now (`SplitMeasuring`).
+    private func measureSplitIfMissing() {
+        guard let reading = engine?.reading,
+              let started = splitMeasuring.start(masks.masks, wanted: tool == .portrait || !settings.portraitPeople.isEmpty)
+        else { return }
+        Task {
+            let measured = await Background.editor { reading.measuringSplit(started.masks) }
+            guard let split = splitMeasuring.finish(measured, ticket: started.ticket, into: masks.masks) else { return }
+            masks = .found(split)
+            if !settings.portraitPeople.isEmpty { pictureChanged() }
+        }
+    }
     /// The Detail tool's Lens Blur eye: the blur already there shown over the picture
     /// (`MaskOverlay.blurMap`), what's out of focus tinted, what's in focus dimmed.
     @Published var showBlurMap = false {
@@ -1255,6 +1284,8 @@ final class MacEditorModel: ObservableObject {
         analysis = nil
         masks = .unknown
         masksTask = nil
+        portraitPerson = nil
+        splitMeasuring.reset()
         autoStage = nil
         autoReport = nil
         autoUndo = nil
@@ -1569,6 +1600,7 @@ final class MacEditorModel: ObservableObject {
         switch panelTool {
         case .masks: return selectedItem?.title ?? tool.rawValue
         case .color: return colorPage.rawValue
+        case .portrait: return portraitResetName
         default: return panelTool.rawValue
         }
     }
@@ -1609,7 +1641,7 @@ final class MacEditorModel: ObservableObject {
             // The selected mask's adjustments at none; the layer stays.
             if let item = selectedItem { s.resetMaskItem(item) }
         case .portrait:
-            s.resetPortrait()
+            s = resettingPortrait(s)
         default:
             s.copy(tool.part, from: fresh)
         }
@@ -1940,7 +1972,7 @@ final class MacEditorModel: ObservableObject {
             return canMarkRemoval ? removing?.overlay : nil
         }
         if tool == .detail { return showBlurMap ? .blurMap : nil }
-        if tool == .portrait { return showPortrait && !comparing && !showingOriginal ? .portrait : nil }
+        if tool == .portrait { return showPortrait && !comparing && !showingOriginal ? .portrait(person: portraitPerson) : nil }
         guard showMask, tool == .masks, let item = selectedItem else { return nil }
         return MaskOverlay(item)
     }
@@ -2159,7 +2191,9 @@ final class MacEditorModel: ObservableObject {
 
     /// Whether this Mac can make smart selections (Vision's iterative segmentation, macOS 27).
     var canSmartSelect: Bool {
+        #if compiler(>=6.4)
         if #available(macOS 27, *) { return true }
+        #endif
         return false
     }
 
@@ -2275,6 +2309,7 @@ final class MacEditorModel: ObservableObject {
     /// decode) and puts what it selected in the edit as one undo step, its file kept with the
     /// photo. Kept if selecting finished meanwhile (then matted), dropped if it was given up.
     private func select(_ next: MaskSelected, layer: UUID, selection: UUID) {
+        #if compiler(>=6.4)
         guard #available(macOS 27, *), !selecting, let session = selectingObject?.id ?? removing?.id, let reading = engine?.reading,
               let key = photo?.key else { return }
         selecting = true
@@ -2307,6 +2342,7 @@ final class MacEditorModel: ObservableObject {
                 if generation == self.generation { say("Couldn't select: \(error.localizedDescription)", error: true) }
             }
         }
+        #endif
     }
 
     /// The selection's matte, made off the main thread and put in the edit as part of the step
@@ -3276,6 +3312,8 @@ extension CGPoint {
 }
 
 extension MacEditorModel: MaskPartEditing {}
+
+extension MacEditorModel: PortraitPeopleEditing {}
 
 extension MacEditorModel: PasteEditor {}
 

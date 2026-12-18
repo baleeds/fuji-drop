@@ -16,7 +16,7 @@ final class RemovalTests: XCTestCase {
     private static func area() -> MaskPlane {
         let (w, h) = (1500, 1000)
         var data = Data(count: w * h)
-        data.withUnsafeMutableBytes { b in
+        data.withUnsafeMutableBytes { (b: UnsafeMutableRawBufferPointer) in
             for y in 295..<430 { for x in 945..<1105 { b[y * w + x] = 255 } }
         }
         return MaskPlane(x: 0, y: 0, width: w, height: h, depth: .uint8, data: data)

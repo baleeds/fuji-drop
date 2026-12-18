@@ -101,15 +101,24 @@ enum EyeShadows {
         let origin: CGPoint
         let scale: Double
         let lift: [Float]
+        /// The face's index in its `FaceParts`.
+        let face: Int
     }
 
     // MARK: Rendering
 
     /// `image` with the faces' Brow Shadow (`brow`) and Under Eyes (`under`), 0…1. `guide` is the
     /// decode at the base exposure (sRGB-encoded) the lifts are measured on; held with it.
-    static func apply(_ image: CIImage, guide: CIImage, faces: FaceParts, brow: Double, under: Double) -> CIImage {
-        let brow = min(max(brow, 0), 1), under = min(max(under, 0), 1)
-        guard brow + under > 0.001, let skin = faces.mask(.skin) else { return image }
+    /// `each`: each face's own amounts (by its index), where people have their own
+    /// (docs/PER-PERSON-PLAN.md); else `brow` and `under` for every face.
+    static func apply(_ image: CIImage, guide: CIImage, faces: FaceParts, brow: Double, under: Double,
+                      each: ((Int) -> (brow: Double, under: Double))? = nil) -> CIImage {
+        func amounts(_ face: Int) -> (brow: Float, under: Float) {
+            let a: (brow: Double, under: Double) = each?(face) ?? (brow, under)
+            return (Float(min(max(a.brow, 0), 1)), Float(min(max(a.under, 0), 1)))
+        }
+        let all = faces.faces.indices.map(amounts)
+        guard all.contains(where: { $0.brow + $0.under > 0.001 }), let skin = faces.mask(.skin) else { return image }
         let picture = skin.extent
         // Each face's strength comes from the skin round its eyes, so it's measured over the
         // whole frame and kept with the faces; a zoomed view's decode is the area it shows,
@@ -119,8 +128,9 @@ enum EyeShadows {
             EditRenderer.heldObject("eye shadows", from: [skin]) { measure(faces, guide: guide, picture: picture) }
         }
         var out = image
-        let b = Float(brow), u = Float(under)
         for grid in grids {
+            let (b, u) = amounts(grid.face)
+            guard b + u > 0.001 else { continue }
             let n = grid.width * grid.height
             var gain = [Float](repeating: 1, count: n * 4)
             for i in 0..<n {
@@ -134,11 +144,13 @@ enum EyeShadows {
                                 size: CGSize(width: grid.width, height: grid.height), format: .RGBAf, colorSpace: nil)
             out = multiply(out, by: small, at: placement(of: grid, picture: picture, render: guide.extent), within: image.extent)
         }
-        guard u > 0.001, grids.contains(where: { $0.strength > 0 }) else { return out }
+        guard all.contains(where: { $0.under > 0.001 }), grids.contains(where: { $0.strength > 0 }) else { return out }
         let creases = EditRenderer.heldObject("eye creases", from: [skin]) {
             measureCreases(faces, guide: guide, picture: picture, grids: grids)
         }
         for c in creases {
+            let u = amounts(c.face).under
+            guard u > 0.001 else { continue }
             let gain = EditRenderer.lumaImage(c.lift.map { exp2(u * $0) }, width: c.width, height: c.height)
             let place = placement(origin: c.origin, scale: c.scale, width: c.width, height: c.height, picture: picture, render: guide.extent)
             out = multiply(out, by: gain, at: place, within: image.extent)
@@ -200,7 +212,7 @@ enum EyeShadows {
             let lift = creaseDepth(L, width: w, height: h, faceWidth: fw, reach: reach).map {
                 maxLift * tanh(grid.strength * $0 / maxLift)
             }
-            return Creases(width: w, height: h, origin: box.origin, scale: scale, lift: lift)
+            return Creases(width: w, height: h, origin: box.origin, scale: scale, lift: lift, face: grid.face)
         }
     }
 

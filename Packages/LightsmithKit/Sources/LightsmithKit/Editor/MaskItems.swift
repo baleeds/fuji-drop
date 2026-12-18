@@ -85,11 +85,13 @@ extension EditSettings {
         return s.colourEditorInput
     }
 
-    /// Portrait's Reset: its Person, Skin and Face Enhance at none; the layers stay.
+    /// Portrait's Reset: its Person, Skin and Face Enhance at none, and everyone's own values
+    /// gone; the layers stay.
     public mutating func resetPortrait() {
         // At none, the region subscript adds no layer.
         for region in [MaskRegion.person, .skin] { self[region] = MaskAdjustments() }
         clearFaceEnhance()
+        portraitPeople = []
     }
 
     /// The adjustments of the layer with `id` (none if there's no such layer; set: ignored then):
@@ -225,7 +227,8 @@ extension EditSettings {
             layers[i].adjustments = MaskAdjustments()
             for j in layers[i].selections.indices { layers[i].selections[j].steps = MaskSteps() }
         }
-        if item.isPeople { clearFaceEnhance() }
+        // People's Reset (and delete): Face Enhance and everyone's own values with it.
+        if item.isPeople { clearFaceEnhance(); portraitPeople = [] }
     }
 }
 
@@ -302,8 +305,19 @@ public struct MaskOverlay: Equatable, Sendable {
     /// (`LensBlur.blurMapTint`).
     public var showsBlurMap = false
 
+    /// Portrait's one person (a face's index): only their share of what's shown (`PeopleSplit`).
+    public var person: Int?
+
     /// What Portrait found (its eye): the person and their skin tinted, and each face's parts.
     public static let portrait = MaskOverlay(layers: [Mask(.person), Mask(.skin)], faces: true)
+
+    /// Portrait's eye with one person selected (nil: everyone, `portrait`): their person, skin and
+    /// face parts only.
+    public static func portrait(person: Int?) -> MaskOverlay {
+        var o = portrait
+        o.person = person
+        return o
+    }
 
     /// The blur already there, as Lens Blur reads it.
     public static let blurMap: MaskOverlay = { var o = MaskOverlay(layers: [], faces: false); o.showsBlurMap = true; return o }()
@@ -332,8 +346,15 @@ public struct MaskOverlay: Equatable, Sendable {
     public func tint(_ masks: EditMasks, guide: CIImage) -> CIImage? {
         if showsBlurMap { return LensBlur.blurMapTint(masks: masks, guide: guide) }
         let resolver = EditRenderer.MaskResolver(masks: masks, guide: guide)
-        let found = layers.compactMap { layer in resolver.mask(layer).map { (layer.region, $0) } }
         let extent = guide.extent
+        // One person's: everything × their share (the parts' tints, premultiplied, too).
+        let share = person.flatMap { masks.split?.share(of: [$0]) }
+            .map { EditRenderer.heldEnlarged($0, guide: guide).applyingFilter("CIColorClamp") }
+        func theirs(_ image: CIImage) -> CIImage {
+            guard let share else { return image }
+            return image.applyingFilter("CIMultiplyCompositing", parameters: [kCIInputBackgroundImageKey: share]).cropped(to: extent)
+        }
+        let found = layers.compactMap { layer in resolver.mask(layer).map { (layer.region, theirs($0)) } }
         if outlining { return Self.outline(found.map(\.1), extent: extent) }
         // Each layer's colour where it is, at `strength`, stacked in order; then multiplied by the
         // picture in grey (lifted, so dark areas still take it) in one pass, however many layers.
@@ -357,7 +378,15 @@ public struct MaskOverlay: Equatable, Sendable {
                 .applyingFilter("CISourceInCompositing", parameters: [kCIInputBackgroundImageKey: stack]))
         }
         // People can have faces with no person or skin mask: their parts still show (undimmed).
-        if faces, let parts = masks.faces?.overlay(over: extent) { tints.append(parts) }
+        if faces, let parts = masks.faces?.overlay(over: extent) {
+            // The parts' tint is clear round them: faded by the share, not multiplied (which
+            // would fill the clear with the share).
+            tints.append(share.map {
+                parts.applyingFilter("CIBlendWithMask", parameters: [
+                    kCIInputBackgroundImageKey: CIImage.clear.cropped(to: extent), kCIInputMaskImageKey: $0,
+                ]).cropped(to: extent)
+            } ?? parts)
+        }
         var below: CIImage?
         if !removing, let first = found.first?.1 {
             let union = found.dropFirst().reduce(first) {

@@ -356,6 +356,14 @@ extension EditRenderer {
         // found in the photo are left out until they come.
         let masks = masks ?? .unmeasured
         let layers = s.usesMasks ? MaskResolver(masks: masks, guide: guide) : nil
+        // People with Portrait values of their own (docs/PER-PERSON-PLAN.md): their passes apart.
+        let people = layers == nil && !s.usesFaces ? nil : PortraitPasses(settings: s, masks: masks, guide: guide)
+        /// The active layers whose adjustments `uses` for a pass reading `sliders`, with their masks.
+        func passes(_ sliders: [MaskSlider], _ uses: (EditSettings.MaskAdjustments) -> Bool) -> [(mask: CIImage, layer: Mask)] {
+            guard let layers else { return [] }
+            if let people { return people.passes(s.activeLayers, resolver: layers, sliders: sliders, uses: uses) }
+            return layers.passes(s.activeLayers.filter { uses($0.adjustments) })
+        }
         // Lens Blur first of all: defocus is optical, so everything after sees the smoothed light
         // as any other (docs/BOKEH-PLAN.md). The masks and the guide stay the sharp decode's. It
         // needs the Subject (depth order) even with no masks.
@@ -386,8 +394,7 @@ extension EditRenderer {
         }
         if let layers {
             // Each layer's own white balance, then its haze removed, then its tone.
-            let balanced = s.activeLayers.filter(\.adjustments.usesBalance)
-            light = maskAdjust(light, layers: layers, of: balanced) { image, a in
+            light = maskAdjust(light, passes: passes([.temperature, .tint], \.usesBalance)) { image, a in
                 lightBalance(image, adjustments: a, settings: s, asShot: masks.asShot)
             }
             if let analysis {
@@ -396,14 +403,13 @@ extension EditRenderer {
                     dehaze(image, amount: a.dehaze, analysis: analysis)
                 }
             }
-            let tone = s.activeLayers.filter(\.adjustments.usesTone)
+            let tone = passes([.exposure, .contrast, .highlights, .shadows], \.usesTone)
             // Highlights measure each pixel's region from the base layer at this decode's light
             // (without an analysis, each pixel's own luminance).
             let shift = analysis.map { (s.baseExposure + s.exposure) - ($0.decodedWith.baseExposure + $0.decodedWith.exposure) } ?? 0
             // In render order (`layers`), so a layer sees the tone of those before it (the
             // skin's Highlights measure it after People's or the Subject's Exposure).
-            for layer in tone {
-                guard let mask = layers.mask(layer) else { continue }
+            for (mask, layer) in tone {
                 let a = layer.adjustments, pivot = filmMidtone(masks.tones(layer), settings: s)
                 if s.blendsInStops(layer) {
                     light = FilmLight.maskedTone(light, mask: mask, adjustments: a, region: layer.region, pivot: pivot,
@@ -470,12 +476,13 @@ extension EditRenderer {
                 }
             }
             // Skin's Uniformity first, so its Saturation and colour tools move the evened tone.
-            for layer in s.activeLayers where layer.adjustments.usesUniformity {
-                guard let mask = layers.mask(layer) else { continue }
-                picture = blend(evenSkin(picture, amount: layer.adjustments.uniformity, skin: mask), over: picture, mask: mask)
+            // A person's own Uniformity evens toward the same average (all the skin's round each
+            // pixel), in their share.
+            for (mask, layer) in passes([.uniformity], \.usesUniformity) {
+                let skin = layers.mask(layer) ?? mask
+                picture = blend(evenSkin(picture, amount: layer.adjustments.uniformity, skin: skin), over: picture, mask: mask)
             }
-            let colour = s.activeLayers.filter(\.adjustments.usesColour)
-            picture = maskAdjust(picture, layers: layers, of: colour) { image, a in
+            picture = maskAdjust(picture, passes: passes([.saturation], \.usesColour)) { image, a in
                 Self.colour(image, saturation: a.saturation)
             }
             // Each mask's own wheels, then its colour editor's ranges and Offset (the whole frame's
@@ -489,7 +496,7 @@ extension EditRenderer {
             picture = faceEnhance(picture, guide: guide, skin: s.faceSkin, blemishes: s.faceBlemishes, eyeWhites: s.faceEyeWhites, iris: s.faceIris,
                                   teeth: s.faceTeeth, lips: s.faceLips, hair: s.faceHairDefinition, hairColor: s.faceHairColor,
                                   brow: s.faceBrowShadow, under: s.faceUnderEyes,
-                                  faces: faces, noiseLimit: noiseLimit)
+                                  faces: faces, noiseLimit: noiseLimit, people: people)
         }
         return (colourAndEffects(picture, settings: s, refined: refined, monochrome: monochrome), guide)
     }
@@ -649,12 +656,7 @@ extension EditRenderer {
     /// Each of `edit` (in the edit's order) adjusted by `adjust` inside its mask.
     static func maskAdjust(_ image: CIImage, layers: MaskResolver, of edit: [Mask],
                            adjust: (CIImage, EditSettings.MaskAdjustments) -> CIImage) -> CIImage {
-        var out = image
-        for layer in edit {
-            guard let mask = layers.mask(layer) else { continue }
-            out = blend(adjust(out, layer.adjustments), over: out, mask: mask)
-        }
-        return out
+        maskAdjust(image, passes: layers.passes(edit), adjust: adjust)
     }
 
     /// Region masks laid over one picture. Matted masks (the bright areas, half size) enlarged
@@ -831,6 +833,11 @@ extension EditRenderer {
             }
         }
 
+        /// Each of `layers` with its mask, those whose mask is found.
+        func passes(_ layers: [Mask]) -> [(mask: CIImage, layer: Mask)] {
+            layers.compactMap { layer in mask(layer).map { ($0, layer) } }
+        }
+
         /// `mask` inverted when `invert`.
         func inverted(_ mask: CIImage, _ invert: Bool) -> CIImage {
             invert ? mask.applyingFilter("CIColorInvert").cropped(to: guide.extent) : mask
@@ -920,30 +927,45 @@ extension EditRenderer {
     /// surroundings are worked on.
     static func faceEnhance(_ image: CIImage, guide: CIImage, skin: Double, blemishes: Double = 0, eyeWhites: Double, iris irisAmount: Double,
                             teeth: Double, lips: Double, hair: Double = 0, hairColor: Double = 0, brow: Double = 0,
-                            under: Double = 0, faces: FaceParts, noiseLimit: Double = 1) -> CIImage {
-        let skin = min(max(skin, 0), 1), blemishes = min(max(blemishes, 0), 1), eyeWhites = min(max(eyeWhites, 0), 1), irisAmount = min(max(irisAmount, 0), 1)
-        let teeth = min(max(teeth, 0), 1), lips = min(max(lips, 0), 1)
-        let hair = min(max(hair, 0), 1), hairColor = min(max(hairColor, 0), 1)
+                            under: Double = 0, faces: FaceParts, noiseLimit: Double = 1, people: PortraitPasses? = nil) -> CIImage {
+        func clamp(_ v: Double) -> Double { min(max(v, 0), 1) }
+        // Each pass once per class of people (`PortraitPasses`); without people of their own, once.
+        typealias Class = PortraitPasses.Class
+        func classes(_ controls: [PortraitControl]) -> [Class] { people?.classes(controls) ?? [Class(faces: nil, values: [:])] }
+        func cut(_ mask: CIImage, _ c: Class, _ all: [Class]) -> CIImage { people?.mask(mask, for: c, in: all) ?? mask }
+        func amount(_ c: Class, _ control: PortraitControl, _ all: Double) -> Double { clamp(c.values[control] ?? all) }
+        let parts: [PortraitControl] = [.faceSkin, .faceBlemishes, .faceEyeWhites, .faceIris, .faceTeeth, .faceLips]
+        let someoneOwn = people?.settings.overrides { parts.contains($0) } ?? false
+
         // Hair reaches past the faces' surroundings (long hair), so it's done on the whole picture.
         var image = image
-        if hair + hairColor > 0.001, let small = faces.mask(.hair) {
-            image = heldForFaces(image)
-            let t = DetailTuning.self
-            let a = EditSettings.MaskAdjustments(clarity: t.hairClarity * hair, texture: t.hairTexture * hair,
-                                                 sharpening: t.hairSharpening * hair)
-            let defined = hair > 0.001 ? DetailBands(image, using: [a], noiseLimit: noiseLimit).map { $0.apply(a, darkShare: t.hairDarkShare) } : image
-            if let defined {
-                var rich = colour(defined, saturation: t.hairSaturation * hairColor)
-                if hairColor > 0.001 {
-                    rich = rich.applyingFilter("CIGammaAdjust", parameters: ["inputPower": 1 + t.hairDeepen * hairColor])
+        if let small = faces.mask(.hair) {
+            let all = classes([.faceHairDefinition, .faceHairColor])
+            for c in all {
+                let hair = amount(c, .faceHairDefinition, hair), hairColor = amount(c, .faceHairColor, hairColor)
+                guard hair + hairColor > 0.001 else { continue }
+                image = heldForFaces(image)
+                let t = DetailTuning.self
+                let a = EditSettings.MaskAdjustments(clarity: t.hairClarity * hair, texture: t.hairTexture * hair,
+                                                     sharpening: t.hairSharpening * hair)
+                let defined = hair > 0.001 ? DetailBands(image, using: [a], noiseLimit: noiseLimit).map { $0.apply(a, darkShare: t.hairDarkShare) } : image
+                if let defined {
+                    var rich = colour(defined, saturation: t.hairSaturation * hairColor)
+                    if hairColor > 0.001 {
+                        rich = rich.applyingFilter("CIGammaAdjust", parameters: ["inputPower": 1 + t.hairDeepen * hairColor])
+                    }
+                    image = blend(rich, over: image, mask: cut(heldMask(small, guide: guide), c, all))
                 }
-                image = blend(rich, over: image, mask: heldMask(small, guide: guide))
             }
         }
-        if brow + under > 0.001 {
-            image = EyeShadows.apply(image, guide: guide, faces: faces, brow: brow, under: under)
+        // Brow Shadow and Under Eyes are measured per face: each face's own amounts in its pass.
+        var eyes: ((Int) -> (brow: Double, under: Double))?
+        if let p = people {
+            eyes = { face in (p.people[face]?[.faceBrowShadow] ?? brow, p.people[face]?[.faceUnderEyes] ?? under) }
         }
-        guard skin + blemishes + eyeWhites + irisAmount + teeth + lips > 0.001, let anyMask = faces.masks.values.first, !faces.faces.isEmpty else { return image }
+        image = EyeShadows.apply(image, guide: guide, faces: faces, brow: brow, under: under, each: eyes)
+        guard clamp(skin) + clamp(blemishes) + clamp(eyeWhites) + clamp(irisAmount) + clamp(teeth) + clamp(lips) > 0.001 || someoneOwn,
+              let anyMask = faces.masks.values.first, !faces.faces.isEmpty else { return image }
         let e = image.extent
         let scale = guide.extent.width / anyMask.extent.width
         let pictureFaceWidth = Double(percentile(faces.faces.map { Float($0.width) }, 0.5))
@@ -968,52 +990,64 @@ extension EditRenderer {
 
         // Faces too small to smooth are judged in the picture (the fixed decode), not this
         // rendering, so the preview and the full-size save agree.
-        if skin + blemishes > 0.001, pictureFaceWidth >= 40, let small = faces.mask(.skin) {
+        if pictureFaceWidth >= 40, let small = faces.mask(.skin) {
             let picture = small.extent
-            // Blemishes are found once over the whole frame and kept with the faces, as the eye
-            // shadows are (`EyeShadows.apply`), then laid at this rendering's size.
-            var heal: CIImage?
-            if blemishes > 0.001 {
-                let wholeFrame = heldMaps.map { $0.rect.contains(guide.extent.insetBy(dx: 1, dy: 1)) } ?? true
-                let grids = faces.kept.blemishes(wholeFrame: wholeFrame) {
-                    heldObject("blemishes", from: [small]) { Blemishes.measure(faces, guide: guide, picture: picture) }
+            let all = classes([.faceSkin, .faceBlemishes])
+            // The faces of every class but All's: All's heals the rest.
+            let others = all.dropFirst().reduce(into: IndexSet()) { $0.formUnion($1.faces ?? []) }
+            var found: [Blemishes.Grid]?
+            for c in all {
+                let skin = amount(c, .faceSkin, skin), blemishes = amount(c, .faceBlemishes, blemishes)
+                guard skin + blemishes > 0.001 else { continue }
+                // Blemishes are found once over the whole frame and kept with the faces, as the eye
+                // shadows are (`EyeShadows.apply`), then laid at this rendering's size.
+                var heal: CIImage?
+                if blemishes > 0.001 {
+                    let wholeFrame = heldMaps.map { $0.rect.contains(guide.extent.insetBy(dx: 1, dy: 1)) } ?? true
+                    let grids = found ?? faces.kept.blemishes(wholeFrame: wholeFrame) {
+                        heldObject("blemishes", from: [small]) { Blemishes.measure(faces, guide: guide, picture: picture) }
+                    }
+                    found = grids
+                    for grid in grids where c.faces?.contains(grid.face) ?? !others.contains(grid.face) {
+                        let place = EyeShadows.placement(origin: grid.origin, scale: grid.scale, width: grid.width, height: grid.height,
+                                                         picture: picture, render: guide.extent)
+                        let map = lumaImage(grid.heal, width: grid.width, height: grid.height)
+                            .transformed(by: place.transform).cropped(to: place.rect)
+                        heal = heal.map { map.applyingFilter("CIMaximumCompositing", parameters: [kCIInputBackgroundImageKey: $0]) } ?? map
+                    }
+                    heal = heal.map { $0.composited(over: CIImage(color: .black).cropped(to: e)).cropped(to: e) }
                 }
-                for grid in grids {
-                    let place = EyeShadows.placement(origin: grid.origin, scale: grid.scale, width: grid.width, height: grid.height,
-                                                     picture: picture, render: guide.extent)
-                    let map = lumaImage(grid.heal, width: grid.width, height: grid.height)
-                        .transformed(by: place.transform).cropped(to: place.rect)
-                    heal = heal.map { map.applyingFilter("CIMaximumCompositing", parameters: [kCIInputBackgroundImageKey: $0]) } ?? map
+                if skin > 0.001 || heal != nil {
+                    out = heldForFaces(out, area: region)
+                    let m = heldMask(small, guide: guide)
+                    let reach = faceWidth * 0.01
+                    let core = held("face skin edge", from: [small]) {
+                        let core = skinCore(small, reach: reach / scale)
+                        return core.extent == guide.extent ? core : upsample(core, guide: guide)
+                    }
+                    out = blend(smoothSkin(out, faceWidth: faceWidth, amount: skin, blemishes: blemishes, heal: heal, skin: m),
+                                over: out, mask: cut(core, c, all))
                 }
-                heal = heal.map { $0.composited(over: CIImage(color: .black).cropped(to: e)).cropped(to: e) }
-            }
-            if skin > 0.001 || heal != nil {
-                out = heldForFaces(out, area: region)
-                let m = heldMask(small, guide: guide)
-                let reach = faceWidth * 0.01
-                let core = held("face skin edge", from: [small]) {
-                    let core = skinCore(small, reach: reach / scale)
-                    return core.extent == guide.extent ? core : upsample(core, guide: guide)
-                }
-                out = blend(smoothSkin(out, faceWidth: faceWidth, amount: skin, blemishes: blemishes, heal: heal, skin: m),
-                            over: out, mask: core)
             }
         }
-        if lips > 0.001, let lipsMask = mask(.lips) {
-            out = blend(saturated(out, 0.35 * lips), over: out, mask: lipsMask)
+        /// One part's pass per class: `adjust` with the class's amount, in the part's mask.
+        func part(_ p: FaceParts.Part, _ control: PortraitControl, _ allAmount: Double, _ adjust: (CIImage, Double) -> CIImage) {
+            let all = classes([control])
+            guard let m = mask(p) else { return }
+            for c in all {
+                let a = amount(c, control, allAmount)
+                guard a > 0.001 else { continue }
+                out = blend(adjust(out, a), over: out, mask: cut(m, c, all))
+            }
         }
-        if irisAmount > 0.001, let iris = mask(.iris) {
-            let lively = saturated(out, 0.6 * irisAmount).applyingFilter("CIUnsharpMask", parameters: [
-                kCIInputRadiusKey: max(faceWidth * 0.01, 0.8), kCIInputIntensityKey: irisAmount,
+        part(.lips, .faceLips, lips) { saturated($0, 0.35 * $1) }
+        part(.iris, .faceIris, irisAmount) { img, a in
+            saturated(img, 0.6 * a).applyingFilter("CIUnsharpMask", parameters: [
+                kCIInputRadiusKey: max(faceWidth * 0.01, 0.8), kCIInputIntensityKey: a,
             ]).cropped(to: e)
-            out = blend(lively, over: out, mask: iris)
         }
-        if eyeWhites > 0.001, let whites = mask(.eyeWhites) {
-            out = blend(whitened(out, saturation: 0.8 * eyeWhites, ev: 0.4 * eyeWhites), over: out, mask: whites)
-        }
-        if teeth > 0.001, let teethMask = mask(.teeth) {
-            out = blend(whitened(out, saturation: 0.85 * teeth, ev: 0.5 * teeth), over: out, mask: teethMask)
-        }
+        part(.eyeWhites, .faceEyeWhites, eyeWhites) { whitened($0, saturation: 0.8 * $1, ev: 0.4 * $1) }
+        part(.teeth, .faceTeeth, teeth) { whitened($0, saturation: 0.85 * $1, ev: 0.5 * $1) }
         return out.cropped(to: region).composited(over: image)
     }
 
@@ -1221,16 +1255,24 @@ extension EditRenderer {
     /// it's cropped away. For drawing on the picture what's kept in the decode's coordinates (a
     /// gradient's handles).
     public static func shownPoint(_ point: CGPoint, settings s: EditSettings, size: CGSize, cropShown: Bool) -> CGPoint {
-        var p = point
-        if size.width > 0, size.height > 0, let upright = Upright(extent: CGRect(origin: .zero, size: size), settings: s) {
-            let q = upright.apply(CGPoint(x: p.x * size.width, y: (1 - p.y) * size.height))
-            p = CGPoint(x: q.x / size.width, y: 1 - q.y / size.height)
+        shownPoints([point], settings: s, size: size, cropShown: cropShown)[0]
+    }
+
+    /// `shownPoint` for several points, the straightening worked out once.
+    public static func shownPoints(_ points: [CGPoint], settings s: EditSettings, size: CGSize, cropShown: Bool) -> [CGPoint] {
+        let upright = size.width > 0 && size.height > 0 ? Upright(extent: CGRect(origin: .zero, size: size), settings: s) : nil
+        let c = s.crop.clamped
+        return points.map { point in
+            var p = point
+            if let upright {
+                let q = upright.apply(CGPoint(x: p.x * size.width, y: (1 - p.y) * size.height))
+                p = CGPoint(x: q.x / size.width, y: 1 - q.y / size.height)
+            }
+            if cropShown {
+                p = CGPoint(x: (p.x - c.x) / max(c.width, 1e-6), y: (p.y - c.y) / max(c.height, 1e-6))
+            }
+            return s.orientedPoint(p)
         }
-        if cropShown {
-            let c = s.crop.clamped
-            p = CGPoint(x: (p.x - c.x) / max(c.width, 1e-6), y: (p.y - c.y) / max(c.height, 1e-6))
-        }
-        return s.orientedPoint(p)
     }
 
     /// The whole edit at `scale`. Measures what the edit needs that isn't given (or was measured

@@ -512,7 +512,14 @@ extension EditSettings {
     }
 
     /// The layers that change the picture, in render order.
-    public var activeLayers: [Mask] { layers.filter(\.isActive) }
+    /// The People layers too while a person's own value changes the picture
+    /// (docs/PER-PERSON-PLAN.md), All's at nothing.
+    public var activeLayers: [Mask] {
+        guard !portraitPeople.isEmpty else { return layers.filter(\.isActive) }
+        let person = layerIndex(.person).map { layers[$0].id }, skin = layerIndex(.skin).map { layers[$0].id }
+        func overridden(_ region: MaskRegion) -> Bool { overrides { $0.layer?.region == region } }
+        return layers.filter { $0.isActive || ($0.id == person && overridden(.person)) || ($0.id == skin && overridden(.skin)) }
+    }
 
     /// The first layer that is the region's mask as it is, if any: not one that inverts it (an
     /// inverted Sky adjusts everything but the sky), nor one combining others with it (Sky less

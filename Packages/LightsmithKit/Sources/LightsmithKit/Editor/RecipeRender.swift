@@ -27,7 +27,9 @@ public enum RecipeRender {
         }
         let reading = PhotoReading(source, baseExposure: s.baseExposure)
         let analysis = try reading.analysis
-        let masks = s.needsMasks ? try given ?? reading.masks : nil
+        var masks = s.needsMasks ? try given ?? reading.masks : nil
+        // People's own values need the people split, which masks saved before it lack.
+        if !s.portraitPeople.isEmpty { masks = masks.map(reading.measuringSplit) }
         return (source, s, analysis, masks)
     }
 }

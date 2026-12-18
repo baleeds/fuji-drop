@@ -219,6 +219,10 @@ public struct EditMasks: @unchecked Sendable {
     /// Each face's parts (eyes, lips, teeth, hair…). Nil when there are no faces or the face
     /// models failed.
     public var faces: FaceParts? = nil
+    /// The people split between `faces`' faces (`PeopleSplit`), for Portrait's per-person
+    /// adjustments. Nil without people and faces, or for masks saved before it was measured
+    /// (`PhotoReading.measuringSplit`).
+    public var split: PeopleSplit? = nil
     /// The light the photo was taken in and its content (`PhotoReading.classes`): the scene
     /// regions' conditions (`SkyRange`). Empty when the scene wasn't asked for or the models
     /// failed.

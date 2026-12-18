@@ -261,7 +261,10 @@ final class ColorMatrixFitProbeTests: XCTestCase {
             let fm = mul(mul(srgbToXYZ50, a), diag(neutral))
             // Rows scaled so white maps to D50 exactly.
             let white = apply(fm, [1, 1, 1])
-            return (0..<9).map { fm[$0] * d50[$0 / 3] / white[$0 / 3] }
+            return (0..<9).map { (i: Int) -> Double in
+                let row = i / 3
+                return fm[i] * d50[row] / white[row]
+            }
         }
         for (index, (ill, a)) in fits.enumerated() {
             var neutral = apply(inv(a), [1, 1, 1])

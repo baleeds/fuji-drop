@@ -100,6 +100,7 @@ final class EditorModel: ObservableObject {
         didSet {
             guard tool != oldValue else { return }
             if tool == .masks || tool == .portrait { findMasks() }
+            if tool == .portrait { measureSplitIfMissing() }
             if tool == .stock { scheduleThumbnails(); Task { await refreshRefinedStocks() } }
             Haptics.selection()
             // A slider torn down mid-drag may never report the drag's end.
@@ -189,7 +190,10 @@ final class EditorModel: ObservableObject {
 
     @Published private(set) var masks = MasksState.unknown {
         // Masked adjustments change the picture the colour editor gets: read again.
-        didSet { colourProbeTask?.cancel(); colourProbe = nil; colourProbePending = nil; refreshColourProbe() }
+        didSet {
+            colourProbeTask?.cancel(); colourProbe = nil; colourProbePending = nil; refreshColourProbe()
+            if masks.masks != nil { measureSplitIfMissing() }
+        }
     }
     /// The Masks tool's selected item (a layer's id; docs/MASKS-PLAN.md M3); nil: the first.
     @Published var selectedMask: UUID? {
@@ -253,8 +257,37 @@ final class EditorModel: ObservableObject {
     @Published var showPortrait = false {
         didSet { if showPortrait != oldValue { overlayChanged() } }
     }
-    /// The faces found, for Portrait's count; nil until the masks are.
-    var portraitFaceCount: Int? { masks.masks.map { $0.faces?.faces.count ?? 0 } }
+
+    // MARK: Portrait's people (docs/PER-PERSON-PLAN.md)
+
+    /// Portrait's selected person: a face's index in the masks' faces (largest first); nil: All.
+    /// Kept while switching sections and tools (this model is one photo's).
+    @Published var portraitPerson: Int? {
+        didSet { if portraitPerson != oldValue, overlay != nil { overlayChanged() } }
+    }
+    // `PortraitPeopleEditing`: the strip's faces, the selection, the zoom and Reset.
+    var portraitMasks: EditMasks? { masks.masks }
+    var portraitSourceSize: CGSize? { source?.size }
+    var portraitShown: Bool { tool == .portrait && frameTool == nil }
+    /// The finished picture's size, pixels: the face zoom's 100 %.
+    var finishedPixels: CGSize { source.map { settings.finishedSize(of: $0.size) } ?? .zero }
+
+    @Published private var splitMeasuring = SplitMeasuring()
+    var portraitSplitFailed: Bool { splitMeasuring.failed }
+
+    /// Masks saved before people were split (`MeasurementKey` 3) split now (`SplitMeasuring`).
+    private func measureSplitIfMissing() {
+        guard let reading,
+              let started = splitMeasuring.start(masks.masks, wanted: tool == .portrait || !settings.portraitPeople.isEmpty)
+        else { return }
+        Task {
+            let measured = await Background.editor { reading.measuringSplit(started.masks) }
+            guard let split = splitMeasuring.finish(measured, ticket: started.ticket, into: masks.masks) else { return }
+            masks = .found(split)
+            if !settings.portraitPeople.isEmpty { pictureChanged() }
+        }
+    }
+
     /// Portrait's section shown (one at a time on the phone).
     @Published var portraitSection = PortraitSection.person {
         didSet { if portraitSection != oldValue, dragging { setDragging(nil) } }
@@ -776,6 +809,7 @@ final class EditorModel: ObservableObject {
     /// Gets Vision's selection model, unless it's here or being got: the draw bar says so, and
     /// render.log has how long it took or why it failed. Its Retry, after a failure.
     func prepareSelectModel() {
+        #if compiler(>=6.4)
         guard #available(iOS 27, *), !Self.selectModelReady, selectModel != .getting else { return }
         selectModel = .getting
         let task = Self.preparing ?? Task { try await SmartSelector.prepare() }
@@ -796,6 +830,7 @@ final class EditorModel: ObservableObject {
                 selectModel = .failed(error.localizedDescription)
             }
         }
+        #endif
     }
 
     /// An error with its domain, code and what's under it, for the logs.
@@ -812,6 +847,7 @@ final class EditorModel: ObservableObject {
     /// decode) and puts what it selected in the edit, its file kept with the photo; dropped if the
     /// drawing was given up meanwhile (Done waits for it).
     private func select(_ next: MaskSelected, layer: UUID, selection: UUID, session: UUID) {
+        #if compiler(>=6.4)
         let key = target.key
         guard #available(iOS 27, *), !readOnly, !selecting, let reading else { return }
         // Not until the model's here (a tap after it failed tries again).
@@ -846,6 +882,7 @@ final class EditorModel: ObservableObject {
                 say("Couldn't select: \(error.localizedDescription)", .error)
             }
         }
+        #endif
     }
 
     /// The open strip's picked part, when it's an object whose edge wasn't refined (the editor
@@ -962,7 +999,7 @@ final class EditorModel: ObservableObject {
         }
         if cropping { return nil }
         if tool == .detail { return showBlurMap ? .blurMap : nil }
-        if tool == .portrait { return showPortrait && !showingOriginal ? .portrait : nil }
+        if tool == .portrait { return showPortrait && !showingOriginal ? .portrait(person: portraitPerson) : nil }
         guard showMask, tool == .masks, let item = selectedItem else { return nil }
         return MaskOverlay(item)
     }
@@ -1409,6 +1446,7 @@ final class EditorModel: ObservableObject {
         switch panelTool {
         case .masks: return selectedItem?.title ?? tool.rawValue
         case .color: return colorPage.rawValue
+        case .portrait: return portraitResetName
         default: return panelTool.rawValue
         }
     }
@@ -1429,10 +1467,7 @@ final class EditorModel: ObservableObject {
         switch panelTool {
         case .masks: return resettingSelectedMask(s)
         case .color: return resetting(colorPage, s)
-        case .portrait:
-            var s = s
-            s.resetPortrait()
-            return s
+        case .portrait: return resettingPortrait(s)
         default:
             var s = s
             s.copy(panelTool.part, from: fresh)
@@ -2669,5 +2704,7 @@ enum EditorError: LocalizedError {
 }
 
 extension EditorModel: MaskPartEditing {}
+
+extension EditorModel: PortraitPeopleEditing {}
 
 extension EditorModel: PasteEditor {}

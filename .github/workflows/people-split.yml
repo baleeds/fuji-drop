@@ -1,0 +1,42 @@
+name: Per-person
+
+# The per-person Portrait work's tests (docs/PER-PERSON-PLAN.md), quicker than the whole suite,
+# then Vision's split of the people between the faces (PeopleSplit) drawn on tools/person-split's
+# sample photos and uploaded.
+on:
+  push:
+    paths:
+      - "Packages/LightsmithKit/**"
+      - "tools/person-split/**"
+      - ".github/workflows/people-split.yml"
+  workflow_dispatch:
+
+concurrency:
+  group: per-person-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  probe:
+    runs-on: macos-26
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v5
+      - name: Per-person tests
+        run: |
+          swift test --package-path Packages/LightsmithKit \
+            --filter 'PeopleSplitTests|PortraitPeopleTests|PortraitFormatTests|EyeShadowsTests|EditTransferTests|MeasurementSnapshotTests|PhotoMeasurementsTests'
+      - name: Download the samples
+        if: always()
+        run: python3 tools/person-split/fetch.py || true
+      - name: Draw the splits
+        if: always()
+        env:
+          PEOPLE_SPLIT_SAMPLES: ${{ github.workspace }}/tools/person-split/samples
+          PEOPLE_SPLIT_OUT: ${{ github.workspace }}/people-split-out
+        run: swift test --package-path Packages/LightsmithKit --filter PeopleSplitProbeTests 2>&1 | grep -E "people split probe|error|passed|failed|skipped" | head -80
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: people-split
+          path: people-split-out
+          if-no-files-found: warn

@@ -134,8 +134,13 @@ import Foundation
 ///   that leaves the face's light alone (docs/PORTRAIT-PLAN.md); earlier edits render with it at
 ///   their saved amount. Only edits that use Blemishes are saved as 33, so older apps, which would
 ///   drop it, leave those alone.
+/// - 34: each person's own Portrait values (`portraitPeople`, docs/PER-PERSON-PLAN.md): the
+///   sliders moved for one person, found by their face (`FaceKey`). Only edits that have them are
+///   saved as 34, so older apps, which would drop them, leave those alone.
 public struct EditSettings: Codable, Equatable, Sendable {
-    public static let currentVersion = 33
+    public static let currentVersion = 34
+    /// The first version with each person's own Portrait values; edits without them save as an earlier one.
+    static let portraitPeopleVersion = 34
     /// The first version with Blemishes; edits without it save as an earlier one.
     static let blemishesVersion = 33
     /// The first version of the Portrait plan's format; edits without it save as an earlier one.
@@ -523,9 +528,17 @@ public struct EditSettings: Codable, Equatable, Sendable {
     /// dark under-eyes). Each lifts only what's darker than a face is in good light.
     public var faceBrowShadow: Double = 0
     public var faceUnderEyes: Double = 0
+    /// Each person's own Portrait values (`PortraitPerson`; version 34); everyone else, and every
+    /// slider a person hasn't moved, follows All. Saved only when there are some.
+    public var portraitPeople: [PortraitPerson] {
+        get { people ?? [] }
+        set { people = newValue.isEmpty ? nil : newValue }
+    }
+    private var people: [PortraitPerson]?
     var usesEyeShadows: Bool { faceBrowShadow > 0.001 || faceUnderEyes > 0.001 }
     public var usesFaces: Bool {
         faceSkin > 0.001 || faceBlemishes > 0.001 || faceEyes > 0.001 || faceTeeth > 0.001 || faceLips > 0.001 || faceHair > 0.001 || usesEyeShadows
+            || overrides { $0.face != nil }
     }
     /// Every Face Enhance amount off.
     public mutating func clearFaceEnhance() {
@@ -545,7 +558,8 @@ public struct EditSettings: Codable, Equatable, Sendable {
     /// takes in people (the Subject, an inverted mask) needs them too: without, skin is the colour
     /// rule, which takes in pale clothes, and the save would differ from the preview.
     public var needsFaceParts: Bool {
-        usesFaces || activeLayers.contains { layer in
+        // Anyone's own values: they're found by their face, in their share of the people.
+        usesFaces || portraitPeople.contains { !$0.values.isEmpty } || activeLayers.contains { layer in
             let detail = bandDetail(layer.adjustments).usesDetail
             return layer.selections.contains {
                 $0.kind == .skin || (detail && ($0.kind == .subject || $0.autoMask == nil || $0.inverted))
@@ -629,7 +643,10 @@ public struct EditSettings: Codable, Equatable, Sendable {
     }
     /// Whether a mask uses Highlights or Shadows (`MaskAdjustments.readsBase`), which need the
     /// analysis's base layer.
-    public var usesMaskBase: Bool { activeLayers.contains { $0.adjustments.readsBase } }
+    public var usesMaskBase: Bool {
+        activeLayers.contains { $0.adjustments.readsBase }
+            || overrides { $0.layer.map { $0.slider == .highlights || $0.slider == .shadows } ?? false }
+    }
     /// The layers whose Lens Blur renders (`LensBlur`): those with it whose region offers it.
     var lensBlurLayers: [Mask] {
         activeLayers.filter { $0.adjustments.usesLensBlur && $0.region.sliders.contains(.lensBlur) }
@@ -838,6 +855,7 @@ public struct EditSettings: Codable, Equatable, Sendable {
             (faceSkin, faceTeeth, faceLips) = (o.faceSkin, o.faceTeeth, o.faceLips)
             (faceEyeWhites, faceIris, faceHairDefinition, faceHairColor) = (o.faceEyeWhites, o.faceIris, o.faceHairDefinition, o.faceHairColor)
             (faceBrowShadow, faceUnderEyes, faceBlemishes) = (o.faceBrowShadow, o.faceUnderEyes, o.faceBlemishes)
+            portraitPeople = o.portraitPeople
         case .detail:
             (texture, clarity, sharpening, noise) = (o.texture, o.clarity, o.sharpening, o.noise)
             lensBlur = o.lensBlur
@@ -886,6 +904,7 @@ public struct EditSettings: Codable, Equatable, Sendable {
         case noise, faceSkin, faceBlemishes, faceTeeth, faceLips, faceBrowShadow, faceUnderEyes
         case faceEyeWhites = "faceEyes", faceIris, faceHairDefinition = "faceHair", faceHairColor
         case texture, clarity, sharpening, lensBlur
+        case people = "portraitPeople"
         case stock, stockAmount
         case grading, studio
     }
@@ -963,6 +982,7 @@ public struct EditSettings: Codable, Equatable, Sendable {
         faceHairColor = try c.decodeIfPresent(Double.self, forKey: .faceHairColor) ?? faceHairDefinition
         faceBrowShadow = try c.decodeIfPresent(Double.self, forKey: .faceBrowShadow) ?? 0
         faceUnderEyes = try c.decodeIfPresent(Double.self, forKey: .faceUnderEyes) ?? 0
+        people = try c.decodeIfPresent([PortraitPerson].self, forKey: .people).flatMap { $0.isEmpty ? nil : $0 }
         texture = try c.decodeIfPresent(Double.self, forKey: .texture) ?? 0
         clarity = try c.decodeIfPresent(Double.self, forKey: .clarity) ?? 0
         sharpening = try c.decodeIfPresent(Double.self, forKey: .sharpening) ?? 0
@@ -1016,7 +1036,7 @@ public struct EditSettings: Codable, Equatable, Sendable {
     var forStorage: EditSettings {
         var s = self
         // The newest feature it uses, else the oldest version this format is still read as.
-        let uses = [(Self.blemishesVersion, faceBlemishes > 0.001), (Self.portraitVersion, usesPortraitFormat), (Self.eyeShadowsVersion, usesEyeShadows), (Self.studioVersion, studio != nil || refinedVersion != nil), (Self.sharpenerVersion, noise?.usesSharpenerControls == true), (Self.softenVersion, soften > 0.001), (Self.skinUniformityVersion, activeLayers.contains { $0.adjustments.usesUniformity }),
+        let uses = [(Self.portraitPeopleVersion, !portraitPeople.isEmpty), (Self.blemishesVersion, faceBlemishes > 0.001), (Self.portraitVersion, usesPortraitFormat), (Self.eyeShadowsVersion, usesEyeShadows), (Self.studioVersion, studio != nil || refinedVersion != nil), (Self.sharpenerVersion, noise?.usesSharpenerControls == true), (Self.softenVersion, soften > 0.001), (Self.skinUniformityVersion, activeLayers.contains { $0.adjustments.usesUniformity }),
                     (Self.maskColorToolsVersion, activeLayers.contains { $0.adjustments.usesColorTools }),
                     (Self.drawnHighlightsVersion, activeLayers.contains { $0.region.isDrawn && $0.adjustments.usesHighlights }),
                     (Self.lensBlurVersion, abs(lensBlur) > 0.001 || activeLayers.contains { $0.adjustments.usesLensBlur }), (Self.removalsVersion, !removals.isEmpty), (Self.uprightVersion, usesUpright), (Self.maskSelectionsVersion, layers.contains { $0.isCombined || $0.isDrawn }),

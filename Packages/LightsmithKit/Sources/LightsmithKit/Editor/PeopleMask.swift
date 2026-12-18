@@ -22,6 +22,9 @@ public struct PeopleMask: @unchecked Sendable {
     public let skinCoverage: Double
     /// The people's tones (in the fixed decode), for People Contrast.
     public let personTones: RegionTones
+    /// Each person's pose and instance mask, for splitting the people between the faces
+    /// (`PeopleSplit`). Only when just measured: not saved.
+    var found: PeopleFound? = nil
 
     /// Measures an RGBA8 sRGB picture (`EditMasks`' fixed decode). Nil when there are no people
     /// (or Vision fails).
@@ -30,7 +33,7 @@ public struct PeopleMask: @unchecked Sendable {
 
         let w = cg.width, h = cg.height, row = cg.bytesPerRow
         guard w > 0, h > 0 else { return nil }
-        let maskValues = try segmentEveryone(cg)
+        let (maskValues, found) = try segmentEveryone(cg)
 
         let n = w * h
         var person = [Float](repeating: 0, count: n), skin = person
@@ -56,7 +59,7 @@ public struct PeopleMask: @unchecked Sendable {
                           skin: EditRenderer.maskImage(skin, width: w, height: h),
                           personCoverage: personCoverage,
                           skinCoverage: Double(skin.reduce(0, +)) / Double(n),
-                          personTones: RegionTones(lumas: lumas, weights: weights))
+                          personTones: RegionTones(lumas: lumas, weights: weights), found: found)
     }
 
     /// The person mask, 0…1 per pixel at `cg`'s size, rows top-down.
@@ -66,47 +69,53 @@ public struct PeopleMask: @unchecked Sendable {
     /// missed gets its own pass on a crop around that person, where they're one of a few, and
     /// the crops are laid in with feathered edges (the larger value wins). A portrait costs one
     /// pass, as before; a family group of 19 about 20.
-    static func segmentEveryone(_ cg: CGImage) throws -> [Float] {
-        let w = cg.width, h = cg.height
+    ///
+    /// Also what tells the people apart (`PeopleFound`): the body poses, and Vision's person
+    /// instances (at most four a pass), again on a crop round each face the whole frame's don't
+    /// hold.
+    static func segmentEveryone(_ cg: CGImage) throws -> (mask: [Float], found: PeopleFound) {
+        let w = cg.width, h = cg.height, picture = CGRect(x: 0, y: 0, width: w, height: h)
         let faces = VNDetectFaceRectanglesRequest()
         let bodies = VNDetectHumanRectanglesRequest()
         bodies.upperBodyOnly = false
-        var mask = try segment(cg, also: [faces, bodies])
+        let whole = try segment(cg, also: [faces, bodies])
+        var mask = whole.mask
 
         func pixels(_ box: CGRect) -> CGRect {
             CGRect(x: box.minX * Double(w), y: (1 - box.maxY) * Double(h), width: box.width * Double(w), height: box.height * Double(h))
         }
         /// Mean mask inside a rectangle (pixels, top-left origin).
         func covered(_ r: CGRect) -> Float {
-            let r = r.integral.intersection(CGRect(x: 0, y: 0, width: w, height: h))
+            let r = r.integral.intersection(picture)
             guard r.width >= 1, r.height >= 1 else { return 1 }
             var sum: Float = 0
             for y in Int(r.minY)..<Int(r.maxY) { for x in Int(r.minX)..<Int(r.maxX) { sum += mask[y * w + x] } }
             return sum / Float(r.width * r.height)
         }
 
+        let faceBoxes = (faces.results ?? []).map { pixels($0.boundingBox) }
+        let found = PeopleFound.find(in: cg, handler: whole.handler, faces: faceBoxes)
+
         // Crops for the people the whole-frame pass missed, biggest first. A face's crop
         // reaches down for the body; a body's crop has room around it.
         var crops: [(size: Double, rect: CGRect)] = []
-        for face in faces.results ?? [] {
-            let f = pixels(face.boundingBox)
+        for f in faceBoxes {
             guard f.width >= 8, covered(f.insetBy(dx: f.width * 0.2, dy: f.height * 0.2)) < 0.5 else { continue }
-            crops.append((f.width, CGRect(x: f.midX - f.width * 3, y: f.minY - f.height * 1.5, width: f.width * 6, height: f.height * 10)))
+            crops.append((f.width, PeopleFound.bodyCrop(face: f)))
         }
         for body in bodies.results ?? [] {
             let b = pixels(body.boundingBox)
             guard covered(b.insetBy(dx: b.width * 0.3, dy: b.height * 0.1)) < 0.5 else { continue }
             crops.append((b.width / 3, b.insetBy(dx: -b.width * 0.4, dy: -b.height * 0.25)))
         }
-        let whole = CGRect(x: 0, y: 0, width: w, height: h)
         for crop in crops.sorted(by: { $0.size > $1.size }).prefix(maxCrops) {
-            let r = crop.rect.integral.intersection(whole)
+            let r = crop.rect.integral.intersection(picture)
             guard r.width >= 32, r.height >= 32, let image = cg.cropping(to: r) else { continue }
-            let part = try segment(image, also: [])
+            let part = try segment(image, also: []).mask
             let cw = image.width, ch = image.height, x0 = Int(r.minX), y0 = Int(r.minY)
             // Feather the edges that fall inside the picture, so a crop never ends in a line.
             let fx = Float(cw) * 0.12, fy = Float(ch) * 0.08
-            let left = r.minX > 0, right = r.maxX < whole.maxX, top = r.minY > 0, bottom = r.maxY < whole.maxY
+            let left = r.minX > 0, right = r.maxX < picture.maxX, top = r.minY > 0, bottom = r.maxY < picture.maxY
             for y in 0..<ch {
                 var wy: Float = 1
                 if top { wy = min(wy, Float(y) / fy) }
@@ -120,26 +129,27 @@ public struct PeopleMask: @unchecked Sendable {
                 }
             }
         }
-        return mask
+        return (mask, found)
     }
 
     /// At most this many extra passes (a big group's faces, largest first).
     static let maxCrops = 40
 
     /// One pass of Vision's accurate person segmentation, 0…1 per pixel at `cg`'s size, rows
-    /// top-down; `also` runs in the same request.
-    private static func segment(_ cg: CGImage, also: [VNRequest]) throws -> [Float] {
+    /// top-down, and the handler it ran on; `also` runs in the same request.
+    private static func segment(_ cg: CGImage, also: [VNRequest]) throws -> (mask: [Float], handler: VNImageRequestHandler) {
         let request = VNGeneratePersonSegmentationRequest()
         request.qualityLevel = .accurate
         request.outputPixelFormat = kCVPixelFormatType_OneComponent8
-        try VisionGate.perform([request] + also, on: VNImageRequestHandler(cgImage: cg, options: [:]))
+        let handler = VNImageRequestHandler(cgImage: cg, options: [:])
+        try VisionGate.perform([request] + also, on: handler)
         let w = cg.width, h = cg.height
-        guard let buffer = request.results?.first?.pixelBuffer else { return [Float](repeating: 0, count: w * h) }
+        guard let buffer = request.results?.first?.pixelBuffer else { return ([Float](repeating: 0, count: w * h), handler) }
         let vision = CIImage(cvPixelBuffer: buffer)
         let mask = vision.transformed(by: CGAffineTransform(scaleX: Double(w) / vision.extent.width,
                                                             y: Double(h) / vision.extent.height))
         let rgba = EditRenderer.rgbaFloats(mask, bounds: CGRect(x: 0, y: 0, width: w, height: h), colorSpace: nil)
-        return (0..<(w * h)).map { rgba[$0 * 4] }
+        return ((0..<(w * h)).map { rgba[$0 * 4] }, handler)
     }
 
     /// Skin made exact on faces, and matched to them elsewhere. Inside each face outline, the
@@ -274,7 +284,7 @@ public struct PeopleMask: @unchecked Sendable {
         skinOut = finished(skinOut)
         let refined = PeopleMask(person: person, skin: EditRenderer.maskImage(skinOut, width: w, height: h),
                                  personCoverage: personCoverage, skinCoverage: Double(skinOut.reduce(0, +)) / Double(n),
-                                 personTones: personTones)
+                                 personTones: personTones, found: found)
         return (refined, EditRenderer.maskImage(finished(headOut), width: w, height: h))
     }
 

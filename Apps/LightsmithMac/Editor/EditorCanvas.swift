@@ -15,7 +15,9 @@ struct EditorCanvas: View {
     /// The Library's preview of the variant, shown until the editor's first picture.
     let placeholder: LibraryListing.VariantEntry?
     @Environment(\.displayScale) private var displayScale
-    @State private var zoomed = false
+    /// Fitted, at 100 %, or on Portrait's person (`MacEditorModel.portraitZoom`).
+    @State private var zoom = Zoom.fit
+    private var zoomed: Bool { zoom != .fit }
     /// The point of the picture at the view's centre while zoomed (normalized).
     @State private var center = CGPoint(x: 0.5, y: 0.5)
     @State private var panStart: CGPoint?
@@ -52,8 +54,19 @@ struct EditorCanvas: View {
             .onChange(of: size, initial: true) { viewPixels(size) }
             .onChange(of: margin) { viewPixels(size) }
         }
-        .onChange(of: model.photo) { zoomed = false; center = CGPoint(x: 0.5, y: 0.5) }
-        .onChange(of: model.cropping) { if model.cropping { zoomed = false } }
+        .onChange(of: model.photo) { zoom = .fit; center = CGPoint(x: 0.5, y: 0.5) }
+        .onChange(of: model.cropping) { if model.cropping { zoom = .fit } }
+        // Portrait's person: onto their face; All, another tool: back to fit from a face.
+        .onChange(of: model.portraitZoom, initial: true) { _, face in
+            withAnimation(.easeInOut(duration: 0.3)) {
+                if let face {
+                    center = CGPoint(x: face.midX, y: face.midY)
+                    zoom = .face
+                } else if zoom == .face {
+                    zoom = .fit
+                }
+            }
+        }
     }
 
     /// The picture's room in pixels, for the preview's size; and the whole canvas's, which the
@@ -69,7 +82,8 @@ struct EditorCanvas: View {
     @ViewBuilder private func picture(_ image: CGImage, in size: CGSize) -> some View {
         let space = CGSize(width: max(size.width - 2 * margin, 1), height: max(size.height - 2 * margin, 1))
         let fitted = Self.fit(CGSize(width: image.width, height: image.height), in: space)
-        let shown = zoomed && !model.cropping ? CGSize(width: fitted.width * zoomScale(fitted), height: fitted.height * zoomScale(fitted)) : fitted
+        let k = model.cropping ? 1 : scale(fitted, view: size)
+        let shown = CGSize(width: fitted.width * k, height: fitted.height * k)
         let origin = origin(shown: shown, view: size)
         let frame = CGRect(origin: origin, size: shown)
         // Before over the edit, cut off at the divider; the same size and crop, so they line up.
@@ -188,12 +202,28 @@ struct EditorCanvas: View {
 
     private static let space = "editorCanvas"
 
+    enum Zoom: Equatable {
+        case fit, full
+        /// Portrait's person's face (`MacEditorModel.portraitZoom`) fitting the view.
+        case face
+    }
+
+    /// The zoom's scale on the fitted picture: 1, 100 %, or what fits a face's square in the
+    /// view, never past 100 %.
+    private func scale(_ fitted: CGSize, view: CGSize) -> CGFloat {
+        switch zoom {
+        case .fit: return 1
+        case .full: return zoomScale(fitted)
+        case .face:
+            guard let square = model.portraitZoom else { return 1 }
+            return PortraitStrip.zoom(toFit: square, fitted: fitted, view: view, full: zoomScale(fitted))
+        }
+    }
+
     /// 100 %: one RAW pixel to each screen pixel.
     private func zoomScale(_ fitted: CGSize) -> CGFloat {
         guard let source = model.source else { return 2 }
-        let full = model.settings.finishedSize(of: source.size)
-        let k = max(full.width, full.height) / displayScale / max(fitted.width, fitted.height)
-        return max(k, 1)
+        return fullZoom(finished: model.settings.finishedSize(of: source.size), fitted: fitted, displayScale: displayScale)
     }
 
     /// Where the picture's top-left sits: centred when it fits, else round `center`, never
@@ -256,10 +286,10 @@ struct EditorCanvas: View {
                 } else if model.pickingColor != nil {
                     model.pickColor(at: p)
                 } else if zoomed {
-                    zoomed = false
+                    zoom = .fit
                 } else {
                     center = p
-                    zoomed = true
+                    zoom = .full
                 }
             }
     }
@@ -279,7 +309,7 @@ struct EditorCanvas: View {
                 if model.readOnly {
                     pill("View only").help("Edited in a newer version of Lightsmith: you can look, but changes here aren't saved.")
                 }
-                if zoomed, !model.cropping { pill("100 %") }
+                if zoom == .full, !model.cropping { pill("100 %") }
                 if model.pickingNeutral { pill("Click something grey") }
                 if model.pickingColor != nil { pill("Click a colour to edit") }
                 if model.selectingScopeRegion { pill("Drag over the part for the scopes to measure") }

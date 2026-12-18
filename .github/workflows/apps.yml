@@ -1,0 +1,38 @@
+name: Apps
+
+# Builds the two apps without the kit's whole test suite first, which can use up the Build
+# job's 30 minutes before its app steps start.
+on:
+  push:
+    paths:
+      - "Apps/**"
+      - "Packages/LightsmithKit/Sources/**"
+      - "project.yml"
+      - ".github/workflows/apps.yml"
+  workflow_dispatch:
+
+concurrency:
+  group: apps-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  apps:
+    runs-on: macos-26
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v5
+      - name: Install XcodeGen
+        run: brew install xcodegen
+      - name: Generate Xcode project
+        run: xcodegen generate
+      - name: Build Lightsmith (iOS device, unsigned)
+        run: |
+          set -o pipefail
+          xcodebuild build -quiet -project Lightsmith.xcodeproj -scheme Lightsmith \
+            -destination 'generic/platform=iOS' -derivedDataPath DerivedData CODE_SIGNING_ALLOWED=NO
+      - name: Build LightsmithMac (macOS, Apple silicon, unsigned)
+        if: ${{ !cancelled() }}
+        run: |
+          set -o pipefail
+          xcodebuild build -quiet -project Lightsmith.xcodeproj -scheme LightsmithMac \
+            -destination 'platform=macOS,arch=arm64' -derivedDataPath DerivedData CODE_SIGNING_ALLOWED=NO

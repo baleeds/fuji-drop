@@ -1,4 +1,5 @@
 import LightsmithKit
+import SwiftUI
 
 /// Portrait's sections (docs/PORTRAIT-PLAN.md), in order: the person's light and their skin (the
 /// person and skin layers, `MaskRegion.person` and `.skin`), then Face Enhance on each face. The
@@ -50,5 +51,53 @@ enum PortraitSection: String, CaseIterable, Identifiable {
                 return false
             }
         }
+    }
+}
+
+extension PortraitSection.Slider {
+    /// The control it is (docs/PER-PERSON-PLAN.md): what a person's own value is kept under. Nil
+    /// for People's Lens Blur from older edits, All's alone.
+    var control: PortraitControl? {
+        switch self {
+        case let .layer(region, slider, _): return PortraitControl(region, slider)
+        case let .face(_, path): return PortraitControl.allCases.first { $0.face == path }
+        }
+    }
+}
+
+extension PortraitSection.Slider {
+    /// Its value for `person` (nil: All) in `settings`, and where a reset puts it: a person's
+    /// default is All's value. People's Lens Blur from older edits (no control) is All's alone.
+    func value(in settings: Binding<EditSettings>, person: FaceKey?) -> (value: Binding<Double>, default: Double) {
+        guard let control else {
+            switch self {
+            case let .layer(region, slider, _): return (settings[region][dynamicMember: slider.keyPath], 0)
+            case let .face(_, path): return (settings[dynamicMember: path], 0)
+            }
+        }
+        return (settings.portrait(control, person: person), person == nil ? 0 : settings.wrappedValue.allValue(control))
+    }
+}
+
+extension PortraitSection {
+    /// The sliders it shows with `person` selected (nil: All, `sliders(in:)`): a person's are the
+    /// ones they can have their own of.
+    func sliders(in s: EditSettings, person: FaceKey?) -> [Slider] {
+        person == nil ? sliders(in: s) : sliders.filter { $0.control != nil }
+    }
+
+    /// Whether `person` has their own value of any of its sliders (its dot on their page).
+    func isOverridden(_ s: EditSettings, person: FaceKey) -> Bool {
+        sliders.contains { $0.control.map { s.isOverridden($0, person: person) } ?? false }
+    }
+}
+
+extension Binding where Value == EditSettings {
+    /// A Portrait slider's value for `person` (nil: All). A person's set back to All's (a reset
+    /// goes to it) follows All again (`EditSettings.setValue`).
+    func portrait(_ control: PortraitControl, person: FaceKey?) -> Binding<Double> {
+        Binding<Double>(
+            get: { wrappedValue.value(control, person: person) },
+            set: { wrappedValue.setValue(control, $0, person: person) })
     }
 }

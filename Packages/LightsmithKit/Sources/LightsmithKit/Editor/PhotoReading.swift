@@ -194,8 +194,14 @@ public final class PhotoReading: @unchecked Sendable {
             if let head = refined.headSkin { faces = f.with(skin: head) }
         }
         let scene: (mask: SceneMask?, error: String?) = wantsScene ? self.scene : (nil, nil)
+        var split: PeopleSplit?
+        if let p = people, let f = faces, let found = p.found {
+            split = PeopleSplit.measure(picture: cg, person: p.person, faces: f, found: found)
+        }
+        // What Vision found is only for the split: not kept with the masks.
+        people?.found = nil
         var masks = EditMasks(people: people, scene: scene.mask, sceneError: scene.error,
-                              subject: wantsSubject ? subject : nil, faces: faces)
+                              subject: wantsSubject ? subject : nil, faces: faces, split: split)
         // The scene regions' conditions: which light, and whether there's snow (`SkyRange`).
         if wantsScene { masks.classes = classes }
         // Baked once here (docs/MASKS-PLAN.md M4), so no render fits them again, the bright areas
@@ -207,6 +213,20 @@ public final class PhotoReading: @unchecked Sendable {
         masks.timings = timings
         masks.asShot = (source.asShotTemperature, source.asShotTint)
         return masks
+    }
+
+    /// `masks` with the people split between the faces (`EditMasks.split`): measured now, from
+    /// this reading's reference picture, for masks saved before it was (`PhotoMeasurements` keeps
+    /// saved masks until regenerated). As they are when split already, without people or faces, or
+    /// when they weren't measured from this picture. Blocking.
+    public func measuringSplit(_ masks: EditMasks) -> EditMasks {
+        guard masks.lacksSplit, let people = masks.people, let faces = masks.faces,
+              let cg = try? picture, people.person.extent == CGRect(x: 0, y: 0, width: cg.width, height: cg.height)
+        else { return masks }
+        let found = PeopleFound.find(in: cg, faces: faces.faces.map(\.bounds))
+        var out = masks
+        out.split = PeopleSplit.measure(picture: cg, person: people.person, faces: faces, found: found)
+        return out
     }
 
     // MARK: Priming
