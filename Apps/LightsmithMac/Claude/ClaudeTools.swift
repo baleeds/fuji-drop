@@ -3,8 +3,8 @@ import Foundation
 import LightsmithKit
 
 /// The tools Claude can call on the editor (docs/CLAUDE-MCP-PLAN.md), read-only for now: what's
-/// open, its sliders, the picture at a size Claude picks (all of it or a part), and the
-/// histogram as numbers. They read the photo open in the editor as it is at the call, and
+/// open, its sliders, the picture at a size Claude picks (all of it or a part), the histogram as
+/// numbers, and a preview of slider changes that leaves the edit as it is. They read the photo open in the editor as it is at the call, and
 /// render from its engine, so Claude sees what the owner sees.
 enum ClaudeTools {
     static let instructions = """
@@ -12,8 +12,10 @@ enum ClaudeTools {
         Start with get_photo. Look with render: about 1024 px for the whole picture (larger is scaled down by the \
         model anyway, and costs more), and a region at 512-768 px to judge detail such as a face, skin, grain or \
         sharpness. Use get_scopes for exposure and clipping: its numbers are cheaper and more exact than judging \
-        a picture. list_controls gives each slider's value, range, and what it does. Nothing here changes the \
-        edit: propose changes as slider names and values from list_controls for the owner to make. \
+        a picture. list_controls gives each slider's value, range, and what it does. preview_changes renders the \
+        photo with slider values you choose, to check an idea before suggesting it, without changing the edit. \
+        Nothing here changes the edit: propose changes as slider names and values from list_controls for the \
+        owner to make. \
         The owner may have Lightsmith ask them before Claude sees each photo: if a tool says it is waiting \
         for them, ask them in the conversation to answer in Lightsmith, then try again; if they didn't allow \
         it, don't ask again unless they say so.
@@ -40,7 +42,7 @@ enum ClaudeTools {
                 throw MCPToolError("The editor went to another photo before the owner answered. Ask them which photo to look at.")
             }
         }
-        return [getPhoto(snapshot), listControls(snapshot), render(snapshot), scopes(snapshot)]
+        return [getPhoto(snapshot), listControls(snapshot), render(snapshot), scopes(snapshot), previewChanges(snapshot)]
     }
 
     /// A region in the owner's words: how much of the picture, and roughly where.
@@ -108,33 +110,104 @@ enum ClaudeTools {
         "required": ["x", "y", "width", "height"],
     ]
 
+    static let longEdges = 128...2048
+    static let longEdgeSchema: JSONValue = [
+        "type": "integer", "minimum": .int(longEdges.lowerBound), "maximum": .int(longEdges.upperBound), "default": 1024,
+        "description": "The picture's long side in pixels",
+    ]
+
+    static func parseLongEdge(_ args: JSONValue) -> Int {
+        Int((args["long_edge"]?.double ?? 1024).clamped(to: Double(longEdges.lowerBound)...Double(longEdges.upperBound)))
+    }
+
     static func render(_ snapshot: @escaping Snapshot) -> MCPTool {
         MCPTool(name: "render", title: "Render the picture",
                 description: "The photo as edited (or as before any edit) as a JPEG, fitted to long_edge pixels. Give a region to see part of it at higher detail; the region is rendered from the full-resolution RAW.",
                 inputSchema: [
                     "type": "object",
                     "properties": [
-                        "long_edge": ["type": "integer", "minimum": 128, "maximum": 2048, "default": 1024,
-                                      "description": "The picture's long side in pixels"],
+                        "long_edge": longEdgeSchema,
                         "region": regionSchema,
                         "before": ["type": "boolean", "default": false, "description": "The photo before any edit, for comparison"],
                     ],
                 ],
                 readOnly: true) { args in
-            let longEdge = Int(min(max(args["long_edge"]?.double ?? 1024, 128), 2048))
+            let longEdge = parseLongEdge(args)
             let region = try parseRegion(args["region"])
             let before = args["before"]?.bool == true
             let s = try await snapshot("\(describe(region)), \(longEdge) px\(before ? ", before the edit" : "")")
-            let settings = before ? s.settings.before : s.settings
-            guard let rendered = await picture(s, settings: settings, region: region, longEdge: longEdge, scopes: false)?.image,
-                  let jpeg = MCPImages.jpeg(rendered, longEdge: longEdge) else {
-                throw MCPToolError("The render didn't finish: the editor may have moved to another photo. Try again.")
-            }
+            let (jpeg, _) = try await encodedPicture(s, settings: before ? s.settings.before : s.settings, region: region,
+                                           longEdge: longEdge, scopes: false, what: "render")
             let what = region.map { String(format: "region x %.2f y %.2f w %.2f h %.2f", $0.minX, $0.minY, $0.width, $0.height) }
                 ?? "whole picture"
             return MCPToolResult([.image(jpeg.data, mimeType: "image/jpeg"),
                                   .text("\(s.name): \(what), \(jpeg.width)×\(jpeg.height) px\(before ? ", before" : "")")])
         }
+    }
+
+    // MARK: preview_changes
+
+    static func previewChanges(_ snapshot: @escaping Snapshot) -> MCPTool {
+        MCPTool(name: "preview_changes", title: "Preview slider changes",
+                description: "The photo as it would look with some sliders moved, as a JPEG like render's, without changing the edit: the owner's photo stays as it is. Each change is a slider name from list_controls and the value to set it to (not an amount to add); a value outside the slider's range is kept to it. Sliders not named keep their values. Set scopes to also get the histogram numbers of the result, as get_scopes gives them.",
+                inputSchema: [
+                    "type": "object",
+                    "properties": [
+                        "changes": [
+                            "type": "array", "minItems": 1,
+                            "items": [
+                                "type": "object",
+                                "properties": ["name": ["type": "string", "description": "A slider's name from list_controls"],
+                                               "value": ["type": "number", "description": "The value to set it to"]],
+                                "required": ["name", "value"],
+                            ],
+                        ],
+                        "long_edge": longEdgeSchema,
+                        "region": regionSchema,
+                        "scopes": ["type": "boolean", "default": false, "description": "Also the result's histogram numbers"],
+                    ],
+                    "required": ["changes"],
+                ],
+                readOnly: true) { args in
+            guard case .array(let items)? = args["changes"], !items.isEmpty else {
+                throw MCPToolError("changes needs at least one {name, value}")
+            }
+            let asked = try items.map { item -> (name: String, value: Double) in
+                guard let name = item["name"]?.string, let value = item["value"]?.double else {
+                    throw MCPToolError("Each change needs a name (from list_controls) and a number value")
+                }
+                return (name, value)
+            }
+            // Checked before asking the owner: a mistake shouldn't put a question over their photo.
+            let resolved = EditControls.resolve(asked)
+            guard resolved.unknown.isEmpty else {
+                throw MCPToolError("Not a slider: \(resolved.unknown.joined(separator: ", ")). Use names from list_controls.")
+            }
+            let longEdge = parseLongEdge(args)
+            let region = try parseRegion(args["region"])
+            let withScopes = args["scopes"]?.bool == true
+            let count = asked.count == 1 ? "1 slider" : "\(asked.count) sliders"
+            let s = try await snapshot("Preview with \(count) moved, \(describe(region).lowercased()), \(longEdge) px")
+            let (settings, changes) = EditControls.apply(resolved.changes, to: s.settings)
+            let (jpeg, histogram) = try await encodedPicture(s, settings: settings, region: region, longEdge: longEdge,
+                                                   scopes: withScopes, what: "preview")
+            let moved = changes.map { c in
+                "\(c.name) \(Self.number(c.from)) → \(Self.number(c.to))" + (c.clamped ? " (asked \(Self.number(c.asked)), kept to its range)" : "")
+            }
+            var content: [MCPToolResult.Content] = [
+                .image(jpeg.data, mimeType: "image/jpeg"),
+                .text("Preview of \(s.name), not applied: \(moved.joined(separator: "; ")). \(jpeg.width)×\(jpeg.height) px."),
+            ]
+            if let histogram {
+                content.append(.text(HistogramSummary.describe(histogram).jsonString))
+            }
+            return MCPToolResult(content)
+        }
+    }
+
+    /// A slider value for a sentence: at most two decimals, no trailing zeros.
+    static func number(_ v: Double) -> String {
+        String(format: "%.2f", abs(v) < 0.005 ? 0 : v).replacingOccurrences(of: #"\.?0+$"#, with: "", options: .regularExpression)
     }
 
     // MARK: get_scopes
@@ -154,6 +227,17 @@ enum ClaudeTools {
     }
 
     // MARK: Rendering
+
+    /// `picture` as a JPEG fitted to `longEdge`, with its histogram if `scopes`; `what` names it
+    /// in the error when it doesn't finish.
+    static func encodedPicture(_ s: MacEditorModel.ToolSnapshot, settings: EditSettings, region: CGRect?, longEdge: Int, scopes: Bool,
+                     what: String) async throws -> (jpeg: (data: Data, width: Int, height: Int), histogram: Scopes.Histogram?) {
+        guard let rendered = await picture(s, settings: settings, region: region, longEdge: longEdge, scopes: scopes),
+              let jpeg = MCPImages.jpeg(rendered.image, longEdge: longEdge) else {
+            throw MCPToolError("The \(what) didn't finish: the editor may have moved to another photo. Try again.")
+        }
+        return (jpeg, rendered.histogram)
+    }
 
     /// `settings` on the photo, all of it or `region`, at about `longEdge`: a whole picture no
     /// larger than the preview from the preview decode (no file read, nothing the editor holds

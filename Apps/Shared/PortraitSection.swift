@@ -8,11 +8,11 @@ enum PortraitSection: String, CaseIterable, Identifiable {
     case person = "Person", skin = "Skin", face = "Face", eyes = "Eyes", mouth = "Mouth", hair = "Hair"
     var id: String { rawValue }
 
-    /// One of a section's sliders: a layer's (`title` in place of its own name: Skin's
-    /// Highlights is Shine), or a Face Enhance amount.
+    /// One of a section's sliders: a layer's, or a Face Enhance amount (`title` in place of its
+    /// own name: Skin's Highlights is Shine, Hair's Definition and Color under their heading).
     enum Slider: Hashable {
         case layer(MaskRegion, MaskSlider, title: String? = nil)
-        case face(String, WritableKeyPath<EditSettings, Double>)
+        case face(PortraitControl, title: String? = nil)
     }
 
     var sliders: [Slider] {
@@ -21,12 +21,10 @@ enum PortraitSection: String, CaseIterable, Identifiable {
         case .skin:
             return [.layer(.skin, .highlights, title: "Shine")]
                 + [MaskSlider.uniformity, .temperature, .tint, .saturation].map { .layer(.skin, $0) }
-        case .face: return [.face("Smooth Skin", \.faceSkin), .face("Blemishes", \.faceBlemishes)]
-        case .eyes:
-            return [.face("Brow Shadow", \.faceBrowShadow), .face("Under Eyes", \.faceUnderEyes),
-                    .face("Eye Whites", \.faceEyeWhites), .face("Iris", \.faceIris)]
-        case .mouth: return [.face("Lips", \.faceLips), .face("Teeth", \.faceTeeth)]
-        case .hair: return [.face("Definition", \.faceHairDefinition), .face("Color", \.faceHairColor)]
+        case .face: return [.face(.faceSkin), .face(.faceBlemishes)]
+        case .eyes: return [.face(.faceBrowShadow), .face(.faceUnderEyes), .face(.faceEyeWhites), .face(.faceIris)]
+        case .mouth: return [.face(.faceLips), .face(.faceTeeth)]
+        case .hair: return [.face(.faceHairDefinition, title: "Definition"), .face(.faceHairColor, title: "Color")]
         }
     }
 
@@ -49,12 +47,15 @@ enum PortraitSection: String, CaseIterable, Identifiable {
 }
 
 extension PortraitSection.Slider {
+    /// A Face Enhance slider's title: its own in the section, or its whole name.
+    static func title(_ control: PortraitControl, _ title: String?) -> String { title ?? control.faceTitle ?? control.rawValue }
+
     /// The control it is (docs/PER-PERSON-PLAN.md): what a person's own value is kept under. Nil
     /// for People's Lens Blur from older edits, All's alone.
     var control: PortraitControl? {
         switch self {
         case let .layer(region, slider, _): return PortraitControl(region, slider)
-        case let .face(_, path): return PortraitControl.allCases.first { $0.face == path }
+        case let .face(control, _): return control
         }
     }
 }
@@ -66,7 +67,7 @@ extension PortraitSection.Slider {
         guard let control else {
             switch self {
             case let .layer(region, slider, _): return (settings[region][dynamicMember: slider.keyPath], 0)
-            case let .face(_, path): return (settings[dynamicMember: path], 0)
+            case let .face(control, _): return (settings.portrait(control, person: nil), 0)
             }
         }
         return (settings.portrait(control, person: person), person == nil ? 0 : settings.wrappedValue.allValue(control))

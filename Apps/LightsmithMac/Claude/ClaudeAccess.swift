@@ -28,7 +28,7 @@ final class ClaudeAccess: ObservableObject {
     }
 
     /// One read by Claude, for the log.
-    struct Entry: Codable, Identifiable, Equatable, Sendable {
+    struct Entry: Codable, Identifiable, Sendable {
         enum Outcome: String, Codable, Sendable { case shared, refused, unanswered }
         var id = UUID()
         let date: Date
@@ -102,7 +102,7 @@ final class ClaudeAccess: ObservableObject {
     }
 
     /// What the editor's badge says for a photo; nil, no badge. Every badge rule is here.
-    enum Badge: Equatable {
+    enum Badge {
         case viewed(Entry), canSee, cannotSee, asked
     }
 
@@ -177,16 +177,19 @@ final class ClaudeAccess: ObservableObject {
         objectWillChange.send()
         savedLog = []
         flash = nil
+        cancelSave()
+        UserDefaults.standard.removeObject(forKey: Self.logKey)
+    }
+
+    private func cancelSave() {
         saveTask?.cancel()
         saveTask = nil
-        UserDefaults.standard.removeObject(forKey: Self.logKey)
     }
 
     /// Writes the log now, if a read is waiting to be written.
     private func saveLog() {
         guard saveTask != nil, let savedLog else { return }
-        saveTask?.cancel()
-        saveTask = nil
+        cancelSave()
         if let data = try? JSONEncoder().encode(savedLog) { UserDefaults.standard.set(data, forKey: Self.logKey) }
     }
 
@@ -214,7 +217,9 @@ final class ClaudeAccess: ObservableObject {
         }
         let entry = Entry(date: .now, key: key, photo: photo, what: what, outcome: outcome)
         lastRead[key] = entry
+        // Read in (if it wasn't yet), then taken out to insert without copying it.
         var log = self.log
+        savedLog = nil
         log.insert(entry, at: 0)
         if log.count > Self.logLimit { log.removeLast(log.count - Self.logLimit) }
         objectWillChange.send()

@@ -50,14 +50,20 @@ extension CopiedEdit {
             if s.colorGrading != ColorGrading() { parts.append("Color Grading") }
             if s.colorStudio != ColorStudio() { parts.append("Color Editor") }
         case .faces:
-            add("Smooth Skin", \.faceSkin)
-            add("Blemishes", \.faceBlemishes)
-            pair("Eyes", ("Eye Whites", \.faceEyeWhites), ("Iris", \.faceIris))
-            add("Teeth", \.faceTeeth)
-            add("Lips", \.faceLips)
-            pair("Hair", ("Hair Definition", \.faceHairDefinition), ("Hair Color", \.faceHairColor))
-            add("Brow Shadow", \.faceBrowShadow)
-            add("Under Eyes", \.faceUnderEyes)
+            // By Face Enhance's own names (`PortraitControl.faceSlider`).
+            func addFace(_ c: PortraitControl) { if let f = c.faceSlider { add(f.title, f.field) } }
+            func pairFaces(_ name: String, _ first: PortraitControl, _ second: PortraitControl) {
+                guard let f = first.faceSlider, let g = second.faceSlider else { return }
+                pair(name, (f.title, f.field), (g.title, g.field))
+            }
+            addFace(.faceSkin)
+            addFace(.faceBlemishes)
+            pairFaces("Eyes", .faceEyeWhites, .faceIris)
+            addFace(.faceTeeth)
+            addFace(.faceLips)
+            pairFaces("Hair", .faceHairDefinition, .faceHairColor)
+            addFace(.faceBrowShadow)
+            addFace(.faceUnderEyes)
             return (parts + layerParts(group)).joined(separator: " · ").nonEmpty ?? "nothing to paste"
         case .regions:
             let plain = Set(MaskRegion.found.compactMap { s.layerIndex($0) })

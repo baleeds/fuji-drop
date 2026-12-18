@@ -62,7 +62,7 @@ Claude Desktop ─ stdio → lightsmith-mcp ─ HTTP ──┴→ 127.0.0.1:4781
 | `Apps/LightsmithMCP/main.swift` | The helper: reads stdin, relays, writes stdout |
 | `Tests/…/MCPServerTests.swift` | Protocol, HTTP, gateway and helper tests |
 
-## The tools (step 1, read-only)
+## The tools (read-only: steps 1 and 2)
 
 | Tool | Gives |
 | --- | --- |
@@ -70,6 +70,7 @@ Claude Desktop ─ stdio → lightsmith-mcp ─ HTTP ──┴→ 127.0.0.1:4781
 | `list_controls` | Each whole-frame slider: value, start (Reset's value), range, unit and what it does; by section (paste's groups: Light, Color, Look, Detail, Geometry, Faces; Face Enhance's sliders from `PortraitControl.faceControls`), or changed only |
 | `render` | A JPEG fitted to `long_edge` (128–2048), the whole picture or a `region` (0–1, top-left origin), the edit or `before` |
 | `get_scopes` | Histogram numbers for the whole picture or a region: per channel mean, percentiles, clipping; luma in 16 bins |
+| `preview_changes` | The picture (whole or a region, as `render`) with sliders set to values Claude picks, by name from `list_controls`, each kept to its range; optionally the result's histogram numbers. The edit isn't touched, and the text says each slider's from → to |
 
 **Rendering.** A whole picture no larger than the preview comes from the preview decode, which
 the editor already holds, so the RAW isn't read again. A region, or anything larger, is rendered
@@ -134,7 +135,10 @@ off when Lightsmith quits, photos marked never to share, and the token in the Ke
 
 ## Next steps
 
-1. **Preview:** `preview_changes`, which renders a set of slider values without applying them.
+1. **Done: Preview.** `preview_changes` renders a set of slider values without applying them
+   (`EditControls.apply`: each control has a setter beside its getter; unknown names are refused
+   before the owner is asked, values kept to the slider's range). Asked through the same gate as
+   the other tools, logged as "Preview with N sliders moved".
 2. **Propose:** `propose_plan`, which shows the values in the editor with Apply and Dismiss.
 3. **Apply:** `apply_changes`, which applies them as one undo step on the kit's `EditHistory`,
    marked as Claude's.

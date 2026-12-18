@@ -997,7 +997,11 @@ final class MacEditorModel: ObservableObject {
     }
 
     @Published private(set) var masks = MasksState.unknown {
-        didSet { if masks.masks != nil { measureSplitIfMissing() } }
+        didSet {
+            // A preview made with other masks (or none) isn't this edit's picture any more.
+            lastExact = nil
+            if masks.masks != nil { measureSplitIfMissing() }
+        }
     }
     /// The Masks tool's selected item (a layer's id; docs/MASKS-PLAN.md M3); nil: the first.
     @Published var selectedMask: UUID? {
@@ -1130,8 +1134,6 @@ final class MacEditorModel: ObservableObject {
     private struct LastExact {
         let image: CGImage
         let settings: EditSettings
-        /// Whether the masks were in it: masks found after it make it out of date.
-        let hadMasks: Bool
         /// The whole picture's histogram, when the scopes measured all of it at 1:1.
         let histogram: Scopes.Histogram?
     }
@@ -1171,7 +1173,7 @@ final class MacEditorModel: ObservableObject {
 
     var toolSnapshot: ToolSnapshot? {
         guard phase == .ready, let engine, let photo else { return nil }
-        let shown = lastExact.flatMap { $0.settings == settings && $0.hadMasks == (masks.masks != nil) ? $0 : nil }
+        let shown = lastExact.flatMap { $0.settings == settings ? $0 : nil }
         return ToolSnapshot(key: photo.key, name: name, variantName: variantName, settings: settings, start: fresh, engine: engine,
                             analysis: analysis, masks: masks.masks, masksFinding: masks.isFinding && settings.needsMasks,
                             hasPeople: photoHasPeople, readOnly: readOnly, previewLongEdge: previewLongEdge,
@@ -2615,8 +2617,7 @@ final class MacEditorModel: ObservableObject {
         if request.scopes, !sharper { scopes.set(vector: result.vectorTrace, waveform: result.waveformTrace, histogram: result.histogram) }
         if request.quality == .exact, request.settings == settings, showsEditAsIs, !request.sharpeningMap {
             let whole = request.scopes && request.scopeRegion == PhotoEngine.wholePicture && request.scopeZoom == 1
-            lastExact = LastExact(image: result.image, settings: settings, hadMasks: request.masks != nil,
-                                  histogram: whole ? result.histogram : nil)
+            lastExact = LastExact(image: result.image, settings: settings, histogram: whole ? result.histogram : nil)
             prepareFullSize()
         }
         if detailWaiting, Self.analysisFits(result.analysis, settings) {

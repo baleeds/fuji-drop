@@ -37,43 +37,32 @@ public enum PortraitControl: String, CaseIterable, Codable, Sendable, Hashable {
         self = c
     }
 
-    /// A Face Enhance amount: its field.
-    public var face: WritableKeyPath<EditSettings, Double>? {
+    /// A Face Enhance amount: its field, and its whole name (as paste, Claude's tools and the
+    /// editors give it; the editors shorten Hair's two under their heading). The one list of them.
+    public var faceSlider: (field: WritableKeyPath<EditSettings, Double>, title: String)? {
         switch self {
-        case .faceSkin: return \.faceSkin
-        case .faceBlemishes: return \.faceBlemishes
-        case .faceBrowShadow: return \.faceBrowShadow
-        case .faceUnderEyes: return \.faceUnderEyes
-        case .faceEyeWhites: return \.faceEyeWhites
-        case .faceIris: return \.faceIris
-        case .faceLips: return \.faceLips
-        case .faceTeeth: return \.faceTeeth
-        case .faceHairDefinition: return \.faceHairDefinition
-        case .faceHairColor: return \.faceHairColor
+        case .faceSkin: return (\.faceSkin, "Smooth Skin")
+        case .faceBlemishes: return (\.faceBlemishes, "Blemishes")
+        case .faceBrowShadow: return (\.faceBrowShadow, "Brow Shadow")
+        case .faceUnderEyes: return (\.faceUnderEyes, "Under Eyes")
+        case .faceEyeWhites: return (\.faceEyeWhites, "Eye Whites")
+        case .faceIris: return (\.faceIris, "Iris")
+        case .faceLips: return (\.faceLips, "Lips")
+        case .faceTeeth: return (\.faceTeeth, "Teeth")
+        case .faceHairDefinition: return (\.faceHairDefinition, "Hair Definition")
+        case .faceHairColor: return (\.faceHairColor, "Hair Color")
         default: return nil
         }
     }
+
+    /// A Face Enhance amount's field.
+    public var face: WritableKeyPath<EditSettings, Double>? { faceSlider?.field }
+
+    /// A Face Enhance amount's whole name.
+    public var faceTitle: String? { faceSlider?.title }
 
     /// Face Enhance's controls.
     public static let faceControls = allCases.filter { $0.face != nil }
-
-    /// A Face Enhance control's whole name, as paste and Claude's tools give it (the editors
-    /// shorten Hair's two under their heading).
-    public var faceTitle: String? {
-        switch self {
-        case .faceSkin: return "Smooth Skin"
-        case .faceBlemishes: return "Blemishes"
-        case .faceBrowShadow: return "Brow Shadow"
-        case .faceUnderEyes: return "Under Eyes"
-        case .faceEyeWhites: return "Eye Whites"
-        case .faceIris: return "Iris"
-        case .faceLips: return "Lips"
-        case .faceTeeth: return "Teeth"
-        case .faceHairDefinition: return "Hair Definition"
-        case .faceHairColor: return "Hair Color"
-        default: return nil
-        }
-    }
 
     /// Its value's range: Face Enhance 0…1; a layer slider's on its region.
     public var range: ClosedRange<Double> {

@@ -179,6 +179,32 @@ final class MCPServerTests: XCTestCase {
         XCTAssertTrue(EditControls.all.allSatisfy { !$0.help.isEmpty }, "every control says what it does")
     }
 
+    func testApplyingChanges() {
+        var start = EditSettings()
+        start.exposure = 0.2
+        let resolved = EditControls.resolve([("exposure", 0.5), ("Highlights", 500), ("Smooth Skin", 0.3)])
+        XCTAssertEqual(resolved.unknown, [])
+        let (s, changes) = EditControls.apply(resolved.changes, to: start)
+        XCTAssertEqual(s.exposure, 0.5)
+        XCTAssertEqual(s.highlights, SliderRange.standard.upperBound, "kept to its range")
+        XCTAssertEqual(s.faceSkin, 0.3)
+        XCTAssertEqual(changes.map(\.name), ["Exposure", "Highlights", "Smooth Skin"], "the slider's own name")
+        XCTAssertEqual(changes[0].from, 0.2)
+        XCTAssertTrue(changes[1].clamped)
+        XCTAssertFalse(changes[0].clamped)
+        // Read back through the same controls.
+        XCTAssertEqual(EditControls.named("Exposure")?.get(s), 0.5)
+
+        XCTAssertEqual(EditControls.resolve([("Exposure", 1), ("Sparkle", 1)]).unknown, ["Sparkle"])
+        // Every control sets what it reads.
+        for c in EditControls.all {
+            var e = EditSettings()
+            let v = c.range.lowerBound + (c.range.upperBound - c.range.lowerBound) * 0.3
+            c.set(&e, v)
+            XCTAssertEqual(c.get(e), v, accuracy: 1e-9, c.name)
+        }
+    }
+
     func testHistogramSummary() {
         var h = Scopes.Histogram.empty
         h.luma[0] = 10          // clipped black

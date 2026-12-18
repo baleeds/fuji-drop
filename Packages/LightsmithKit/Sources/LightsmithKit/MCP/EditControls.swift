@@ -14,15 +14,26 @@ public struct EditControl: Sendable {
     public let unit: String?
     public let help: String
     public let get: @Sendable (EditSettings) -> Double
+    /// Sets it on an edit, as the panel's slider does (the value already in range).
+    public let set: @Sendable (inout EditSettings, Double) -> Void
 
     public init(_ name: String, _ section: EditSettings.Group, range: ClosedRange<Double> = SliderRange.standard, unit: String? = nil,
-                _ help: String, get: @escaping @Sendable (EditSettings) -> Double) {
+                _ help: String, get: @escaping @Sendable (EditSettings) -> Double,
+                set: @escaping @Sendable (inout EditSettings, Double) -> Void) {
         self.name = name
         self.section = section
         self.range = range
         self.unit = unit
         self.help = help
         self.get = get
+        self.set = set
+    }
+
+    /// One field of the edit.
+    public init(_ name: String, _ section: EditSettings.Group, range: ClosedRange<Double> = SliderRange.standard, unit: String? = nil,
+                _ help: String, field: WritableKeyPath<EditSettings, Double>) {
+        nonisolated(unsafe) let field = field
+        self.init(name, section, range: range, unit: unit, help, get: { $0[keyPath: field] }, set: { $0[keyPath: field] = $1 })
     }
 }
 
@@ -31,45 +42,46 @@ public enum EditControls {
 
     private static let wholeFrame: [EditControl] = [
         EditControl("Exposure", .light, range: SliderRange.exposure, unit: "EV",
-                    "Brightness in stops, on the light before the film stock", get: { $0.exposure }),
-        EditControl("Contrast", .light, "The stock's curve steeper or flatter about mid-grey", get: { $0.contrast }),
-        EditControl("Highlights", .light, "The bright end pulled down (negative) or lifted, keeping its texture", get: { $0.highlights }),
-        EditControl("Shadows", .light, "The dark end lifted (positive) or deepened, keeping its texture", get: { $0.shadows }),
-        EditControl("Whites", .light, "Where white sits: brighter (positive) or held lower", get: { $0.whites }),
-        EditControl("Blacks", .light, "Where black sits: deeper (negative) or lifted", get: { $0.blacks }),
-        EditControl("Dehaze", .light, "Haze removed (positive) or added", get: { $0.dehaze }),
-        EditControl("Vibrance", .colour, "Muted colours made more colourful, strong ones and skin less so", get: { $0.vibrance }),
+                    "Brightness in stops, on the light before the film stock", field: \.exposure),
+        EditControl("Contrast", .light, "The stock's curve steeper or flatter about mid-grey", field: \.contrast),
+        EditControl("Highlights", .light, "The bright end pulled down (negative) or lifted, keeping its texture", field: \.highlights),
+        EditControl("Shadows", .light, "The dark end lifted (positive) or deepened, keeping its texture", field: \.shadows),
+        EditControl("Whites", .light, "Where white sits: brighter (positive) or held lower", field: \.whites),
+        EditControl("Blacks", .light, "Where black sits: deeper (negative) or lifted", field: \.blacks),
+        EditControl("Dehaze", .light, "Haze removed (positive) or added", field: \.dehaze),
+        EditControl("Vibrance", .colour, "Muted colours made more colourful, strong ones and skin less so", field: \.vibrance),
         EditControl("Saturation", .colour, "Every colour more or less colourful by the same proportion, brightness kept",
-                    get: { $0.saturation }),
+                    field: \.saturation),
         EditControl("Density", .colour,
                     "Resolve's Color Density: rich colours made deeper and darker, as film dyes are (below 0, lighter and paler); greys untouched",
-                    get: { $0.colorStudio.density }),
+                    field: \.colorStudio.density),
         EditControl("Soften", .colour, range: SliderRange.unit, "The most saturated colours eased in before the stock",
-                    get: { $0.soften }),
+                    field: \.soften),
         EditControl("Stock Intensity", .look, range: SliderRange.unit, "The film stock mixed with Neutral: 1 is all stock, 0 none",
-                    get: { s in StockChoice(s).intensity.map { s[keyPath: $0] } ?? s.stockAmount }),
-        EditControl("Halation", .look, range: SliderRange.unit, "Red glow round bright highlights, as film's", get: { $0.halation }),
-        EditControl("Vignette", .look, "Corners darker (negative) or lighter", get: { $0.vignette }),
-        EditControl("Grain", .look, range: SliderRange.unit, "Film grain amount", get: { $0.grain }),
-        EditControl("Grain Size", .look, range: SliderRange.unit, "Film grain size", get: { $0.grainSize }),
-        EditControl("Texture", .detail, "Fine detail (leaves, fabric, bark) brought out (positive) or softened", get: { $0.texture }),
-        EditControl("Clarity", .detail, "Local contrast: structure brought out (positive) or softened", get: { $0.clarity }),
-        EditControl("Sharpening", .detail, "Edges at about a pixel: crisper (positive) or softer", get: { $0.sharpening }),
-        EditControl("Lens Blur", .detail, range: SliderRange.unit, "The background blurred by its measured depth", get: { $0.lensBlur }),
+                    get: { s in s[keyPath: StockChoice(s).intensity ?? \.stockAmount] },
+                    set: { s, v in s[keyPath: StockChoice(s).intensity ?? \.stockAmount] = v }),
+        EditControl("Halation", .look, range: SliderRange.unit, "Red glow round bright highlights, as film's", field: \.halation),
+        EditControl("Vignette", .look, "Corners darker (negative) or lighter", field: \.vignette),
+        EditControl("Grain", .look, range: SliderRange.unit, "Film grain amount", field: \.grain),
+        EditControl("Grain Size", .look, range: SliderRange.unit, "Film grain size", field: \.grainSize),
+        EditControl("Texture", .detail, "Fine detail (leaves, fabric, bark) brought out (positive) or softened", field: \.texture),
+        EditControl("Clarity", .detail, "Local contrast: structure brought out (positive) or softened", field: \.clarity),
+        EditControl("Sharpening", .detail, "Edges at about a pixel: crisper (positive) or softer", field: \.sharpening),
+        EditControl("Lens Blur", .detail, range: SliderRange.unit, "The background blurred by its measured depth", field: \.lensBlur),
         EditControl("Straighten", .geometry, range: SliderRange.straighten, unit: "°", "Rotation to level the horizon",
-                    get: { $0.shownStraighten }),
+                    field: \.shownStraighten),
         EditControl("Vertical", .geometry, range: SliderRange.upright, unit: "°", "Converging verticals corrected",
-                    get: { $0.shownVertical }),
+                    field: \.shownVertical),
         EditControl("Horizontal", .geometry, range: SliderRange.upright, unit: "°", "Converging horizontals corrected",
-                    get: { $0.shownHorizontal }),
+                    field: \.shownHorizontal),
     ]
 
     /// Face Enhance's, from the list the renderer, paste and both editors share
     /// (`PortraitControl.faceControls`): a new one is here as soon as it's there.
-    private static let faces: [EditControl] = PortraitControl.faceControls.compactMap { c in
-        guard let path = c.face, let title = c.faceTitle else { return nil }
-        nonisolated(unsafe) let field = path
-        return EditControl(title, .faces, range: c.range, faceHelp[c] ?? "", get: { $0[keyPath: field] })
+    /// All's value (every face's), read and set as the editors' Portrait sliders do it.
+    private static let faces: [EditControl] = PortraitControl.faceControls.map { c in
+        EditControl(c.faceTitle ?? c.rawValue, .faces, range: c.range, faceHelp[c] ?? "",
+                    get: { $0.allValue(c) }, set: { $0.setValue(c, $1) })
     }
 
     private static let faceHelp: [PortraitControl: String] = [
@@ -89,20 +101,58 @@ public enum EditControls {
     /// `section` narrows it to one section, by its title or id (case ignored); `changedOnly` to those moved off `start`.
     public static func describe(_ settings: EditSettings, start: EditSettings, section: String? = nil,
                                 changedOnly: Bool = false) -> JSONValue {
-        let wanted = all.filter { c in
-            (section.map { asked in [c.section.title, c.section.rawValue].contains { $0.caseInsensitiveCompare(asked) == .orderedSame } } ?? true)
-                && (!changedOnly || abs(c.get(settings) - c.get(start)) > 0.001)
-        }
-        return .array(wanted.map { c in
+        let rows = all.lazy
+            .filter { c in section.map { asked in [c.section.title, c.section.rawValue].contains { $0.caseInsensitiveCompare(asked) == .orderedSame } } ?? true }
+            .map { c in (c, value: c.get(settings), start: c.get(start)) }
+            .filter { !changedOnly || abs($0.value - $0.start) > 0.001 }
+        return .array(rows.map { c, value, start in
             var o: [String: JSONValue] = [
                 "name": .string(c.name), "section": .string(c.section.title),
-                "value": .rounded(c.get(settings)), "start": .rounded(c.get(start)),
+                "value": .rounded(value), "start": .rounded(start),
                 "min": .rounded(c.range.lowerBound), "max": .rounded(c.range.upperBound),
                 "help": .string(c.help),
             ]
             if let unit = c.unit { o["unit"] = .string(unit) }
             return .object(o)
         })
+    }
+
+    /// The control called `name` (case ignored).
+    public static func named(_ name: String) -> EditControl? {
+        all.first { $0.name.caseInsensitiveCompare(name) == .orderedSame }
+    }
+
+    /// One slider moved by `apply`: from, to (in its range), and what was asked if that wasn't.
+    public struct Change: Sendable, Equatable {
+        public let name: String
+        public let from: Double
+        public let to: Double
+        public let asked: Double
+        public var clamped: Bool { abs(asked - to) > 1e-9 }
+    }
+
+    /// Each `(name, value)`'s control, in order, and the names that aren't one: looked up once,
+    /// before anything is set (or the owner asked).
+    public static func resolve(_ asked: [(name: String, value: Double)])
+        -> (changes: [(control: EditControl, value: Double)], unknown: [String]) {
+        var changes: [(control: EditControl, value: Double)] = [], unknown: [String] = []
+        for (name, value) in asked {
+            if let c = named(name) { changes.append((c, value)) } else { unknown.append(name) }
+        }
+        return (changes, unknown)
+    }
+
+    /// `settings` with each control set as the panel's slider would, in order, each value
+    /// brought into its slider's range.
+    public static func apply(_ changes: [(control: EditControl, value: Double)], to settings: EditSettings)
+        -> (settings: EditSettings, changes: [Change]) {
+        var s = settings
+        let made = changes.map { c, asked in
+            let from = c.get(s), to = asked.clamped(to: c.range)
+            c.set(&s, to)
+            return Change(name: c.name, from: from, to: to, asked: asked)
+        }
+        return (s, made)
     }
 
     /// The sections' titles, in the order the controls come.
