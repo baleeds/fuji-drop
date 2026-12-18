@@ -67,7 +67,7 @@ Claude Desktop ─ stdio → lightsmith-mcp ─ HTTP ──┴→ 127.0.0.1:4781
 | Tool | Gives |
 | --- | --- |
 | `get_photo` | Name, finished size, stock, white balance, crop, masks, people, and the sliders moved from where this photo starts |
-| `list_controls` | Each whole-frame slider: value, start (Reset's value), range, unit and what it does; by section, or changed only |
+| `list_controls` | Each whole-frame slider: value, start (Reset's value), range, unit and what it does; by section (paste's groups: Light, Color, Look, Detail, Geometry, Faces; Face Enhance's sliders from `PortraitControl.faceControls`), or changed only |
 | `render` | A JPEG fitted to `long_edge` (128–2048), the whole picture or a `region` (0–1, top-left origin), the edit or `before` |
 | `get_scopes` | Histogram numbers for the whole picture or a region: per channel mean, percentiles, clipping; luma in 16 bins |
 

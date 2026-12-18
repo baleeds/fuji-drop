@@ -57,6 +57,24 @@ public enum PortraitControl: String, CaseIterable, Codable, Sendable, Hashable {
     /// Face Enhance's controls.
     public static let faceControls = allCases.filter { $0.face != nil }
 
+    /// A Face Enhance control's whole name, as paste and Claude's tools give it (the editors
+    /// shorten Hair's two under their heading).
+    public var faceTitle: String? {
+        switch self {
+        case .faceSkin: return "Smooth Skin"
+        case .faceBlemishes: return "Blemishes"
+        case .faceBrowShadow: return "Brow Shadow"
+        case .faceUnderEyes: return "Under Eyes"
+        case .faceEyeWhites: return "Eye Whites"
+        case .faceIris: return "Iris"
+        case .faceLips: return "Lips"
+        case .faceTeeth: return "Teeth"
+        case .faceHairDefinition: return "Hair Definition"
+        case .faceHairColor: return "Hair Color"
+        default: return nil
+        }
+    }
+
     /// Its value's range: Face Enhance 0…1; a layer slider's on its region.
     public var range: ClosedRange<Double> {
         layer.map { $0.slider.range(in: $0.region) } ?? SliderRange.unit

@@ -172,6 +172,11 @@ final class MCPServerTests: XCTestCase {
         XCTAssertEqual(colour.map { $0["name"] }, ["Vibrance", "Saturation", "Density", "Soften"])
         XCTAssertEqual(colour[3]["start"], .number(0.2))
         XCTAssertEqual(Set(EditControls.all.map(\.name)).count, EditControls.all.count, "names are unique")
+        // Paste's groups, by their titles; Face Enhance's sliders from the shared list.
+        XCTAssertEqual(EditControls.sections, ["Light", "Color", "Look", "Detail", "Geometry", "Faces"])
+        XCTAssertEqual(colour.first?["section"], "Color")
+        XCTAssertEqual(EditControls.all.filter { $0.section == .faces }.count, PortraitControl.faceControls.count)
+        XCTAssertTrue(EditControls.all.allSatisfy { !$0.help.isEmpty }, "every control says what it does")
     }
 
     func testHistogramSummary() {

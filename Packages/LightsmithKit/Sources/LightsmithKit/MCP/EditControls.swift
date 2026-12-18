@@ -4,17 +4,18 @@ import ImageIO
 import UniformTypeIdentifiers
 
 /// The editor's whole-frame sliders as Claude sees them (the Mac's MCP tools): a name as the
-/// panel shows it, its section, range and unit, what it does, and how to read it from an edit.
+/// panel shows it, its section (the group paste and presets use, `EditSettings.Group`), range and
+/// unit, what it does, and how to read it from an edit.
 /// Masks, ranges, curves and per-person values aren't here: they need more than a number.
 public struct EditControl: Sendable {
     public let name: String
-    public let section: String
+    public let section: EditSettings.Group
     public let range: ClosedRange<Double>
     public let unit: String?
     public let help: String
     public let get: @Sendable (EditSettings) -> Double
 
-    public init(_ name: String, _ section: String, range: ClosedRange<Double> = SliderRange.standard, unit: String? = nil,
+    public init(_ name: String, _ section: EditSettings.Group, range: ClosedRange<Double> = SliderRange.standard, unit: String? = nil,
                 _ help: String, get: @escaping @Sendable (EditSettings) -> Double) {
         self.name = name
         self.section = section
@@ -26,64 +27,75 @@ public struct EditControl: Sendable {
 }
 
 public enum EditControls {
-    public static let all: [EditControl] = [
-        EditControl("Exposure", "Light", range: SliderRange.exposure, unit: "EV",
+    public static let all: [EditControl] = wholeFrame + faces
+
+    private static let wholeFrame: [EditControl] = [
+        EditControl("Exposure", .light, range: SliderRange.exposure, unit: "EV",
                     "Brightness in stops, on the light before the film stock", get: { $0.exposure }),
-        EditControl("Contrast", "Light", "The stock's curve steeper or flatter about mid-grey", get: { $0.contrast }),
-        EditControl("Highlights", "Light", "The bright end pulled down (negative) or lifted, keeping its texture", get: { $0.highlights }),
-        EditControl("Shadows", "Light", "The dark end lifted (positive) or deepened, keeping its texture", get: { $0.shadows }),
-        EditControl("Whites", "Light", "Where white sits: brighter (positive) or held lower", get: { $0.whites }),
-        EditControl("Blacks", "Light", "Where black sits: deeper (negative) or lifted", get: { $0.blacks }),
-        EditControl("Dehaze", "Light", "Haze removed (positive) or added", get: { $0.dehaze }),
-        EditControl("Vibrance", "Colour", "Muted colours made more colourful, strong ones and skin less so", get: { $0.vibrance }),
-        EditControl("Saturation", "Colour", "Every colour more or less colourful by the same proportion, brightness kept",
+        EditControl("Contrast", .light, "The stock's curve steeper or flatter about mid-grey", get: { $0.contrast }),
+        EditControl("Highlights", .light, "The bright end pulled down (negative) or lifted, keeping its texture", get: { $0.highlights }),
+        EditControl("Shadows", .light, "The dark end lifted (positive) or deepened, keeping its texture", get: { $0.shadows }),
+        EditControl("Whites", .light, "Where white sits: brighter (positive) or held lower", get: { $0.whites }),
+        EditControl("Blacks", .light, "Where black sits: deeper (negative) or lifted", get: { $0.blacks }),
+        EditControl("Dehaze", .light, "Haze removed (positive) or added", get: { $0.dehaze }),
+        EditControl("Vibrance", .colour, "Muted colours made more colourful, strong ones and skin less so", get: { $0.vibrance }),
+        EditControl("Saturation", .colour, "Every colour more or less colourful by the same proportion, brightness kept",
                     get: { $0.saturation }),
-        EditControl("Density", "Colour",
+        EditControl("Density", .colour,
                     "Resolve's Color Density: rich colours made deeper and darker, as film dyes are (below 0, lighter and paler); greys untouched",
                     get: { $0.colorStudio.density }),
-        EditControl("Soften", "Colour", range: SliderRange.unit, "The most saturated colours eased in before the stock",
+        EditControl("Soften", .colour, range: SliderRange.unit, "The most saturated colours eased in before the stock",
                     get: { $0.soften }),
-        EditControl("Stock Intensity", "Film", range: SliderRange.unit, "The film stock mixed with Neutral: 1 is all stock, 0 none",
+        EditControl("Stock Intensity", .look, range: SliderRange.unit, "The film stock mixed with Neutral: 1 is all stock, 0 none",
                     get: { s in StockChoice(s).intensity.map { s[keyPath: $0] } ?? s.stockAmount }),
-        EditControl("Halation", "Effects", range: SliderRange.unit, "Red glow round bright highlights, as film's", get: { $0.halation }),
-        EditControl("Vignette", "Effects", "Corners darker (negative) or lighter", get: { $0.vignette }),
-        EditControl("Grain", "Effects", range: SliderRange.unit, "Film grain amount", get: { $0.grain }),
-        EditControl("Grain Size", "Effects", range: SliderRange.unit, "Film grain size", get: { $0.grainSize }),
-        EditControl("Texture", "Detail", "Fine detail (leaves, fabric, bark) brought out (positive) or softened", get: { $0.texture }),
-        EditControl("Clarity", "Detail", "Local contrast: structure brought out (positive) or softened", get: { $0.clarity }),
-        EditControl("Sharpening", "Detail", "Edges at about a pixel: crisper (positive) or softer", get: { $0.sharpening }),
-        EditControl("Lens Blur", "Detail", range: SliderRange.unit, "The background blurred by its measured depth", get: { $0.lensBlur }),
-        EditControl("Straighten", "Geometry", range: SliderRange.straighten, unit: "°", "Rotation to level the horizon",
+        EditControl("Halation", .look, range: SliderRange.unit, "Red glow round bright highlights, as film's", get: { $0.halation }),
+        EditControl("Vignette", .look, "Corners darker (negative) or lighter", get: { $0.vignette }),
+        EditControl("Grain", .look, range: SliderRange.unit, "Film grain amount", get: { $0.grain }),
+        EditControl("Grain Size", .look, range: SliderRange.unit, "Film grain size", get: { $0.grainSize }),
+        EditControl("Texture", .detail, "Fine detail (leaves, fabric, bark) brought out (positive) or softened", get: { $0.texture }),
+        EditControl("Clarity", .detail, "Local contrast: structure brought out (positive) or softened", get: { $0.clarity }),
+        EditControl("Sharpening", .detail, "Edges at about a pixel: crisper (positive) or softer", get: { $0.sharpening }),
+        EditControl("Lens Blur", .detail, range: SliderRange.unit, "The background blurred by its measured depth", get: { $0.lensBlur }),
+        EditControl("Straighten", .geometry, range: SliderRange.straighten, unit: "°", "Rotation to level the horizon",
                     get: { $0.shownStraighten }),
-        EditControl("Vertical", "Geometry", range: SliderRange.upright, unit: "°", "Converging verticals corrected",
+        EditControl("Vertical", .geometry, range: SliderRange.upright, unit: "°", "Converging verticals corrected",
                     get: { $0.shownVertical }),
-        EditControl("Horizontal", "Geometry", range: SliderRange.upright, unit: "°", "Converging horizontals corrected",
+        EditControl("Horizontal", .geometry, range: SliderRange.upright, unit: "°", "Converging horizontals corrected",
                     get: { $0.shownHorizontal }),
-        EditControl("Smooth Skin", "Portrait", range: SliderRange.unit, "Redness on the skin evened, its light left alone (all faces)",
-                    get: { $0.faceSkin }),
-        EditControl("Blemishes", "Portrait", range: SliderRange.unit, "Small red patches healed from the skin round them",
-                    get: { $0.faceBlemishes }),
-        EditControl("Brow Shadow", "Portrait", range: SliderRange.unit, "Skin above the eye line evened toward the face round it (light only: a deep socket)", get: { $0.faceBrowShadow }),
-        EditControl("Under Eyes", "Portrait", range: SliderRange.unit, "Skin below the eyes evened toward the face round it (light and colour: dark under-eyes)", get: { $0.faceUnderEyes }),
-        EditControl("Eye Whites", "Portrait", range: SliderRange.unit, "The whites of the eyes whiter and brighter", get: { $0.faceEyeWhites }),
-        EditControl("Iris", "Portrait", range: SliderRange.unit, "The irises livelier (saturation and a little sharpening)", get: { $0.faceIris }),
-        EditControl("Lips", "Portrait", range: SliderRange.unit, "The lips livelier", get: { $0.faceLips }),
-        EditControl("Teeth", "Portrait", range: SliderRange.unit, "The teeth whiter", get: { $0.faceTeeth }),
-        EditControl("Hair Definition", "Portrait", range: SliderRange.unit, "The hair's strands brought out (texture, sharpening and clarity in the hair)", get: { $0.faceHairDefinition }),
-        EditControl("Hair Color", "Portrait", range: SliderRange.unit, "The hair's colour richer", get: { $0.faceHairColor }),
+    ]
+
+    /// Face Enhance's, from the list the renderer, paste and both editors share
+    /// (`PortraitControl.faceControls`): a new one is here as soon as it's there.
+    private static let faces: [EditControl] = PortraitControl.faceControls.compactMap { c in
+        guard let path = c.face, let title = c.faceTitle else { return nil }
+        nonisolated(unsafe) let field = path
+        return EditControl(title, .faces, range: c.range, faceHelp[c] ?? "", get: { $0[keyPath: field] })
+    }
+
+    private static let faceHelp: [PortraitControl: String] = [
+        .faceSkin: "Redness on the skin evened, its light left alone (all faces)",
+        .faceBlemishes: "Small red patches healed from the skin round them",
+        .faceBrowShadow: "Skin above the eye line evened toward the face round it (light only: a deep socket)",
+        .faceUnderEyes: "Skin below the eyes evened toward the face round it (light and colour: dark under-eyes)",
+        .faceEyeWhites: "The whites of the eyes whiter and brighter",
+        .faceIris: "The irises livelier (saturation and a little sharpening)",
+        .faceLips: "The lips livelier",
+        .faceTeeth: "The teeth whiter",
+        .faceHairDefinition: "The hair's strands brought out (texture, sharpening and clarity in the hair)",
+        .faceHairColor: "The hair's colour richer",
     ]
 
     /// Every control on `settings`, with `start` (what Reset goes back to on this photo).
-    /// `section` narrows it to one section (case ignored); `changedOnly` to those moved off `start`.
+    /// `section` narrows it to one section, by its title or id (case ignored); `changedOnly` to those moved off `start`.
     public static func describe(_ settings: EditSettings, start: EditSettings, section: String? = nil,
                                 changedOnly: Bool = false) -> JSONValue {
         let wanted = all.filter { c in
-            (section.map { c.section.caseInsensitiveCompare($0) == .orderedSame } ?? true)
+            (section.map { asked in [c.section.title, c.section.rawValue].contains { $0.caseInsensitiveCompare(asked) == .orderedSame } } ?? true)
                 && (!changedOnly || abs(c.get(settings) - c.get(start)) > 0.001)
         }
         return .array(wanted.map { c in
             var o: [String: JSONValue] = [
-                "name": .string(c.name), "section": .string(c.section),
+                "name": .string(c.name), "section": .string(c.section.title),
                 "value": .rounded(c.get(settings)), "start": .rounded(c.get(start)),
                 "min": .rounded(c.range.lowerBound), "max": .rounded(c.range.upperBound),
                 "help": .string(c.help),
@@ -93,8 +105,9 @@ public enum EditControls {
         })
     }
 
+    /// The sections' titles, in the order the controls come.
     public static var sections: [String] {
-        all.reduce(into: [String]()) { if !$0.contains($1.section) { $0.append($1.section) } }
+        all.reduce(into: [String]()) { if !$0.contains($1.section.title) { $0.append($1.section.title) } }
     }
 }
 
