@@ -10,10 +10,11 @@ import Foundation
 /// keep next to the photo (like `SavedAnalysis` for the culling scores).
 public struct MeasurementKey: Codable, Equatable, Sendable {
     /// 1: the first. 2: the masks keep the scene classes (`EditMasks.classes`). 3: and the people
-    /// split between the faces (`EditMasks.split`). Bump whenever
+    /// split between the faces (`EditMasks.split`). 4: the split's shares saved whole (3's were 0.299 of
+    /// themselves, the guided filter's red read as luma, Dec 18). Bump whenever
     /// what's measured changes (the analysis, masks, faces, the scene, Auto's solve), so older
     /// saved measurements are measured again.
-    public static let currentVersion = 3
+    public static let currentVersion = 4
 
     public var version: Int
     public var system: String

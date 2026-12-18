@@ -7,6 +7,76 @@ import XCTest
 /// (the mask's colour at half strength, nothing dimmed); and on the picture at +1 EV. Sheets in
 /// LIGHTSMITH_PROBE_OUT. Skipped without it.
 final class BrushEdgeProbeTests: XCTestCase {
+    /// The overlay's strength at the preview's size and at a zoomed one: its alpha at the top
+    /// of a linear gradient (full there).
+    func testOverlayAlphaWhenZoomed() throws {
+        let env = ProcessInfo.processInfo.environment
+        guard env["LIGHTSMITH_PROBE_OUT"] != nil else { throw XCTSkip("Set LIGHTSMITH_PROBE_OUT.") }
+        let pick = try XCTUnwrap(try AutoReference.newestEdits()[env["LIGHTSMITH_ONLY"] ?? "DSCF0003"])
+        let source = try EditRenderer.Source(url: pick.raf)
+        let masks = try EditMasks.measure(source)
+        var s = pick.edit
+        let id = s.addMaskItem(.linearGradient)
+        let overlay = MaskOverlay(try XCTUnwrap(s.maskItems.first { $0.id == id }))
+        let engine = PhotoEngine(source: source, baseExposure: s.baseExposure, previewLongEdge: 1500)
+        for edge in [1500.0, source.zoomedPreviewLongEdge, 1500] {
+            engine.previewLongEdge = edge
+            _ = engine.render(.init(settings: s, masks: masks, scopes: false))
+            let over = try XCTUnwrap(engine.renderOverlay(.init(settings: s, quality: .interactive, allowDecode: false, masks: masks, overlay: overlay, scopes: false)))
+            let px = EditRenderer.rgbaFloats(CIImage(cgImage: over), bounds: CGRect(x: 0, y: over.height - 4, width: over.width, height: 4), colorSpace: SRGB.space)
+            let alphas = stride(from: 3, to: px.count, by: 4).map { px[$0] }
+            print(String(format: "ALPHA edge %.0f: %d x %d, top alpha mean %.3f; bitmap %@ %d bpc", edge, over.width, over.height,
+                         alphas.reduce(0, +) / Float(alphas.count), "\(over.alphaInfo.rawValue)", over.bitsPerComponent))
+        }
+    }
+
+    /// Portrait's overlay for everyone and for one person: its alpha over the person.
+    func testPortraitOneDimmer() throws {
+        let env = ProcessInfo.processInfo.environment
+        guard env["LIGHTSMITH_PROBE_OUT"] != nil else { throw XCTSkip("Set LIGHTSMITH_PROBE_OUT.") }
+        let pick = try XCTUnwrap(try AutoReference.newestEdits()[env["LIGHTSMITH_ONLY"] ?? "DSCF0003"])
+        let source = try EditRenderer.Source(url: pick.raf)
+        let masks = try EditMasks.measure(source)
+        let s = pick.edit
+        let engine = PhotoEngine(source: source, baseExposure: s.baseExposure, previewLongEdge: 1500)
+        _ = engine.render(.init(settings: s, masks: masks, scopes: false))
+        print("SPLIT faces \(masks.faces?.faces.count ?? -1), shares \(masks.split?.shares.count ?? -1)")
+        if let share = masks.split?.share(of: [0]) {
+            let e = share.extent
+            let v = EditRenderer.rgbaFloats(share, bounds: CGRect(x: e.midX, y: e.midY, width: 1, height: 1), colorSpace: SRGB.space)
+            print("SHARE extent \(e), centre \(v)")
+            let all = EditRenderer.rgbaFloats(share, bounds: e, colorSpace: EditRenderer.linearSRGB)
+            let r = stride(from: 0, to: all.count, by: 4).map { all[$0] }
+            let person = try XCTUnwrap(EditRenderer.maskImage(.person, masks: masks, guide: CIImage(color: .gray).cropped(to: e)))
+            let pp = EditRenderer.rgbaFloats(person, bounds: e, colorSpace: EditRenderer.linearSRGB)
+            let inPerson = stride(from: 0, to: pp.count, by: 4).filter { pp[$0] > 0.9 }.map { r[$0 / 4] }.sorted()
+            print("SHARE min \(r.min()!), distinct \(Set(r.map { Int($0 * 1000) }).sorted().prefix(12)), corners \([r[0], r[r.count - 1], r[r.count / 2]])")
+            let plain = try XCTUnwrap(MaskPlane.eightBit(share))
+            let bytes = [UInt8](plain.data)
+            print("SHARE as 8-bit: \(plain.width)x\(plain.height), distinct \(Set(bytes).sorted().prefix(12))")
+            print(String(format: "SHARE linear: max %.3f; inside the person (mask > 0.9, %d px): median %.3f, 10th pct %.3f", r.max()!, inPerson.count,
+                         inPerson[inPerson.count / 2], inPerson[inPerson.count / 10]))
+        }
+        for (name, overlay) in [("all", MaskOverlay.portrait), ("one", MaskOverlay.portrait(person: 0))] {
+            let over = try XCTUnwrap(engine.renderOverlay(.init(settings: s, masks: masks, overlay: overlay, scopes: false)))
+            let px = EditRenderer.rgbaFloats(CIImage(cgImage: over), bounds: CGRect(x: 0, y: 0, width: over.width, height: over.height), colorSpace: SRGB.space)
+            let alphas = stride(from: 3, to: px.count, by: 4).map { px[$0] }.filter { $0 > 0.05 }
+            print(String(format: "PORTRAIT %@: covered %d px, alpha median %.3f, max %.3f", name, alphas.count,
+                         alphas.sorted()[alphas.count / 2], alphas.max() ?? 0))
+        }
+    }
+
+    /// `CIGuidedFilter` on a grey constant 1, guided by a colour picture: its channels, and as 8 bits.
+    func testGuidedFilterChannels() throws {
+        let ones = EditRenderer.lumaImage([Float](repeating: 1, count: 16 * 16), width: 16, height: 16)
+        let guide = CIImage(color: CIColor(red: 0.6, green: 0.4, blue: 0.2)).cropped(to: CGRect(x: 0, y: 0, width: 64, height: 64))
+        let guided = ones.applyingFilter("CIGuidedFilter", parameters: ["inputGuideImage": guide, "inputRadius": 2.0, "inputEpsilon": 1e-3])
+            .applyingFilter("CIColorClamp")
+        let px = EditRenderer.rgbaFloats(guided, bounds: CGRect(x: 30, y: 30, width: 1, height: 1), colorSpace: nil)
+        let eight = try XCTUnwrap(MaskPlane.eightBit(guided.cropped(to: CGRect(x: 0, y: 0, width: 64, height: 64))))
+        print("GUIDED rgba \(px), as 8-bit \([UInt8](eight.data)[64 * 30 + 30])")
+    }
+
     func testEdgeSheets() throws {
         let env = ProcessInfo.processInfo.environment
         guard let out = env["LIGHTSMITH_PROBE_OUT"] else { throw XCTSkip("Set LIGHTSMITH_PROBE_OUT.") }

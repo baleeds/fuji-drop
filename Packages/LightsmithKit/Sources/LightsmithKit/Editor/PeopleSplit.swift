@@ -160,6 +160,12 @@ public struct PeopleSplit: @unchecked Sendable {
                     "inputEpsilon": Tuning.guidedEpsilon,
                 ])
                 .applyingFilter("CIColorClamp")
+                // `CIGuidedFilter` puts its result in red alone; the 8-bit plane is the luma, so
+                // grey it first (red alone made every share 0.299 of itself, Dec 18).
+                .applyingFilter("CIColorMatrix", parameters: [
+                    "inputRVector": CIVector(x: 1, y: 0, z: 0, w: 0), "inputGVector": CIVector(x: 1, y: 0, z: 0, w: 0),
+                    "inputBVector": CIVector(x: 1, y: 0, z: 0, w: 0),
+                ])
             let covered = grid.covered(weights[i], people: p, pad: Tuning.guidedRadius + 2 / k, height: h).intersection(extent).integral
             let share = covered.isEmpty ? nil : MaskPlane.eightBit(guided.cropped(to: covered))?.image
             shares.append((share?.composited(over: black) ?? black).cropped(to: extent))

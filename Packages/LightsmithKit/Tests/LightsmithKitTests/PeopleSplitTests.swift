@@ -124,6 +124,7 @@ final class PeopleSplitTests: XCTestCase {
         XCTAssertEqual(EditMasks.Snapshot.group(ofKind: "split.1"), "people", "regenerated with the people")
         let restored = try XCTUnwrap(EditMasks(restoring: snapshot)?.split)
         XCTAssertEqual(restored.shares.map(\.extent), split.shares.map(\.extent))
+        XCTAssertGreaterThan(value(restored.shares[0], 60, 100), 0.9, "saved whole, not as its red's luma")
         for (x, y) in [(60, 100), (105, 120), (160, 100)] {
             XCTAssertEqual(value(restored.shares[0], x, y), value(split.shares[0], x, y))
             XCTAssertEqual(value(restored.shares[1], x, y), value(split.shares[1], x, y))
