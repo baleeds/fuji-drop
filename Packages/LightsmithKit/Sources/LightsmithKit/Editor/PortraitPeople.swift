@@ -131,7 +131,7 @@ extension EditSettings {
     }
 
     /// Sets All's value (`person` nil), which every person without their own follows, or
-    /// `person`'s own.
+    /// `person`'s own (none when it's All's).
     public mutating func setValue(_ control: PortraitControl, _ value: Double, person: FaceKey? = nil) {
         guard let person else {
             if let l = control.layer {
@@ -141,6 +141,8 @@ extension EditSettings {
             }
             return
         }
+        // All's value is a person's default: set back to it (a reset), they follow All again.
+        guard abs(value - allValue(control)) > 1e-9 else { return clearOverride(control, person: person) }
         var people = portraitPeople
         if let i = people.firstIndex(where: { $0.face == person }) {
             people[i].values[control] = value
@@ -206,32 +208,41 @@ extension EditSettings {
     }
 }
 
+/// One face in the editors' strip (docs/PER-PERSON-PLAN.md): its index in the masks' faces, the
+/// key its person is kept under, its square in the finished picture, and whether its person has
+/// values of their own (the square's dot).
+public struct PortraitFace: Equatable, Sendable {
+    public let index: Int
+    public let key: FaceKey
+    /// Normalized, top-left origin (the box round it after rotation): `faceFraming` × the face's
+    /// longer side, centred on it, as the strip crops it and the editors zoom to it.
+    public let square: CGRect
+    public let hasOverrides: Bool
+}
+
 extension EditSettings {
     // MARK: The editors' strip and zoom
 
-    /// The key the face `index` of `faces` (measured over a picture `size`) is kept under: its
-    /// matched person's, so their values carry on, else the face's own.
-    public func portraitKey(_ index: Int, of faces: [FaceParts.Face], in size: CGSize) -> FaceKey {
-        portraitPeople(on: faces, in: size)[index]?.face ?? FaceKey(faces[index], in: size)
-    }
-
-    /// A face's square in the finished picture (normalized, top-left origin; the box round it
-    /// after rotation): `faceFraming` × its longer side, centred on it, as the strip crops it and
-    /// the editors zoom to it. `picture`: the size the face was measured over; `source`: the
-    /// photo's. Nil when its middle is cropped away.
-    public func shownFace(_ face: FaceParts.Face, picture: CGSize, source: CGSize) -> CGRect? {
-        guard picture.width > 0, picture.height > 0 else { return nil }
-        func shown(_ x: CGFloat, _ y: CGFloat) -> CGPoint {
-            EditRenderer.shownPoint(CGPoint(x: x / picture.width, y: y / picture.height), settings: self, size: source, cropShown: true)
+    /// The faces in `found` that show in the finished picture (their middle not cropped away),
+    /// largest first, each matched to its person once. `source`: the photo's size.
+    public func portraitFaces(found: EditMasks?, source: CGSize) -> [PortraitFace] {
+        guard let faces = found?.faces?.faces, !faces.isEmpty, let size = found?.pictureSize, size.width > 0, size.height > 0
+        else { return [] }
+        let people = portraitPeople(on: faces, in: size)
+        return faces.indices.compactMap { i in
+            let b = faces[i].bounds, half = max(b.width, b.height) * Self.faceFraming / 2
+            let points = [CGPoint(x: b.midX, y: b.midY),
+                          CGPoint(x: b.midX - half, y: b.midY - half), CGPoint(x: b.midX + half, y: b.midY - half),
+                          CGPoint(x: b.midX - half, y: b.midY + half), CGPoint(x: b.midX + half, y: b.midY + half)]
+                .map { CGPoint(x: $0.x / size.width, y: $0.y / size.height) }
+            let shown = EditRenderer.shownPoints(points, settings: self, size: source, cropShown: true)
+            guard (0...1).contains(shown[0].x), (0...1).contains(shown[0].y) else { return nil }
+            let xs = shown.dropFirst().map(\.x), ys = shown.dropFirst().map(\.y)
+            let square = CGRect(x: xs.min()!, y: ys.min()!, width: xs.max()! - xs.min()!, height: ys.max()! - ys.min()!)
+            let person = people[i]
+            return PortraitFace(index: i, key: person?.face ?? FaceKey(faces[i], in: size), square: square,
+                                hasOverrides: !(person?.values.isEmpty ?? true))
         }
-        let b = face.bounds
-        let middle = shown(b.midX, b.midY)
-        guard (0...1).contains(middle.x), (0...1).contains(middle.y) else { return nil }
-        let half = max(b.width, b.height) * Self.faceFraming / 2
-        let corners = [shown(b.midX - half, b.midY - half), shown(b.midX + half, b.midY - half),
-                       shown(b.midX - half, b.midY + half), shown(b.midX + half, b.midY + half)]
-        let xs = corners.map(\.x), ys = corners.map(\.y)
-        return CGRect(x: xs.min()!, y: ys.min()!, width: xs.max()! - xs.min()!, height: ys.max()! - ys.min()!)
     }
 
     /// A face's square in its longer sides: a little room round it.
@@ -244,4 +255,8 @@ extension EditMasks {
     public var pictureSize: CGSize? {
         people?.person.extent.size ?? faces?.masks.values.first?.extent.size
     }
+
+    /// Faces and people found but not yet split (masks saved before `MeasurementKey` 3):
+    /// `PhotoReading.measuringSplit` fills it in.
+    public var lacksSplit: Bool { split == nil && people != nil && faces?.faces.isEmpty == false }
 }

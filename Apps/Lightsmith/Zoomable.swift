@@ -54,6 +54,11 @@ struct ZoomableImage: UIViewRepresentable {
     /// While drawing (`onImageFrame`): one finger's stroke over the image, at normalized points
     /// in it (the brush). A second finger, zooming or panning, cancels it.
     var onStroke: ((StrokePhase) -> Void)?
+    /// A part to zoom onto (normalized, top-left origin; Portrait's person's face), fitting the
+    /// view but never past 100 % of `fullPixels` (the finished picture's size); back to fit when
+    /// it goes. Pinching away leaves it as it is.
+    var focus: CGRect?
+    var fullPixels: CGSize = .zero
 
     func makeUIView(context: Context) -> ZoomingScrollView {
         ZoomingScrollView(image: image, group: group, maxZoom: maxZoom)
@@ -68,6 +73,7 @@ struct ZoomableImage: UIViewRepresentable {
         view.setImage(image)
         view.setDetail(detail)
         view.maximumZoomScale = maxZoom
+        view.setFocus(focus, fullPixels: fullPixels)
     }
 }
 
@@ -244,6 +250,26 @@ final class ZoomingScrollView: UIScrollView, UIScrollViewDelegate {
     }
 
     // MARK: Editor additions
+
+    private var focus: CGRect?
+
+    /// Zooms onto `rect` when it changes (`ZoomableImage.focus`); back to fit when it goes.
+    func setFocus(_ rect: CGRect?, fullPixels: CGSize) {
+        guard rect != focus else { return }
+        let had = focus != nil
+        focus = rect
+        guard let rect else {
+            if had { apply(.fit, animated: true) }
+            return
+        }
+        let fitted = fittedSize()
+        guard fitted.width > 0, fitted.height > 0 else { return }
+        let k = min(bounds.width / max(rect.width * fitted.width, 1), bounds.height / max(rect.height * fitted.height, 1))
+        // 100 %: one finished-picture pixel to each screen pixel.
+        let full = max(fullPixels.width, fullPixels.height) / traitCollection.displayScale / max(fitted.width, fitted.height)
+        let target = Viewport(zoom: min(max(k, 1), max(full, 1)), center: CGPoint(x: rect.midX, y: rect.midY))
+        if contentSize.width > 0 { apply(target, animated: true) } else { keptViewport = target }
+    }
 
     private var detailRect: CGRect = .zero
 

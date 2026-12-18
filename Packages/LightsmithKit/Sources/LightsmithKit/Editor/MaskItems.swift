@@ -347,8 +347,8 @@ public struct MaskOverlay: Equatable, Sendable {
         let resolver = EditRenderer.MaskResolver(masks: masks, guide: guide)
         let extent = guide.extent
         // One person's: everything × their share (the parts' tints, premultiplied, too).
-        let share = person.flatMap { i in masks.split.flatMap { i < $0.shares.count ? $0.shares[i] : nil } }
-            .map { EditRenderer.heldEnlarged($0, guide: guide) }
+        let share = person.flatMap { masks.split?.share(of: [$0]) }
+            .map { EditRenderer.heldEnlarged($0, guide: guide).applyingFilter("CIColorClamp") }
         func theirs(_ image: CIImage) -> CIImage {
             guard let share else { return image }
             return image.applyingFilter("CIMultiplyCompositing", parameters: [kCIInputBackgroundImageKey: share]).cropped(to: extent)

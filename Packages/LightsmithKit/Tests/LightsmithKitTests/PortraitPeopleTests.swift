@@ -31,6 +31,10 @@ final class PortraitPeopleTests: XCTestCase {
         XCTAssertEqual(s.value(.personExposure, person: leftKey), 1, "All moves everyone without their own")
         XCTAssertEqual(s.value(.personExposure, person: rightKey), -0.3, "but not an override")
 
+        var reset = s
+        reset.setValue(.personExposure, 1, person: rightKey)
+        XCTAssertFalse(reset.isOverridden(.personExposure, person: rightKey), "set back to All's: follows All again")
+
         s.setValue(.faceLips, 0.4, person: rightKey)
         s.clearOverride(.personExposure, person: rightKey)
         XCTAssertEqual(s.value(.personExposure, person: rightKey), 1, "follows All again")

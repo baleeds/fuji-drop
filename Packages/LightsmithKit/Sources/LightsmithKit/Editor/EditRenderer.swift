@@ -1252,16 +1252,24 @@ extension EditRenderer {
     /// it's cropped away. For drawing on the picture what's kept in the decode's coordinates (a
     /// gradient's handles).
     public static func shownPoint(_ point: CGPoint, settings s: EditSettings, size: CGSize, cropShown: Bool) -> CGPoint {
-        var p = point
-        if size.width > 0, size.height > 0, let upright = Upright(extent: CGRect(origin: .zero, size: size), settings: s) {
-            let q = upright.apply(CGPoint(x: p.x * size.width, y: (1 - p.y) * size.height))
-            p = CGPoint(x: q.x / size.width, y: 1 - q.y / size.height)
+        shownPoints([point], settings: s, size: size, cropShown: cropShown)[0]
+    }
+
+    /// `shownPoint` for several points, the straightening worked out once.
+    public static func shownPoints(_ points: [CGPoint], settings s: EditSettings, size: CGSize, cropShown: Bool) -> [CGPoint] {
+        let upright = size.width > 0 && size.height > 0 ? Upright(extent: CGRect(origin: .zero, size: size), settings: s) : nil
+        let c = s.crop.clamped
+        return points.map { point in
+            var p = point
+            if let upright {
+                let q = upright.apply(CGPoint(x: p.x * size.width, y: (1 - p.y) * size.height))
+                p = CGPoint(x: q.x / size.width, y: 1 - q.y / size.height)
+            }
+            if cropShown {
+                p = CGPoint(x: (p.x - c.x) / max(c.width, 1e-6), y: (p.y - c.y) / max(c.height, 1e-6))
+            }
+            return s.orientedPoint(p)
         }
-        if cropShown {
-            let c = s.crop.clamped
-            p = CGPoint(x: (p.x - c.x) / max(c.width, 1e-6), y: (p.y - c.y) / max(c.height, 1e-6))
-        }
-        return s.orientedPoint(p)
     }
 
     /// The whole edit at `scale`. Measures what the edit needs that isn't given (or was measured

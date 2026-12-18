@@ -61,8 +61,8 @@ struct EditorCanvas: View {
             withAnimation(.easeInOut(duration: 0.3)) {
                 if let face {
                     center = CGPoint(x: face.midX, y: face.midY)
-                    zoom = .face(face)
-                } else if case .face = zoom {
+                    zoom = .face
+                } else if zoom == .face {
                     zoom = .fit
                 }
             }
@@ -204,8 +204,8 @@ struct EditorCanvas: View {
 
     enum Zoom: Equatable {
         case fit, full
-        /// A face's square (normalized in the picture) fitting the view.
-        case face(CGRect)
+        /// Portrait's person's face (`MacEditorModel.portraitZoom`) fitting the view.
+        case face
     }
 
     /// The zoom's scale on the fitted picture: 1, 100 %, or what fits a face's square in the
@@ -214,9 +214,9 @@ struct EditorCanvas: View {
         switch zoom {
         case .fit: return 1
         case .full: return zoomScale(fitted)
-        case .face(let r):
-            let k = min(view.width / max(r.width * fitted.width, 1), view.height / max(r.height * fitted.height, 1))
-            return min(max(k, 1), zoomScale(fitted))
+        case .face:
+            guard let square = model.portraitZoom else { return 1 }
+            return PortraitStrip.zoom(toFit: square, fitted: fitted, view: view, full: zoomScale(fitted))
         }
     }
 

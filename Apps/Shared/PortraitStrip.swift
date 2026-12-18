@@ -4,44 +4,49 @@ import SwiftUI
 /// Portrait's row of people (docs/PER-PERSON-PLAN.md, The strip): All first, its square up to
 /// four faces tiled, then each face shown, largest first, cropped from the edited picture. The
 /// selected square has the accent border; a dot means the person has values of their own.
-struct PortraitStrip: View {
+struct PortraitStrip: View, Equatable {
     /// The edited picture the faces are cropped from, and whether a mask's tint is over it (then
-    /// the last picture without one is kept).
+    /// the crops of the last picture without one stay).
     let picture: CGImage?
     let tinted: Bool
-    /// The faces shown, in order (their indices in the masks' faces), with their squares in the
-    /// finished picture (`EditSettings.shownFace`).
-    let faces: [(index: Int, square: CGRect)]
-    /// The faces whose people have values of their own.
-    let dots: Set<Int>
-    @Binding var selected: Int?
+    /// The faces shown (`EditSettings.portraitFaces`).
+    let faces: [PortraitFace]
+    /// The selected face's index (nil: All), and what a tap selects.
+    let selected: Int?
+    let select: (Int?) -> Void
     var side: CGFloat = 40
-    @State private var untinted: CGImage?
+    @State private var crops: [Int: CGImage] = [:]
+
+    /// Redrawn only for what it shows (not each edit the panel redraws for).
+    static func == (a: Self, b: Self) -> Bool {
+        a.picture === b.picture && a.tinted == b.tinted && a.faces == b.faces && a.selected == b.selected && a.side == b.side
+    }
 
     var body: some View {
-        let crops = crops(from: tinted ? untinted : picture)
         ScrollView(.horizontal, showsIndicators: false) {
             HStack(spacing: 6) {
                 square(selected: selected == nil, dot: false, label: "All people") {
                     allSquare(faces.prefix(4).map { crops[$0.index] })
-                } action: { selected = nil }
+                } action: { select(nil) }
                 ForEach(faces, id: \.index) { face in
-                    square(selected: selected == face.index, dot: dots.contains(face.index), label: "Person \(face.index + 1)") {
+                    square(selected: selected == face.index, dot: face.hasOverrides, label: "Person \(face.index + 1)") {
                         crop(crops[face.index])
-                    } action: { selected = face.index }
+                    } action: { select(face.index) }
                 }
             }
             .padding(2)
         }
-        .onChange(of: picture.map(ObjectIdentifier.init), initial: true) { if !tinted { untinted = picture } }
-        .onChange(of: tinted) { if !tinted { untinted = picture } }
+        .onChange(of: CropKey(picture: picture.map(ObjectIdentifier.init), tinted: tinted, squares: faces.map(\.square)), initial: true) {
+            guard !tinted, let picture else { return }
+            crops = Dictionary(uniqueKeysWithValues: faces.compactMap { f in Self.crop(picture, f.square).map { (f.index, $0) } })
+        }
     }
 
-    private func crops(from source: CGImage?) -> [Int: CGImage] {
-        guard let source else { return [:] }
-        var out: [Int: CGImage] = [:]
-        for face in faces { out[face.index] = Self.crop(source, face.square) }
-        return out
+    /// What the crops are made from: made again when it changes, the picture untinted.
+    private struct CropKey: Equatable {
+        let picture: ObjectIdentifier?
+        let tinted: Bool
+        let squares: [CGRect]
     }
 
     private func square<Content: View>(selected: Bool, dot: Bool, label: String, @ViewBuilder _ content: () -> Content,
@@ -54,7 +59,7 @@ struct PortraitStrip: View {
                     .strokeBorder(selected ? Color.accentColor : Color.white.opacity(0.15), lineWidth: selected ? 2 : 1))
                 .overlay(alignment: .topTrailing) {
                     if dot {
-                        Circle().fill(Color.accentColor).frame(width: 7, height: 7)
+                        Circle().fill(Color.accentColor).frame(width: 6, height: 6)
                             .overlay(Circle().strokeBorder(Color.black.opacity(0.5), lineWidth: 1))
                             .offset(x: 2, y: -2)
                     }
@@ -81,18 +86,24 @@ struct PortraitStrip: View {
                 Image(systemName: "person.2.fill").font(.caption).foregroundStyle(.white).shadow(radius: 2)
             }
         } else {
-            let half = side / 2
-            VStack(spacing: 0) {
+            let tiles = crops + Array(repeating: nil, count: 4 - crops.count)
+            Grid(horizontalSpacing: 0, verticalSpacing: 0) {
                 ForEach(0..<2, id: \.self) { row in
-                    HStack(spacing: 0) {
+                    GridRow {
                         ForEach(0..<2, id: \.self) { column in
-                            let i = row * 2 + column
-                            crop(i < crops.count ? crops[i] : nil).frame(width: half, height: half).clipped()
+                            crop(tiles[row * 2 + column]).frame(width: side / 2, height: side / 2).clipped()
                         }
                     }
                 }
             }
         }
+    }
+
+    /// The fit-to-face zoom both editors use: what fits `square` (normalized in the picture) in a
+    /// `view`, over a picture `fitted` in it, between fit (1) and `full` (100 %).
+    static func zoom(toFit square: CGRect, fitted: CGSize, view: CGSize, full: CGFloat) -> CGFloat {
+        let k = min(view.width / max(square.width * fitted.width, 1), view.height / max(square.height * fitted.height, 1))
+        return min(max(k, 1), max(full, 1))
     }
 
     /// A square of `image` round `rect` (normalized, top-left origin): its longer side, inside the

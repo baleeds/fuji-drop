@@ -79,18 +79,11 @@ extension PortraitSection {
 }
 
 extension Binding where Value == EditSettings {
-    /// A Portrait slider's value for `person` (nil: All). A person's value set back to All's (a
-    /// reset goes to it) is no longer their own: they follow All again.
+    /// A Portrait slider's value for `person` (nil: All). A person's set back to All's (a reset
+    /// goes to it) follows All again (`EditSettings.setValue`).
     func portrait(_ control: PortraitControl, person: FaceKey?) -> Binding<Double> {
         Binding<Double>(
             get: { wrappedValue.value(control, person: person) },
-            set: { value in
-                guard let person else { return wrappedValue.setValue(control, value) }
-                if abs(value - wrappedValue.allValue(control)) < 1e-9 {
-                    wrappedValue.clearOverride(control, person: person)
-                } else {
-                    wrappedValue.setValue(control, value, person: person)
-                }
-            })
+            set: { wrappedValue.setValue(control, $0, person: person) })
     }
 }

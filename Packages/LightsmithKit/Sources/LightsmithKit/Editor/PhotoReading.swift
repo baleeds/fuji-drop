@@ -220,7 +220,7 @@ public final class PhotoReading: @unchecked Sendable {
     /// saved masks until regenerated). As they are when split already, without people or faces, or
     /// when they weren't measured from this picture. Blocking.
     public func measuringSplit(_ masks: EditMasks) -> EditMasks {
-        guard masks.split == nil, let people = masks.people, let faces = masks.faces, !faces.faces.isEmpty,
+        guard masks.lacksSplit, let people = masks.people, let faces = masks.faces,
               let cg = try? picture, people.person.extent == CGRect(x: 0, y: 0, width: cg.width, height: cg.height)
         else { return masks }
         let found = PeopleFound.find(in: cg, faces: faces.faces.map(\.bounds))

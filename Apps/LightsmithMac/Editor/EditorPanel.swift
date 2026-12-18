@@ -1744,7 +1744,8 @@ private struct PortraitControls: View {
 
     var body: some View {
         let people = model.portraitHasPeople, faces = model.portraitHasFaces
-        let person = model.portraitPersonKey
+        let shown = model.portraitFaces
+        let person = model.portraitPerson.flatMap { i in shown.first { $0.index == i }?.key }
         if model.masks.isFinding {
             HStack(spacing: 6) {
                 ProgressView().controlSize(.mini)
@@ -1752,14 +1753,12 @@ private struct PortraitControls: View {
             }
         } else if model.masks.masks != nil, !people, !faces {
             Note("No people found in this photo.")
-        } else if model.portraitFaceCount != nil {
+        } else if model.masks.masks != nil {
             HStack(spacing: 6) {
-                let shown = shownFaces
                 if shown.isEmpty {
                     Text("No faces").font(.callout).foregroundStyle(.secondary)
                 } else {
-                    FacesStrip(picture: model.picture, faces: shown, dots: Set(shown.map(\.index).filter(model.hasOverrides)),
-                               selected: $model.portraitPerson)
+                    FacesStrip(picture: model.picture, faces: shown, selected: model.portraitPerson) { model.portraitPerson = $0 }
                 }
                 Spacer(minLength: 0)
                 Button { model.showPortrait.toggle() } label: {
@@ -1789,22 +1788,18 @@ private struct PortraitControls: View {
         }
     }
 
-    /// The faces in the strip: those not cropped away, largest first.
-    private var shownFaces: [(index: Int, square: CGRect)] {
-        (model.portraitFaces?.faces.indices ?? 0..<0).compactMap { i in model.shownFace(i).map { (i, $0) } }
-    }
-
     @ViewBuilder private func slider(_ slider: PortraitSection.Slider, person: FaceKey?) -> some View {
         // All's value is a person's default: their reset goes back to it.
-        let anchor = person == nil ? 0 : slider.control.map(model.settings.allValue) ?? 0
+        let control = slider.control
+        let anchor = person == nil ? 0 : control.map(model.settings.allValue) ?? 0
+        // People's Lens Blur from older edits (no control): All's alone.
+        let own = control.map { $model.settings.portrait($0, person: person) }
         switch slider {
         case let .layer(region, kind, title):
-            let value = slider.control.map { $model.settings.portrait($0, person: person) }
-                ?? $model.settings[region][dynamicMember: kind.keyPath]
-            MaskSliderRow(model: model, kind: kind, region: region, value: value, title: title, defaultValue: anchor)
+            MaskSliderRow(model: model, kind: kind, region: region, value: own ?? $model.settings[region][dynamicMember: kind.keyPath],
+                          title: title, defaultValue: anchor)
         case let .face(title, path):
-            let value = slider.control.map { $model.settings.portrait($0, person: person) } ?? $model.settings[dynamicMember: path]
-            EditSlider(title, value: value, range: SliderRange.unit, defaultValue: anchor, model: model)
+            EditSlider(title, value: own ?? $model.settings[dynamicMember: path], range: SliderRange.unit, defaultValue: anchor, model: model)
         }
     }
 }
@@ -1812,12 +1807,14 @@ private struct PortraitControls: View {
 /// Portrait's strip, redrawn with the preview (the rest of the panel isn't).
 private struct FacesStrip: View {
     @ObservedObject var picture: MacEditorPicture
-    let faces: [(index: Int, square: CGRect)]
-    let dots: Set<Int>
-    @Binding var selected: Int?
+    let faces: [PortraitFace]
+    let selected: Int?
+    let select: (Int?) -> Void
 
     var body: some View {
-        PortraitStrip(picture: picture.preview, tinted: picture.tinted, faces: faces, dots: dots, selected: $selected)
+        // Equatable: the zoomed area's and Before's updates leave it as it is.
+        PortraitStrip(picture: picture.preview, tinted: picture.tinted, faces: faces, selected: selected, select: select)
+            .equatable()
     }
 }
 
