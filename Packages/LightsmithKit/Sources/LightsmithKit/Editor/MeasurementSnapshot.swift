@@ -9,10 +9,11 @@ import Foundation
 /// Nothing here saves to disk: the snapshots below are plain `Codable` data, for a cache to
 /// keep next to the photo (like `SavedAnalysis` for the culling scores).
 public struct MeasurementKey: Codable, Equatable, Sendable {
-    /// 1: the first. 2: the masks keep the scene classes (`EditMasks.classes`). Bump whenever
+    /// 1: the first. 2: the masks keep the scene classes (`EditMasks.classes`). 3: and the people
+    /// split between the faces (`EditMasks.split`). Bump whenever
     /// what's measured changes (the analysis, masks, faces, the scene, Auto's solve), so older
     /// saved measurements are measured again.
-    public static let currentVersion = 2
+    public static let currentVersion = 3
 
     public var version: Int
     public var system: String
@@ -160,7 +161,8 @@ extension EditMasks {
         /// Every mask, by kind: "person", "skin", "subject", "scene.<SceneGroup>" (the model's
         /// grid), "baked.scene.<SceneGroup>" (`EditMasks.baked`), "matted.scene.<SceneGroup>"
         /// (`EditMasks.matted`), "matted.subject" (`EditMasks.mattedSubject`), "matted.person"
-        /// (`EditMasks.mattedPerson`), "baked.depth" (`EditMasks.depth`), "face.<FaceParts.Part>".
+        /// (`EditMasks.mattedPerson`), "baked.depth" (`EditMasks.depth`), "face.<FaceParts.Part>",
+        /// "split.<face index>" (`EditMasks.split`'s shares).
         /// `PhotoMeasurements` keeps these as files instead.
         public var planes: [String: MaskPlane] = [:]
         public var people: People?
@@ -217,6 +219,9 @@ extension EditMasks {
         static let people = "people"
         static func scene(_ group: String) -> String { "scene.\(group)" }
         static func face(_ part: String) -> String { "face.\(part)" }
+        /// A face's share of the people (`PeopleSplit`): "split.<its index>".
+        static func split(_ face: Int) -> String { splitPrefix + String(face) }
+        static let splitPrefix = "split."
         /// A kind's baked mask (`EditMasks.baked`): "baked.<kind>".
         static func baked(_ kind: String) -> String { bakedPrefix + kind }
         static let bakedPrefix = "baked."
@@ -235,7 +240,7 @@ extension EditMasks {
         public static func group(ofKind kind: String) -> String {
             if kind.hasPrefix(bakedPrefix) { return group(ofKind: String(kind.dropFirst(bakedPrefix.count))) }
             if kind.hasPrefix(mattedPrefix) { return group(ofKind: String(kind.dropFirst(mattedPrefix.count))) }
-            if kind == person || kind == skin || kind.hasPrefix("face.") { return people }
+            if kind == person || kind == skin || kind.hasPrefix("face.") || kind.hasPrefix(splitPrefix) { return people }
             return kind
         }
 
@@ -288,6 +293,8 @@ extension EditMasks {
         }
         if let people {
             guard add(S.person, people.person), add(S.skin, people.skin) else { return nil }
+            // Kept over the area each covers (`PeopleSplit.planes`), not the whole decode.
+            for (i, plane) in (split?.planes ?? []).enumerated() { out.planes[S.split(i)] = plane }
             if let mattedPerson { guard add(S.matted(S.person), mattedPerson) else { return nil } }
             out.people = .init(personCoverage: people.personCoverage, skinCoverage: people.skinCoverage,
                                personMidtone: people.personTones.midtone)
@@ -376,6 +383,11 @@ extension EditMasks {
                           guard kind.hasPrefix("face."), let part = FaceParts.Part(rawValue: String(kind.dropFirst(5))) else { return nil }
                           return (part, plane.image)
                       }))
+        }
+        // All the faces' shares, or none (a share missing would shift the others' faces).
+        if let people, let count = faces?.faces.count, count > 0 {
+            let planes = (0..<count).compactMap { planes[S.split($0)] }
+            if planes.count == count { split = PeopleSplit(planes: planes, extent: people.person.extent) }
         }
     }
 }

@@ -1,0 +1,31 @@
+name: People split probe
+
+# Draws Vision's split of the people between the faces (PeopleSplit) on tools/person-split's
+# sample photos, and uploads the drawings.
+on:
+  push:
+    paths:
+      - "Packages/LightsmithKit/Sources/LightsmithKit/Editor/PeopleSplit.swift"
+      - "Packages/LightsmithKit/Sources/LightsmithKit/Editor/PeopleMask.swift"
+      - "Packages/LightsmithKit/Tests/LightsmithKitTests/PeopleSplitProbeTests.swift"
+      - ".github/workflows/people-split.yml"
+  workflow_dispatch:
+
+jobs:
+  probe:
+    runs-on: macos-26
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v5
+      - name: Download the samples
+        run: python3 tools/person-split/fetch.py || true
+      - name: Draw the splits
+        env:
+          PEOPLE_SPLIT_SAMPLES: ${{ github.workspace }}/tools/person-split/samples
+          PEOPLE_SPLIT_OUT: ${{ github.workspace }}/people-split-out
+        run: swift test --package-path Packages/LightsmithKit --filter PeopleSplitProbeTests 2>&1 | grep -E "people split probe|error|passed|failed|skipped" | head -80
+      - uses: actions/upload-artifact@v4
+        with:
+          name: people-split
+          path: people-split-out
+          if-no-files-found: warn
