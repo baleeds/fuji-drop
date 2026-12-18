@@ -86,6 +86,12 @@ extension PortraitSection {
         person == nil ? sliders(in: s) : sliders.filter { $0.control != nil }
     }
 
+    /// Whether `person` has their own value of `slider` (its title in the accent colour).
+    static func isOverridden(_ slider: Slider, in s: EditSettings, person: FaceKey?) -> Bool {
+        guard let person, let control = slider.control else { return false }
+        return s.isOverridden(control, person: person)
+    }
+
     /// Whether `person` has their own value of any of its sliders (its dot on their page).
     func isOverridden(_ s: EditSettings, person: FaceKey) -> Bool {
         sliders.contains { $0.control.map { s.isOverridden($0, person: person) } ?? false }
@@ -100,4 +106,9 @@ extension Binding where Value == EditSettings {
             get: { wrappedValue.value(control, person: person) },
             set: { wrappedValue.setValue(control, $0, person: person) })
     }
+}
+
+extension EnvironmentValues {
+    /// A slider's title in the accent colour: a Portrait person's own value, not All's.
+    @Entry var sliderTitleAccent = false
 }

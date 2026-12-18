@@ -747,6 +747,7 @@ private struct EditSlider: View {
     var track: SliderTrack
     /// Hears the drag start and end.
     var onEditing: ((Bool) -> Void)?
+    @Environment(\.sliderTitleAccent) private var titleAccent
 
     init(_ title: String, value: Binding<Double>, range: ClosedRange<Double> = SliderRange.standard, format: String? = nil,
          defaultValue: Double = 0, model: EditorModel, display: ((Double) -> String)? = nil,
@@ -766,6 +767,7 @@ private struct EditSlider: View {
         VStack(spacing: 0) {
             HStack {
                 Text(speedName.map { "\(title) · \($0)" } ?? title).font(.subheadline).lineLimit(1)
+                    .foregroundStyle(titleAccent ? Color.accentColor : Color.primary)
                 Spacer()
                 Text(label).font(.subheadline.monospacedDigit()).fontWeight(.medium)
                     .foregroundStyle(atDefault ? .secondary : .primary)
@@ -2631,12 +2633,15 @@ private struct PortraitControls: View {
     @ViewBuilder private func slider(_ slider: PortraitSection.Slider, person: FaceKey?) -> some View {
         // A person's double tap goes back to All's value.
         let v = slider.value(in: $model.settings, person: person)
-        switch slider {
-        case let .layer(region, kind, title):
-            MaskSliderRow(model: model, kind: kind, region: region, value: v.value, title: title, defaultValue: v.default)
-        case let .face(title, _):
-            EditSlider(title, value: v.value, range: SliderRange.unit, defaultValue: v.default, model: model, display: wholePercent)
+        Group {
+            switch slider {
+            case let .layer(region, kind, title):
+                MaskSliderRow(model: model, kind: kind, region: region, value: v.value, title: title, defaultValue: v.default)
+            case let .face(title, _):
+                EditSlider(title, value: v.value, range: SliderRange.unit, defaultValue: v.default, model: model, display: wholePercent)
+            }
         }
+        .environment(\.sliderTitleAccent, PortraitSection.isOverridden(slider, in: model.settings, person: person))
     }
 }
 

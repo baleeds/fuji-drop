@@ -546,6 +546,7 @@ struct ScrubSlider: View {
     @State private var hovering = false
     @State private var width: CGFloat = 0
     @FocusState private var focused: Bool
+    @Environment(\.sliderTitleAccent) private var accent
 
     private static let height: CGFloat = 34, inset: CGFloat = 8
 
@@ -554,7 +555,7 @@ struct ScrubSlider: View {
         let changed = abs(value - anchor) > 1e-6
         VStack(spacing: 0) {
             HStack {
-                Text(title).foregroundStyle(Color.white.opacity(lit ? 0.92 : 0.78))
+                Text(title).foregroundStyle(accent ? Color.accentColor : Color.white.opacity(lit ? 0.92 : 0.78))
                 Spacer()
                 Text(label).monospacedDigit().fontWeight(.medium).foregroundStyle(changed ? .primary : .secondary)
             }
@@ -1793,12 +1794,15 @@ private struct PortraitControls: View {
     @ViewBuilder private func slider(_ slider: PortraitSection.Slider, person: FaceKey?) -> some View {
         // All's value is a person's default: their reset goes back to it.
         let v = slider.value(in: $model.settings, person: person)
-        switch slider {
-        case let .layer(region, kind, title):
-            MaskSliderRow(model: model, kind: kind, region: region, value: v.value, title: title, defaultValue: v.default)
-        case let .face(title, _):
-            EditSlider(title, value: v.value, range: SliderRange.unit, defaultValue: v.default, model: model)
+        Group {
+            switch slider {
+            case let .layer(region, kind, title):
+                MaskSliderRow(model: model, kind: kind, region: region, value: v.value, title: title, defaultValue: v.default)
+            case let .face(title, _):
+                EditSlider(title, value: v.value, range: SliderRange.unit, defaultValue: v.default, model: model)
+            }
         }
+        .environment(\.sliderTitleAccent, PortraitSection.isOverridden(slider, in: model.settings, person: person))
     }
 }
 
