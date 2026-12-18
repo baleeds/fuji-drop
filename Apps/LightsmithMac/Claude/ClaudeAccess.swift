@@ -58,6 +58,9 @@ final class ClaudeAccess: ObservableObject {
     @Published private(set) var log: [Entry]
     /// The read just made, shown for a moment in the editor's Claude badge.
     @Published private(set) var flash: Entry?
+    /// Claude's last read of each photo since Lightsmith opened, shared or not, by library key:
+    /// kept in memory, apart from the log, so clearing the log doesn't take a badge away.
+    @Published private(set) var lastRead: [String: Entry] = [:]
 
     static let policyKey = "claude.access.policy"
     static let logKey = "claude.activity"
@@ -88,6 +91,12 @@ final class ClaudeAccess: ObservableObject {
     func state(of key: String) -> State {
         if policy == .always || allowed.contains(key) { return .allowed }
         return refused.contains(key) ? .refused : .notAsked
+    }
+
+    /// Whether Claude has come to this photo since Lightsmith opened: read it, asked for it, or
+    /// been answered for it (a refused photo keeps its badge, the way to let Claude see it).
+    func hasCome(to key: String) -> Bool {
+        lastRead[key] != nil || allowed.contains(key) || refused.contains(key)
     }
 
     /// Asked by a tool before it reads `photo`: allowed, refused, or (asking) the owner's answer.
@@ -178,6 +187,7 @@ final class ClaudeAccess: ObservableObject {
         case .unanswered, .moved: .unanswered
         }
         let entry = Entry(date: .now, key: key, photo: photo, what: what, outcome: outcome)
+        lastRead[key] = entry
         log.insert(entry, at: 0)
         if log.count > Self.logLimit { log.removeLast(log.count - Self.logLimit) }
         if let data = try? JSONEncoder().encode(log) { UserDefaults.standard.set(data, forKey: Self.logKey) }
@@ -197,9 +207,9 @@ extension EnvironmentValues {
 
 // MARK: In the editor
 
-/// Over the editor while Claude is on: the question when Claude asks to see this photo, and a
-/// badge saying whether it can, which flashes what it read as it reads, and opens this photo's
-/// activity.
+/// Over the editor while Claude is on: the question when Claude asks to see this photo, and, once
+/// Claude has come to this photo, a badge with what it last read, which flashes each read as it
+/// happens and opens this photo's activity. Before Claude comes to a photo there's no badge.
 struct ClaudeEditorOverlay: View {
     @ObservedObject var connection: ClaudeConnection
     @ObservedObject var access: ClaudeAccess
@@ -214,13 +224,17 @@ struct ClaudeEditorOverlay: View {
                         .transition(.move(edge: .top).combined(with: .opacity))
                 }
                 Spacer(minLength: 0)
-                HStack {
-                    badge
-                    Spacer(minLength: 0)
+                if access.hasCome(to: photoKey) {
+                    HStack {
+                        badge
+                        Spacer(minLength: 0)
+                    }
+                    .transition(.opacity)
                 }
             }
             .padding(12)
             .animation(.easeInOut(duration: 0.2), value: access.request)
+            .animation(.easeInOut(duration: 0.2), value: access.hasCome(to: photoKey))
         }
     }
 
@@ -268,12 +282,16 @@ struct ClaudeEditorOverlay: View {
         }
     }
 
+    /// What Claude last read of this photo, or (with no read since the owner answered) whether
+    /// it can see it.
     private var badgeText: String {
-        switch access.state(of: photoKey) {
-        case .allowed: return "Claude can see this photo"
-        case .refused: return "Claude can't see this photo"
-        case .notAsked: return "Claude asks before seeing this photo"
+        let state = access.state(of: photoKey), last = access.lastRead[photoKey]
+        if state == .refused { return "Claude can't see this photo" }
+        if let last, last.outcome == .shared {
+            return "Claude viewed: \(last.what) · \(last.date.formatted(date: .omitted, time: .shortened))"
         }
+        // Allowed after a read that wasn't (answered late, or from the badge), or asked and waiting.
+        return state == .allowed ? "Claude can see this photo" : "Claude asked to see this photo"
     }
 }
 
@@ -293,11 +311,9 @@ struct ClaudePhotoActivity: View {
             case (.ask, .allowed):
                 Text("You let Claude see this photo until Lightsmith quits.").foregroundStyle(.secondary)
                 Button("Stop Sharing This Photo") { access.forget(photoKey) }
-            case (.ask, .refused):
-                Text("You didn't let Claude see this photo.").foregroundStyle(.secondary)
-                Button("Let Claude See This Photo") { access.allow(photoKey) }
-            case (.ask, .notAsked):
-                Text("Claude will ask before it sees this photo.").foregroundStyle(.secondary)
+            case (.ask, let state):
+                Text(state == .refused ? "You didn't let Claude see this photo." : "Claude will ask before it sees this photo.")
+                    .foregroundStyle(.secondary)
                 Button("Let Claude See This Photo") { access.allow(photoKey) }
             }
             Divider()

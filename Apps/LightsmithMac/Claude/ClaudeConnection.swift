@@ -332,7 +332,7 @@ private struct ClaudeAccessSection: View {
         } footer: {
             Text(access.policy == .ask
                  ? "The first time Claude asks for a photo, Lightsmith asks you over the editor. Your answer lasts until Lightsmith quits or you turn Claude off."
-                 : "Claude sees any photo you open, as soon as it asks. The badge in the editor shows when it looks.")
+                 : "Claude sees any photo you open, as soon as it asks. A badge in the editor shows what it has looked at.")
                 .foregroundStyle(.secondary)
         }
         Section {

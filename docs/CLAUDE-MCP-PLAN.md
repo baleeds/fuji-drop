@@ -93,10 +93,12 @@ Lightsmith's. So the owner sees, and decides, what Claude reads (`ClaudeAccess.s
   refused photo fails at once, with no question, until the owner allows it from the badge.
   Answers are kept in memory only: they last until Lightsmith quits or Claude is turned off.
   "Don't ask" lets Claude see any photo open.
-- **Seen as it happens.** While Claude is on, a badge at the editor's bottom left says whether
-  Claude can see this photo and, for a few seconds after each read, what it read ("Claude viewed:
-  Close-up, 30% × 30% of the picture, 768 px"). Clicking it lists this photo's reads, with Stop
-  Sharing This Photo and Turn Off Claude.
+- **Seen as it happens.** Once Claude has come to a photo since Lightsmith opened (read it,
+  asked for it, or been answered for it), a badge at the editor's bottom left says what it last
+  read ("Claude viewed: Close-up, 30% × 30% of the picture, 768 px · 10:41"), and is outlined for
+  a few seconds after each read. Before that there's no badge. A refused photo keeps its badge
+  ("Claude can't see this photo"). Clicking it lists this photo's reads, with Stop Sharing This
+  Photo (or Let Claude See This Photo) and Turn Off Claude.
 - **Logged.** Every read, shared, refused or unanswered, goes in a log in Settings › Claude: time,
   photo, what. The last 300 are kept in Lightsmith's own preferences (not the app group's, so the
   helper can't read them), and Clear Log empties it.
