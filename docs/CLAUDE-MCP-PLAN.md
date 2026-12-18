@@ -62,7 +62,7 @@ Claude Desktop ─ stdio → lightsmith-mcp ─ HTTP ──┴→ 127.0.0.1:4781
 | `Apps/LightsmithMCP/main.swift` | The helper: reads stdin, relays, writes stdout |
 | `Tests/…/MCPServerTests.swift` | Protocol, HTTP, gateway and helper tests |
 
-## The tools (read-only: steps 1 and 2)
+## The tools
 
 | Tool | Gives |
 | --- | --- |
@@ -70,6 +70,7 @@ Claude Desktop ─ stdio → lightsmith-mcp ─ HTTP ──┴→ 127.0.0.1:4781
 | `list_controls` | Each whole-frame slider: value, start (Reset's value), range, unit and what it does; by section (paste's groups: Light, Color, Look, Detail, Geometry, Faces; Face Enhance's sliders from `PortraitControl.faceControls`), or changed only |
 | `render` | A JPEG fitted to `long_edge` (128–2048), the whole picture or a `region` (0–1, top-left origin), the edit or `before` |
 | `get_scopes` | Histogram numbers for the whole picture or a region: per channel mean, percentiles, clipping; luma in 16 bins |
+| `propose_plan` | Slider changes (as `preview_changes` takes them) and a reason, shown to the owner: the photo shows them, marked as Claude's proposal, and the panel lists each slider's from → to. The owner applies all of it (one undo step, kind `.claude`) or dismisses it. Returns once shown; `get_photo`'s `lastProposal` says later: open, applied, dismissed or closed. Not marked read-only, so Claude Desktop asks before it's used |
 | `preview_changes` | The picture (whole or a region, as `render`) with sliders set to values Claude picks, by name from `list_controls`, each kept to its range; optionally the result's histogram numbers. The edit isn't touched, and the text says each slider's from → to |
 
 **Rendering.** A whole picture no larger than the preview comes from the preview decode, which
@@ -139,6 +140,23 @@ off when Lightsmith quits, photos marked never to share, and the token in the Ke
    (`EditControls.apply`: each control has a setter beside its getter; unknown names are refused
    before the owner is asked, values kept to the slider's range). Asked through the same gate as
    the other tools, logged as "Preview with N sliders moved".
-2. **Propose:** `propose_plan`, which shows the values in the editor with Apply and Dismiss.
+2. **Done: Propose.** `propose_plan` (owner's decisions, Dec 18):
+   - **Shown on the photo, and marked.** While a proposal is open the picture shows it, with an
+     orange border (`ClaudeProposalMark`) and "Claude's proposal · not applied" among the
+     editor's labels over it (`EditorCanvas.overlays`); the
+     panel's Proposal / Current switch shows the edit as it is instead ("Your edit · Claude's
+     proposal is open"). `\` still shows the original.
+   - **All or nothing.** Apply (↵) sets every change as one step marked as Claude's; Dismiss
+     (Esc) none. The values are set on the edit as it is at that moment, so an Undo underneath
+     still shows and applies what Claude asked for.
+   - **Over the tabs, as Crop's tool mode** (`ClaudeProposalPanel` in the shared
+     `OverTabsPanel`): Claude's reason, every change by section, then Dismiss and Apply. ↵ and
+     Esc are the open mode's Done and Cancel (`confirmMode`, `cancelMode`); Crop, Remove and Auto
+     wait meanwhile (`startTool` and `auto` refuse), and what's off under Crop is off under it too
+     (`coversTabs`). A slider Claude names twice keeps its last value.
+   - Going to another photo closes it; a new proposal replaces an open one. It can't open while
+     the owner is in Crop, Remove, a selection or the Refinery.
+   - Limit: zoomed in, the proposal shows at preview size: the sharp zoomed render is only made
+     for the edit as it is.
 3. **Apply:** `apply_changes`, which applies them as one undo step on the kit's `EditHistory`,
    marked as Claude's.

@@ -205,7 +205,7 @@ struct LibraryToolbar: ToolbarContent {
         }
         ToolbarItem(placement: .navigation) {
             PagingButtons(canPrevious: model.canPage(-1), canNext: model.canPage(1)) { model.page($0) }
-                .modifier(OffWhileFrameTool(editor: actions.editor))
+                .modifier(OffWhileTabsCovered(editor: actions.editor))
         }
         if model.editing {
             ToolbarItemGroup {
@@ -230,7 +230,7 @@ struct LibraryToolbar: ToolbarContent {
         }
         ToolbarItem {
             ExportButton(actions: actions)
-                .modifier(OffWhileFrameTool(editor: actions.editor))
+                .modifier(OffWhileTabsCovered(editor: actions.editor))
         }
         ToolbarItem {
             Menu {
@@ -249,17 +249,18 @@ struct LibraryToolbar: ToolbarContent {
                 actions.toggleEditing(keys)
             }
             .disabled(!model.editing && keys.isEmpty)
-            .modifier(OffWhileFrameTool(editor: actions.editor))
+            .modifier(OffWhileTabsCovered(editor: actions.editor))
         }
     }
 }
 
-/// Off while the editor's Crop or Remove is on: it ends with its own Done or Cancel first.
-private struct OffWhileFrameTool: ViewModifier {
+/// Off while Crop, Remove or Claude's proposal is over the editor's tabs: it ends with its own
+/// Done or Cancel (Apply or Dismiss) first.
+private struct OffWhileTabsCovered: ViewModifier {
     @ObservedObject var editor: MacEditorModel
 
     func body(content: Content) -> some View {
-        content.disabled(editor.frameTool != nil)
+        content.disabled(editor.coversTabs)
     }
 }
 
@@ -311,8 +312,8 @@ private struct LibraryKeys: ViewModifier {
         let model = actions.model
         content
             // Not while the editor's Crop or Remove is on (nor E, below): Done or Cancel first.
-            .onKeyPress(.leftArrow) { if actions.editor.frameTool == nil { model.page(-1) }; return .handled }
-            .onKeyPress(.rightArrow) { if actions.editor.frameTool == nil { model.page(1) }; return .handled }
+            .onKeyPress(.leftArrow) { if !actions.editor.coversTabs { model.page(-1) }; return .handled }
+            .onKeyPress(.rightArrow) { if !actions.editor.coversTabs { model.page(1) }; return .handled }
             .onKeyPress(.return) {
                 guard model.layout == .grid, !model.selection.isEmpty || model.current != nil else { return .ignored }
                 model.showGallery()
@@ -339,7 +340,7 @@ private struct LibraryKeys: ViewModifier {
                 let keys = model.actionKeys()
                 switch (press.characters.lowercased(), command) {
                 case ("e", false):
-                    if actions.editor.frameTool == nil { actions.toggleEditing(keys) }
+                    if !actions.editor.coversTabs { actions.toggleEditing(keys) }
                 case ("a", true):
                     model.selectAll()
                 case ("c", true) where !shift:

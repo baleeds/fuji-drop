@@ -27,6 +27,7 @@ struct EditorStage: View {
         // layer, the question's wrapped text, measured at a sliver of width, made the stage (and
         // with it the panel's row) far taller than the window, pushing the sliders out of view.
         .overlay {
+            ClaudeProposalMark(model: editor)
             if let claude { ClaudeEditorOverlay(connection: claude, access: claude.access, photoKey: libraryPhoto.id) }
         }
         .onAppear {

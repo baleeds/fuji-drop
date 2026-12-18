@@ -226,7 +226,7 @@ final class MacEditorModel: ObservableObject {
     /// Crop or Remove started (its toolbar button, C or R); the same one again is its Done, and
     /// the other one ends it with Done first. Before and Split go off for Crop's frame.
     func startTool(_ t: FrameTool) {
-        guard phase == .ready else { return }
+        guard phase == .ready, proposal == nil else { return }
         let again = frameTool == t
         finishTool(keep: true)
         guard !again else { return }
@@ -894,6 +894,59 @@ final class MacEditorModel: ObservableObject {
     var dragging: Bool { activeControl != nil }
 
 
+    /// Claude's proposal (docs/CLAUDE-MCP-PLAN.md › Propose): sliders set to values Claude chose,
+    /// shown on the picture while it's open, over the panel's tabs, until the owner applies all of
+    /// it (one undo step) or dismisses it. Another photo, or another proposal, dismisses it. The
+    /// tools and Auto wait meanwhile (`startTool`, `auto`).
+    @Published private(set) var proposal: ClaudeProposal? {
+        didSet { showingCurrent = false; pictureChanged() }
+    }
+    /// The picture shows the edit as it is, not the proposal (the proposal panel's Current).
+    @Published var showingCurrent = false {
+        didSet { if showingCurrent != oldValue { pictureChanged() } }
+    }
+    /// How the last proposal ended, for Claude's get_photo (an open one is `proposal`): kept past
+    /// it, so a photo reopened still says it was closed.
+    private var proposalEnded: (key: String, outcome: ClaudeProposal.Outcome)?
+    /// What became of the last proposal on the photo `key`.
+    func proposalOutcome(on key: String) -> ClaudeProposal.Outcome? {
+        if let proposal { return proposal.photoKey == key ? .open : nil }
+        return proposalEnded.flatMap { $0.key == key ? $0.outcome : nil }
+    }
+    /// A tool or Claude's proposal is over the panel's tabs.
+    var coversTabs: Bool { frameTool != nil || proposal != nil }
+    /// The picture shows the proposal now.
+    var showsProposal: Bool { proposal != nil && !showingCurrent && !showingOriginal }
+
+    /// Opens Claude's proposal for the photo `key`, in place of any open one. Throws, for Claude,
+    /// when it can't be shown: another photo is open, or the owner is in a tool.
+    func propose(key: String, reason: String, changes: [(control: EditControl, value: Double)]) throws {
+        guard phase == .ready, photo?.key == key else {
+            throw MCPToolError("The editor went to another photo. Ask the owner which photo to work on.")
+        }
+        guard frameTool == nil, refinery == nil, !isSelectingObject else {
+            throw MCPToolError("The owner is in the middle of a tool (Crop, Remove, a selection or the Refinery). Ask them to finish it, then propose again.")
+        }
+        // The panel covers the tabs, taking a slider away mid-drag: its release never comes, so
+        // the drag ends here (its change kept as a step, autosave let go).
+        if dragging { setDragging(nil) }
+        proposal = ClaudeProposal(photoKey: key, reason: reason, changes: changes)
+    }
+
+    /// Every change in the proposal applied, as one step marked as Claude's.
+    func applyProposal() {
+        guard let open = proposal else { return }
+        let new = EditControls.apply(open.changes, to: settings).settings
+        dismissProposal(.applied)
+        step(to: EditSnapshot(settings: new, auto: autoBaseline), kind: .claude, saves: true)
+    }
+
+    func dismissProposal(_ outcome: ClaudeProposal.Outcome = .dismissed) {
+        guard let open = proposal else { return }
+        proposalEnded = (open.photoKey, outcome)
+        proposal = nil
+    }
+
     /// The picture before this edit (`\`), the whole of it. Turns off the split.
     @Published var showingOriginal = false {
         didSet {
@@ -1169,6 +1222,8 @@ final class MacEditorModel: ObservableObject {
         /// The editor's own exact preview of this edit, if it has one: the whole picture, as on
         /// screen, and its histogram if the scopes measured all of it. Read instead of rendering.
         let shown: (image: CGImage, histogram: Scopes.Histogram?)?
+        /// What became of Claude's last proposal on this photo.
+        let proposal: ClaudeProposal.Outcome?
     }
 
     var toolSnapshot: ToolSnapshot? {
@@ -1177,7 +1232,8 @@ final class MacEditorModel: ObservableObject {
         return ToolSnapshot(key: photo.key, name: name, variantName: variantName, settings: settings, start: fresh, engine: engine,
                             analysis: analysis, masks: masks.masks, masksFinding: masks.isFinding && settings.needsMasks,
                             hasPeople: photoHasPeople, readOnly: readOnly, previewLongEdge: previewLongEdge,
-                            shown: shown.map { ($0.image, $0.histogram) })
+                            shown: shown.map { ($0.image, $0.histogram) },
+                            proposal: proposalOutcome(on: photo.key))
     }
 
     init(session: LibrarySession) {
@@ -1318,6 +1374,7 @@ final class MacEditorModel: ObservableObject {
         source = nil
         picture.clear()
         lastExact = nil
+        dismissProposal(.photoClosed)
         analysis = nil
         masks = .unknown
         masksTask = nil
@@ -1407,7 +1464,23 @@ final class MacEditorModel: ObservableObject {
     /// Esc: clears what's marked to remove, else cancels the tool that's on (Crop or Remove);
     /// ends selecting an object, the white-balance dropper or marking the scopes' area. False if
     /// none was on.
+    /// ↵: the open mode's Done. Claude's proposal applied; a selection done (not while Vision's
+    /// working on a click); Remove's marks removed; otherwise Crop or Remove done. False when
+    /// none is open.
+    func confirmMode() -> Bool {
+        if proposal != nil { applyProposal(); return true }
+        if isSelectingObject {
+            if !selecting { doneSelecting() }
+            return true
+        }
+        if hasMarked { removeMarked(); return true }
+        guard frameTool != nil else { return false }
+        finishTool(keep: true)
+        return true
+    }
+
     func cancelMode() -> Bool {
+        if proposal != nil { dismissProposal(); return true }
         if clearMarked() { return true }
         if isSelectingObject { cancelSelecting(); return true }
         // Remove's smart select under way: given up (what it finds dropped), not Remove.
@@ -1570,6 +1643,7 @@ final class MacEditorModel: ObservableObject {
     /// the edit is still what Auto made, its step undone). Its values become the edit and its
     /// baseline, one step; ⌘Z undoes it too, and redo puts it back.
     func auto() {
+        guard proposal == nil else { return }
         if undoAutoIfDue() { return }
         guard !autoRunning, phase == .ready, let source, let reading = engine?.reading else { return }
         let before = settings, generation = self.generation
@@ -2567,9 +2641,12 @@ final class MacEditorModel: ObservableObject {
         makeJob: { [weak self] in self?.renderJob() },
         deliver: { [weak self] in self?.rendered($0.0, request: $0.1, generation: $0.2) })
 
-    /// The picture is the edit as it is: not Before, not uncropped for cropping, no mask tint.
-    /// Only then is a zoomed render drawn over it, or the picture kept as the Library's preview.
-    private var showsEditAsIs: Bool { !cropping && !showingOriginal && overlay == nil && !showsRange }
+    /// The picture is an edit as it renders: not Before, not uncropped for cropping, no mask tint.
+    /// Only then is a zoomed render drawn over it (Claude's proposal too, to judge it at 100 %).
+    private var showsRenderedEdit: Bool { !cropping && !showingOriginal && overlay == nil && !showsRange }
+    /// The edit as it is, not Claude's proposal either: only then is the picture kept as the
+    /// Library's preview and Claude's view of the edit.
+    private var showsEditAsIs: Bool { showsRenderedEdit && !showsProposal }
 
     /// What the picture shows now: the edit, or Before; uncropped while cropping.
     private var shownSettings: EditSettings {
@@ -2584,6 +2661,7 @@ final class MacEditorModel: ObservableObject {
             s[keyPath: path].showing = selectedRange
         }
         if cropping { s.crop = .full }
+        if showsProposal, let proposal { s = EditControls.apply(proposal.changes, to: s).settings }
         return s
     }
 
@@ -2653,12 +2731,15 @@ final class MacEditorModel: ObservableObject {
         scheduleBeforeDetail(settle: settle)
         detailTask?.cancel()
         detailWaiting = false
-        let wanted = WantedEdit(engine: engine.map(ObjectIdentifier.init), settings: settings)
+        // The proposal's edit while it's shown; otherwise the edit (cropping keeps the whole
+        // frame held: it's the same edit).
+        let s = showsProposal ? shownSettings : settings
+        let wanted = WantedEdit(engine: engine.map(ObjectIdentifier.init), settings: s)
         wantedEdit.withLock { $0 = wanted }
-        guard isZoomedIn, showsEditAsIs, let engine else { return }
+        guard isZoomedIn, showsRenderedEdit, let engine else { return }
         let generation = latestDetail.get() + 1
         latestDetail.set(generation)
-        let region = visible, s = settings
+        let region = visible
         let longEdge = Double(max(canvasPixels.width, canvasPixels.height))
         // Timing log (`MacRenderLog`): what changed since the last sharp render asked for, and when.
         let changed = ContinuousClock.now

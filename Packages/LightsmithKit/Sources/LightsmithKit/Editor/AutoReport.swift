@@ -23,12 +23,12 @@ extension AutoAdjust {
         let ev = { (x: Double) in String(format: "%+.2f EV", x) }
         let slider = { (x: Double) in String(format: "%+.0f", x * 100) }
         let unit = { (x: Double) in String(format: "%.0f", x * 100) }
+        /// A whole-frame slider, by its name and as it reads (`EditControl`).
+        func add(_ tool: String, _ controls: EditControl...) {
+            for c in controls { add(tool, c.name, c.get(before), c.get(after)) { c.text($0) } }
+        }
 
-        add("Light", "Exposure", before.exposure, after.exposure, ev)
-        add("Light", "Highlights", before.highlights, after.highlights, slider)
-        add("Light", "Shadows", before.shadows, after.shadows, slider)
-        add("Light", "Contrast", before.contrast, after.contrast, slider)
-        add("Light", "Dehaze", before.dehaze, after.dehaze, slider)
+        add("Light", .exposure, .highlights, .shadows, .contrast, .dehaze)
         // White balance shows at the top of Light.
         let shot = asShot
         let kelvin = { (k: Double) in abs(k - shot.temperature) < 0.5 ? String(format: "%.0f K (as shot)", k) : String(format: "%.0f K", k) }
@@ -36,8 +36,7 @@ extension AutoAdjust {
         add("Light", "Temperature", before.temperature ?? shot.temperature, after.temperature ?? shot.temperature, kelvin)
         add("Light", "Tint", before.tint ?? shot.tint, after.tint ?? shot.tint, tint)
 
-        add("Color", "Vibrance", before.vibrance, after.vibrance, slider)
-        add("Color", "Saturation", before.saturation, after.saturation, slider)
+        add("Color", .vibrance, .saturation)
 
         add("Face Enhance", "Skin", before.faceSkin, after.faceSkin, unit)
         add("Face Enhance", "Blemishes", before.faceBlemishes, after.faceBlemishes, unit)
@@ -48,14 +47,8 @@ extension AutoAdjust {
         add("Face Enhance", "Brow Shadow", before.faceBrowShadow, after.faceBrowShadow, unit)
         add("Face Enhance", "Under Eyes", before.faceUnderEyes, after.faceUnderEyes, unit)
 
-        let degrees = { (x: Double) in String(format: "%+.1f°", x) }
-        add("Crop", "Straighten", before.shownStraighten, after.shownStraighten, degrees)
-        add("Crop", "Vertical", before.shownVertical, after.shownVertical, degrees)
-        add("Crop", "Horizontal", before.shownHorizontal, after.shownHorizontal, degrees)
-
-        add("Detail", "Texture", before.texture, after.texture, slider)
-        add("Detail", "Clarity", before.clarity, after.clarity, slider)
-        add("Detail", "Sharpening", before.sharpening, after.sharpening, slider)
+        add("Crop", .straighten, .vertical, .horizontal)
+        add("Detail", .texture, .clarity, .sharpening)
 
         for region in MaskRegion.allCases {
             let (a, b) = (before[region], after[region])

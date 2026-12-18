@@ -36,15 +36,15 @@ struct EditorPanel: View {
                     .padding(.top, 14)
                     .padding(.bottom, 10)
                 ZStack(alignment: .top) {
-                    // The tabs faint and out of reach under the tool that's on (their ⌘number
-                    // still ends the tool with Done and shows one); the tab's panel, hidden under
-                    // it, not drawn meanwhile.
+                    // The tabs faint and out of reach under the tool that's on, or Claude's
+                    // proposal (their ⌘number still ends a tool with Done and shows one); the
+                    // tab's panel, hidden under it, not drawn meanwhile.
                     VStack(spacing: 0) {
                         ToolTabs(model: model)
                             .padding(.horizontal, 14)
                             .padding(.bottom, 8)
                         Divider()
-                        if model.frameTool == nil {
+                        if !model.coversTabs {
                             ScrollView {
                                 ToolPanel(model: model)
                                     .padding(.horizontal, 14)
@@ -55,9 +55,13 @@ struct EditorPanel: View {
                             Spacer()
                         }
                     }
-                    .opacity(model.frameTool == nil ? 1 : 0.25)
-                    .allowsHitTesting(model.frameTool == nil)
-                    if let tool = model.frameTool {
+                    .opacity(model.coversTabs ? 0.25 : 1)
+                    .allowsHitTesting(!model.coversTabs)
+                    if let proposal = model.proposal {
+                        ClaudeProposalPanel(model: model, proposal: proposal)
+                            .padding(.horizontal, 8)
+                            .padding(.bottom, 8)
+                    } else if let tool = model.frameTool {
                         FrameToolPanel(model: model, tool: tool)
                             .padding(.horizontal, 8)
                             .padding(.bottom, 8)
@@ -68,6 +72,7 @@ struct EditorPanel: View {
         .disabled(model.phase != .ready)
         .background(Neutral.raised)
     }
+
 }
 
 /// The scopes in one dark block across the top of the panel, each on its own tile: the
@@ -343,44 +348,63 @@ private struct FrameToolPanel: View {
     let tool: MacEditorModel.FrameTool
 
     var body: some View {
-        VStack(spacing: 0) {
+        OverTabsPanel(tint: Color.lightsmith,
+                      cancel: .init(label: "Cancel", help: "Put \(tool.tool.rawValue)'s changes back as they were (Esc)") { model.finishTool(keep: false) },
+                      done: .init(label: "Done", help: tool == .crop ? "Keep the crop (↵, or C)" : "Keep the removals (↵ with nothing marked, or R)") {
+                          model.finishTool(keep: true)
+                      }) {
             PanelTitle(name: tool.tool.rawValue, canReset: model.canReset) { model.resetTool() }
+        } content: {
+            VStack(alignment: .leading, spacing: 8) {
+                switch tool {
+                case .crop: CropControls(model: model)
+                case .remove: RemoveControls(model: model)
+                }
+            }
+        }
+    }
+}
+
+/// A panel over the tabs while a mode is on (Crop, Remove, Claude's proposal), bordered in its
+/// tint: its title, its controls (scrolling), then its Cancel (Esc) and Done (↵).
+struct OverTabsPanel<Title: View, Content: View>: View {
+    struct Action {
+        let label: String
+        let help: String
+        let run: () -> Void
+        init(label: String, help: String, _ run: @escaping () -> Void) { (self.label, self.help, self.run) = (label, help, run) }
+    }
+
+    let tint: Color
+    let cancel: Action
+    let done: Action
+    @ViewBuilder let title: Title
+    @ViewBuilder let content: Content
+
+    var body: some View {
+        VStack(spacing: 0) {
+            title
                 .padding(.horizontal, 12)
                 .padding(.vertical, 10)
             Divider()
             ScrollView {
-                VStack(alignment: .leading, spacing: 8) {
-                    switch tool {
-                    case .crop: CropControls(model: model)
-                    case .remove: RemoveControls(model: model)
-                    }
-                }
-                .padding(12)
+                content.padding(12)
             }
             .scrollIndicators(.automatic)
             Divider()
             HStack {
-                Button("Cancel") { model.finishTool(keep: false) }
-                    .help("Put \(tool.tool.rawValue)'s changes back as they were (Esc)")
+                Button(cancel.label, action: cancel.run).help(cancel.help)
                 Spacer()
-                Button("Done") { model.finishTool(keep: true) }
+                Button(done.label, action: done.run)
                     .buttonStyle(.borderedProminent)
-                    .tint(Color.lightsmith)
-                    .help(tool == .crop ? "Keep the crop (↵, or C)" : "Keep the removals (↵ with nothing marked, or R)")
+                    .tint(tint)
+                    .help(done.help)
             }
             .padding(12)
         }
         .background(Neutral.raised, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(Color.lightsmith, lineWidth: 1.5))
+        .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(tint, lineWidth: 1.5))
     }
-}
-
-/// Sliders' shared readouts.
-enum SliderDisplay {
-    /// 0…1 as a percentage: Intensity.
-    static let percent: (Double) -> String = { "\(Int(($0 * 100).rounded()))%" }
-    /// Grain's size in words.
-    static let grainSize: (Double) -> String = { $0 < 0.34 ? "Fine" : $0 < 0.67 ? "Medium" : "Coarse" }
 }
 
 /// A tool's or Refinery page's name over its controls, with its Reset: a title in the primary
@@ -512,6 +536,13 @@ struct EditSlider: View {
         self.display = display
         self.track = track
         self.onEditing = onEditing
+    }
+
+    /// One of the edit's whole-frame sliders (`EditControl`): its label, range, start, readout and track from the table.
+    init(_ control: EditControl, model: MacEditorModel, onEditing: ((Bool) -> Void)? = nil) {
+        self.init(control.title, value: Binding(get: { control.get(model.settings) }, set: { control.set(&model.settings, $0) }),
+                  range: control.range, defaultValue: control.defaultValue(model.settings), model: model, display: control.label,
+                  track: control.track, onEditing: onEditing)
     }
 
     var body: some View {
@@ -799,18 +830,15 @@ private struct StockControls: View {
             Button("Undo Update to the New \(update.name)") { model.undoStockUpdate() }
                 .controlSize(.small)
         }
-        if let path = choice.intensity {
-            EditSlider("Intensity", value: Binding(get: { model.settings[keyPath: path] }, set: { model.settings[keyPath: path] = $0 }),
-                       range: 0...1, defaultValue: choice.defaultIntensity,
-                       model: model, display: SliderDisplay.percent)
+        if choice.intensity != nil {
+            EditSlider(.stockIntensity, model: model)
         }
         SectionHeader("Optics")
-        EditSlider("Halation", value: $model.settings.halation, range: 0...1, model: model)
-        EditSlider("Vignette", value: $model.settings.vignette, model: model)
+        EditSlider(.halation, model: model)
+        EditSlider(.vignette, model: model)
         SectionHeader("Grain")
-        EditSlider("Amount", value: $model.settings.grain, range: 0...1, model: model)
-        EditSlider("Size", value: $model.settings.grainSize, range: 0...1, defaultValue: EditSettings.defaultGrainSize, model: model,
-                   display: SliderDisplay.grainSize)
+        EditSlider(.grain, model: model)
+        EditSlider(.grainSize, model: model)
             .disabled(model.settings.grain <= 0.001)
         Note("Click the photo to see grain and halation at 100 %: like film, they mostly disappear when the whole picture is small.")
     }
@@ -865,15 +893,15 @@ private struct LightControls: View {
     var body: some View {
         WhiteBalanceControls(model: model)
         SectionHeader("Exposure")
-        EditSlider("Exposure", value: $model.settings.exposure, range: SliderRange.exposure, format: "%+.2f EV", model: model)
-        EditSlider("Contrast", value: $model.settings.contrast, model: model)
+        EditSlider(.exposure, model: model)
+        EditSlider(.contrast, model: model)
         SectionHeader("Tones")
-        EditSlider("Highlights", value: $model.settings.highlights, model: model)
-        EditSlider("Shadows", value: $model.settings.shadows, model: model)
-        EditSlider("Whites", value: $model.settings.whites, model: model)
-        EditSlider("Blacks", value: $model.settings.blacks, model: model)
+        EditSlider(.highlights, model: model)
+        EditSlider(.shadows, model: model)
+        EditSlider(.whites, model: model)
+        EditSlider(.blacks, model: model)
         SectionHeader("Haze")
-        EditSlider("Dehaze", value: $model.settings.dehaze, model: model, track: .reversed)
+        EditSlider(.dehaze, model: model)
     }
 }
 
@@ -911,12 +939,11 @@ private struct ColorControls: View {
         switch model.colorPage {
         case .basic:
             SectionHeader("Saturation")
-            EditSlider("Vibrance", value: $model.settings.vibrance, model: model, track: .saturation)
-            EditSlider("Saturation", value: $model.settings.saturation, model: model, track: .saturation)
-            EditSlider("Density", value: $model.settings.colorStudio.density, model: model)
-                .help("Resolve's Color Density: rich colours deeper, as film dyes are (or, below 0, lighter and paler)")
-            EditSlider("Soften", value: $model.settings.soften, range: SliderRange.unit,
-                       defaultValue: EditSettings.defaultSoften, model: model)
+            EditSlider(.vibrance, model: model)
+            EditSlider(.saturation, model: model)
+            EditSlider(.density, model: model)
+                .help(EditControl.density.help)
+            EditSlider(.soften, model: model)
         case .editor:
             StudioRangesPage(model: model)
         case .balance:
@@ -1032,12 +1059,12 @@ private struct RefineryStockPage: View {
             }
             .controlSize(.small)
             EditSlider("Intensity", value: $draft.baseAmount, range: 0...1, defaultValue: 1, model: model,
-                       display: SliderDisplay.percent)
+                       display: EditControl.stockIntensity.label)
             SectionHeader("Starting Effects")
             EditSlider("Halation", value: effect(\.halation), range: 0...1, model: model)
             EditSlider("Grain", value: effect(\.grain), range: 0...1, model: model)
             EditSlider("Grain Size", value: effect(\.grainSize), range: 0...1, defaultValue: EditSettings.defaultGrainSize,
-                       model: model, display: SliderDisplay.grainSize)
+                       model: model, display: EditControl.grainSize.label)
                 .disabled(effects.grain <= 0.001)
             Note(draft.effects == nil
                  ? "Where a photo's grain and halation start when it picks this stock: the base's for now. Each photo can still change them."
@@ -1207,15 +1234,15 @@ private struct DetailControls: View {
 
     var body: some View {
         SectionHeader("Structure", first: true)
-        EditSlider("Texture", value: $model.settings.texture, model: model)
-        EditSlider("Clarity", value: $model.settings.clarity, model: model)
+        EditSlider(.texture, model: model)
+        EditSlider(.clarity, model: model)
         HStack(spacing: 6) {
-            EditSlider("Sharpening", value: $model.settings.sharpening, model: model)
+            EditSlider(.sharpening, model: model)
             SharpeningEye(model: model)
         }
         SectionHeader("Lens")
         HStack(spacing: 6) {
-            EditSlider("Lens Blur", value: $model.settings.lensBlur, range: 0...1, model: model)
+            EditSlider(.lensBlur, model: model)
             Button { model.showBlurMap.toggle() } label: {
                 Image(systemName: model.showBlurMap ? "eye.fill" : "eye")
                     .foregroundStyle(model.showBlurMap ? Color.accentColor : .secondary)
@@ -1842,12 +1869,9 @@ private struct CropControls: View {
             Chip(title: "Flip", systemImage: "arrow.left.and.right.righttriangle.left.righttriangle.right") { model.mirror() }
         }
         // A fine grid over the picture while any of these drags (`CropGrid`).
-        EditSlider("Straighten", value: $model.settings.shownStraighten, range: SliderRange.straighten, format: "%+.1f°", model: model,
-                   onEditing: { model.straightening = $0 })
-        EditSlider("Vertical", value: $model.settings.shownVertical, range: SliderRange.upright, format: "%+.1f°", model: model,
-                   onEditing: { model.straightening = $0 })
-        EditSlider("Horizontal", value: $model.settings.shownHorizontal, range: SliderRange.upright, format: "%+.1f°", model: model,
-                   onEditing: { model.straightening = $0 })
+        EditSlider(.straighten, model: model, onEditing: { model.straightening = $0 })
+        EditSlider(.vertical, model: model, onEditing: { model.straightening = $0 })
+        EditSlider(.horizontal, model: model, onEditing: { model.straightening = $0 })
         Note("Drag the frame's corners or inside it. ↵ or Done keeps the crop; Esc or Cancel puts it back.")
     }
 }

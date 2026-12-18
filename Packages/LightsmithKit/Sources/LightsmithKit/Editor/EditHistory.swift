@@ -31,6 +31,8 @@ public enum EditStepKind: Equatable, Sendable {
     case fromLibrary
     /// Undo Changes: back to the edit as it opened.
     case undoChanges
+    /// Claude's proposal, applied by the owner (the Mac's Claude connection).
+    case claude
 }
 
 public struct EditHistory: Equatable, Sendable {

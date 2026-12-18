@@ -534,16 +534,16 @@ private struct ToolPanel: View {
                     WhiteBalanceControls(model: model)
                     // Tone changes the light reaching the stock (FilmLight).
                     SectionHeader("Exposure")
-                    EditSlider("Exposure", value: $model.settings.exposure, range: SliderRange.exposure, format: "%+.2f EV", model: model)
-                    EditSlider("Contrast", value: $model.settings.contrast, model: model)
+                    EditSlider(.exposure, model: model)
+                    EditSlider(.contrast, model: model)
                     // Their Local share follows their strength (FilmTuning.shadowsLocal(for:)).
                     SectionHeader("Tones")
-                    EditSlider("Highlights", value: $model.settings.highlights, model: model)
-                    EditSlider("Shadows", value: $model.settings.shadows, model: model)
-                    EditSlider("Whites", value: $model.settings.whites, model: model)
-                    EditSlider("Blacks", value: $model.settings.blacks, model: model)
+                    EditSlider(.highlights, model: model)
+                    EditSlider(.shadows, model: model)
+                    EditSlider(.whites, model: model)
+                    EditSlider(.blacks, model: model)
                     SectionHeader("Haze")
-                    EditSlider("Dehaze", value: $model.settings.dehaze, model: model, track: .reversed)
+                    EditSlider(.dehaze, model: model)
                 case .color:
                     ColorControls(model: model)
                 case .stock:
@@ -763,6 +763,13 @@ private struct EditSlider: View {
         self.onEditing = onEditing
     }
 
+    /// One of the edit's whole-frame sliders (`EditControl`): its label, range, start, readout and track from the table.
+    init(_ control: EditControl, model: EditorModel, onEditing: ((Bool) -> Void)? = nil) {
+        self.init(control.title, value: Binding(get: { control.get(model.settings) }, set: { control.set(&model.settings, $0) }),
+                  range: control.range, defaultValue: control.defaultValue(model.settings), model: model, display: control.label,
+                  track: control.track, onEditing: onEditing)
+    }
+
     var body: some View {
         VStack(spacing: 0) {
             HStack {
@@ -914,11 +921,10 @@ private struct ColorControls: View {
         switch model.colorPage {
         case .basic:
             SectionHeader("Saturation")
-            EditSlider("Vibrance", value: $model.settings.vibrance, model: model, track: .saturation)
-            EditSlider("Saturation", value: $model.settings.saturation, model: model, track: .saturation)
-            EditSlider("Density", value: $model.settings.colorStudio.density, model: model)
-            EditSlider("Soften", value: $model.settings.soften, range: SliderRange.unit,
-                       defaultValue: EditSettings.defaultSoften, model: model)
+            EditSlider(.vibrance, model: model)
+            EditSlider(.saturation, model: model)
+            EditSlider(.density, model: model)
+            EditSlider(.soften, model: model)
         case .editor:
             RangeControls(model: model)
         case .balance:
@@ -1723,10 +1729,8 @@ private struct StockControls: View {
             if case .success(let url) = result { model.importStock(from: url) }
         }
         Caption(caption(choice))
-        if let path = choice.intensity {
-            EditSlider("Intensity", value: Binding(get: { model.settings[keyPath: path] }, set: { model.settings[keyPath: path] = $0 }),
-                       range: 0...1, defaultValue: choice.defaultIntensity,
-                       model: model, display: { "\(Int(($0 * 100).rounded()))%" })
+        if choice.intensity != nil {
+            EditSlider(.stockIntensity, model: model)
         }
         EffectsControls(model: model)
     }
@@ -1799,12 +1803,11 @@ private struct EffectsControls: View {
 
     var body: some View {
         SectionHeader("Optics")
-        EditSlider("Halation", value: $model.settings.halation, range: 0...1, model: model)
-        EditSlider("Vignette", value: $model.settings.vignette, model: model)
+        EditSlider(.halation, model: model)
+        EditSlider(.vignette, model: model)
         SectionHeader("Grain")
-        EditSlider("Amount", value: $model.settings.grain, range: 0...1, model: model)
-        EditSlider("Size", value: $model.settings.grainSize, range: 0...1, defaultValue: EditSettings.defaultGrainSize, model: model,
-                   display: { $0 < 0.34 ? "Fine" : $0 < 0.67 ? "Medium" : "Coarse" })
+        EditSlider(.grain, model: model)
+        EditSlider(.grainSize, model: model)
             .disabled(model.settings.grain <= 0.001)
         Caption("Zoom in to judge grain and halation: like film, they mostly disappear when the whole picture is small.")
     }
@@ -2651,15 +2654,15 @@ private struct DetailControls: View {
     var body: some View {
         Group {
             SectionHeader("Structure", first: true)
-            EditSlider("Texture", value: $model.settings.texture, model: model)
-            EditSlider("Clarity", value: $model.settings.clarity, model: model)
+            EditSlider(.texture, model: model)
+            EditSlider(.clarity, model: model)
             HStack(spacing: 8) {
-                EditSlider("Sharpening", value: $model.settings.sharpening, model: model)
+                EditSlider(.sharpening, model: model)
                 SharpeningEye(model: model)
             }
             SectionHeader("Lens")
             HStack(spacing: 8) {
-                EditSlider("Lens Blur", value: $model.settings.lensBlur, range: 0...1, model: model)
+                EditSlider(.lensBlur, model: model)
                 IconButton(model.showBlurMap ? "eye.fill" : "eye", on: model.showBlurMap,
                            label: model.showBlurMap ? "Hide Blur Map" : "Show Blur Map") { model.showBlurMap.toggle() }
             }
@@ -2730,12 +2733,9 @@ private struct CropBar: View {
         }
         // As the picture shows: the same drag turns it the same way, flipped or not.
         // A fine grid over the picture while any of these drags (`CropGrid`).
-        EditSlider("Straighten", value: $model.settings.shownStraighten, range: SliderRange.straighten, format: "%+.1f°", model: model,
-                   onEditing: { model.straightening = $0 })
-        EditSlider("Vertical", value: $model.settings.shownVertical, range: SliderRange.upright, format: "%+.1f°", model: model,
-                   onEditing: { model.straightening = $0 })
-        EditSlider("Horizontal", value: $model.settings.shownHorizontal, range: SliderRange.upright, format: "%+.1f°", model: model,
-                   onEditing: { model.straightening = $0 })
+        EditSlider(.straighten, model: model, onEditing: { model.straightening = $0 })
+        EditSlider(.vertical, model: model, onEditing: { model.straightening = $0 })
+        EditSlider(.horizontal, model: model, onEditing: { model.straightening = $0 })
         HStack(spacing: 4) {
             Button("Cancel", role: .cancel) { model.finishTool(keep: false) }
                 .buttonStyle(.bordered)

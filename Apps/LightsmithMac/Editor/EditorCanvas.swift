@@ -301,6 +301,14 @@ struct EditorCanvas: View {
         VStack {
             HStack(spacing: 8) {
                 if model.showingOriginal { pill("Before") }
+                // Whose picture it is while Claude's proposal is open (`ClaudeProposalMark` borders it).
+                if model.proposal != nil {
+                    if model.showsProposal {
+                        pill("Claude's proposal · not applied", tint: ClaudeStyle.tint)
+                    } else if !model.showingOriginal {
+                        pill("Your edit · Claude's proposal is open")
+                    }
+                }
                 if model.readOnly {
                     pill("View only").help("Edited in a newer version of Lightsmith: you can look, but changes here aren't saved.")
                 }
@@ -354,11 +362,13 @@ struct EditorCanvas: View {
         }
     }
 
-    private func pill(_ text: String) -> some View {
+    /// A status label; on `tint` (white text) for one that mustn't be missed.
+    private func pill(_ text: String, tint: Color? = nil) -> some View {
         Text(text)
             .font(.caption.weight(.semibold))
+            .foregroundStyle(tint == nil ? AnyShapeStyle(.primary) : AnyShapeStyle(.white))
             .padding(.horizontal, 10).padding(.vertical, 5)
-            .background(.ultraThinMaterial, in: Capsule())
+            .background(tint.map { AnyShapeStyle($0) } ?? AnyShapeStyle(.ultraThinMaterial), in: Capsule())
     }
 }
 

@@ -3,77 +3,158 @@ import Foundation
 import ImageIO
 import UniformTypeIdentifiers
 
-/// The editor's whole-frame sliders as Claude sees them (the Mac's MCP tools): a name as the
-/// panel shows it, its section (the group paste and presets use, `EditSettings.Group`), range and
-/// unit, what it does, and how to read it from an edit.
+/// One whole-frame slider, as every place that shows or sets it reads it: both editors' panels
+/// (`EditSlider(control, …)`), paste's summary, Auto's report, and Claude's tools and proposal.
+/// A name (unique: Claude asks by it, paste and Auto write it), the panel's label where a heading
+/// over it says the rest ("Amount" under Grain), its section (the group paste and presets use,
+/// `EditSettings.Group`), range, where it starts, how its value reads, its track, what it does,
+/// and how to read and set it on an edit.
 /// Masks, ranges, curves and per-person values aren't here: they need more than a number.
 public struct EditControl: Sendable {
+    /// How a value reads: on the slider (`label`) and in a line of text (`text`).
+    public enum Readout: Sendable, Equatable {
+        /// ×100, whole: most sliders (−100…100, or 0…100).
+        case hundredths
+        /// The value itself, signed, to `decimals` places, then its unit: "+0.30 EV", "+1.5°".
+        case value(decimals: Int, unit: String)
+        /// 0…1 as a percentage: Intensity.
+        case percent
+        /// Grain's size in words.
+        case grainSize
+    }
+
     public let name: String
+    public let title: String
     public let section: EditSettings.Group
     public let range: ClosedRange<Double>
-    public let unit: String?
+    public let readout: Readout
+    public let track: SliderTrack
     public let help: String
     public let get: @Sendable (EditSettings) -> Double
     /// Sets it on an edit, as the panel's slider does (the value already in range).
     public let set: @Sendable (inout EditSettings, Double) -> Void
+    /// Where the slider's tick is and a double-click puts it, on `settings`.
+    public let defaultValue: @Sendable (EditSettings) -> Double
 
-    public init(_ name: String, _ section: EditSettings.Group, range: ClosedRange<Double> = SliderRange.standard, unit: String? = nil,
-                _ help: String, get: @escaping @Sendable (EditSettings) -> Double,
-                set: @escaping @Sendable (inout EditSettings, Double) -> Void) {
+    public init(_ name: String, title: String? = nil, _ section: EditSettings.Group, range: ClosedRange<Double> = SliderRange.standard,
+                readout: Readout = .hundredths, track: SliderTrack = .plain, _ help: String,
+                defaultValue: @escaping @Sendable (EditSettings) -> Double = { _ in 0 },
+                get: @escaping @Sendable (EditSettings) -> Double, set: @escaping @Sendable (inout EditSettings, Double) -> Void) {
         self.name = name
+        self.title = title ?? name
         self.section = section
         self.range = range
-        self.unit = unit
+        self.readout = readout
+        self.track = track
         self.help = help
+        self.defaultValue = defaultValue
         self.get = get
         self.set = set
     }
 
     /// One field of the edit.
-    public init(_ name: String, _ section: EditSettings.Group, range: ClosedRange<Double> = SliderRange.standard, unit: String? = nil,
-                _ help: String, field: WritableKeyPath<EditSettings, Double>) {
+    public init(_ name: String, title: String? = nil, _ section: EditSettings.Group, range: ClosedRange<Double> = SliderRange.standard,
+                readout: Readout = .hundredths, track: SliderTrack = .plain, _ help: String, defaultValue: Double = 0,
+                field: WritableKeyPath<EditSettings, Double>) {
         nonisolated(unsafe) let field = field
-        self.init(name, section, range: range, unit: unit, help, get: { $0[keyPath: field] }, set: { $0[keyPath: field] = $1 })
+        self.init(name, title: title, section, range: range, readout: readout, track: track, help, defaultValue: { _ in defaultValue },
+                  get: { $0[keyPath: field] }, set: { $0[keyPath: field] = $1 })
     }
+
+    /// The unit Claude is told ("EV", "°"), when the value isn't a plain number.
+    public var unit: String? {
+        if case .value(_, let unit) = readout { unit } else { nil }
+    }
+
+    /// `v` as the slider's readout shows it: "25", "+0.30 EV", "80%", "Fine".
+    public func label(_ v: Double) -> String {
+        switch readout {
+        case .hundredths: String(Int(Self.whole(v * 100)))
+        case .value(let decimals, let unit): String(format: "%+.\(decimals)f", Self.rounded(v, decimals)) + (unit == "°" ? unit : " " + unit)
+        case .percent: "\(Int(Self.whole(v * 100)))%"
+        case .grainSize: v < 0.34 ? "Fine" : v < 0.67 ? "Medium" : "Coarse"
+        }
+    }
+
+    /// `v` in a line of text (paste's summary, Auto's report, Claude's proposal): as the slider
+    /// shows it, with its sign where the slider goes both ways or `signed` asks (an offset).
+    public func text(_ v: Double, signed: Bool = false) -> String {
+        let sign = signed || range.lowerBound < 0 ? "+" : ""
+        switch readout {
+        case .value: return label(v)
+        case .hundredths: return String(format: "%\(sign).0f", Self.whole(v * 100))
+        case .percent: return String(format: "%\(sign).0f%%", Self.whole(v * 100))
+        case .grainSize: return signed ? String(format: "%+.0f", Self.whole(v * 100)) : label(v)
+        }
+    }
+
+    /// Rounded, and never −0.
+    private static func whole(_ x: Double) -> Double { x.rounded() + 0 }
+    private static func rounded(_ x: Double, _ decimals: Int) -> Double {
+        let scale = pow(10, Double(decimals))
+        return (x * scale).rounded() / scale + 0
+    }
+}
+
+extension EditControl {
+    public static let exposure = EditControl("Exposure", .light, range: SliderRange.exposure, readout: .value(decimals: 2, unit: "EV"),
+                                             "Brightness in stops, on the light before the film stock", field: \.exposure)
+    public static let contrast = EditControl("Contrast", .light, "The stock's curve steeper or flatter about mid-grey", field: \.contrast)
+    public static let highlights = EditControl("Highlights", .light, "The bright end pulled down (negative) or lifted, keeping its texture",
+                                               field: \.highlights)
+    public static let shadows = EditControl("Shadows", .light, "The dark end lifted (positive) or deepened, keeping its texture",
+                                            field: \.shadows)
+    public static let whites = EditControl("Whites", .light, "Where white sits: brighter (positive) or held lower", field: \.whites)
+    public static let blacks = EditControl("Blacks", .light, "Where black sits: deeper (negative) or lifted", field: \.blacks)
+    public static let dehaze = EditControl("Dehaze", .light, track: .reversed, "Haze removed (positive) or added", field: \.dehaze)
+    public static let vibrance = EditControl("Vibrance", .colour, track: .saturation,
+                                             "Muted colours made more colourful, strong ones and skin less so", field: \.vibrance)
+    public static let saturation = EditControl("Saturation", .colour, track: .saturation,
+                                               "Every colour more or less colourful by the same proportion, brightness kept",
+                                               field: \.saturation)
+    public static let density = EditControl("Density", .colour,
+                                            "Resolve's Color Density: rich colours made deeper and darker, as film dyes are (below 0, lighter and paler); greys untouched",
+                                            field: \.colorStudio.density)
+    public static let soften = EditControl("Soften", .colour, range: SliderRange.unit, "The most saturated colours eased in before the stock",
+                                           defaultValue: EditSettings.defaultSoften, field: \.soften)
+    /// The chosen stock's own amount (a look's, else the film stock's).
+    public static let stockIntensity = EditControl("Stock Intensity", title: "Intensity", .look, range: SliderRange.unit, readout: .percent,
+                                                   "The film stock mixed with Neutral: 1 is all stock, 0 none",
+                                                   defaultValue: { StockChoice($0).defaultIntensity },
+                                                   get: { s in s[keyPath: StockChoice(s).intensity ?? \.stockAmount] },
+                                                   set: { s, v in s[keyPath: StockChoice(s).intensity ?? \.stockAmount] = v })
+    public static let halation = EditControl("Halation", .look, range: SliderRange.unit, "Red glow round bright highlights, as film's",
+                                             field: \.halation)
+    public static let vignette = EditControl("Vignette", .look, "Corners darker (negative) or lighter", field: \.vignette)
+    public static let grain = EditControl("Grain", title: "Amount", .look, range: SliderRange.unit, "Film grain amount", field: \.grain)
+    public static let grainSize = EditControl("Grain Size", title: "Size", .look, range: SliderRange.unit, readout: .grainSize,
+                                              "Film grain size", defaultValue: EditSettings.defaultGrainSize, field: \.grainSize)
+    public static let texture = EditControl("Texture", .detail, "Fine detail (leaves, fabric, bark) brought out (positive) or softened",
+                                            field: \.texture)
+    public static let clarity = EditControl("Clarity", .detail, "Local contrast: structure brought out (positive) or softened",
+                                            field: \.clarity)
+    public static let sharpening = EditControl("Sharpening", .detail, "Edges at about a pixel: crisper (positive) or softer",
+                                               field: \.sharpening)
+    public static let lensBlur = EditControl("Lens Blur", .detail, range: SliderRange.unit, "The background blurred by its measured depth",
+                                             field: \.lensBlur)
+    public static let straighten = EditControl("Straighten", .geometry, range: SliderRange.straighten, readout: .value(decimals: 1, unit: "°"),
+                                               "Rotation to level the horizon", field: \.shownStraighten)
+    public static let vertical = EditControl("Vertical", .geometry, range: SliderRange.upright, readout: .value(decimals: 1, unit: "°"),
+                                             "Converging verticals corrected", field: \.shownVertical)
+    public static let horizontal = EditControl("Horizontal", .geometry, range: SliderRange.upright, readout: .value(decimals: 1, unit: "°"),
+                                               "Converging horizontals corrected", field: \.shownHorizontal)
 }
 
 public enum EditControls {
     public static let all: [EditControl] = wholeFrame + faces
 
-    private static let wholeFrame: [EditControl] = [
-        EditControl("Exposure", .light, range: SliderRange.exposure, unit: "EV",
-                    "Brightness in stops, on the light before the film stock", field: \.exposure),
-        EditControl("Contrast", .light, "The stock's curve steeper or flatter about mid-grey", field: \.contrast),
-        EditControl("Highlights", .light, "The bright end pulled down (negative) or lifted, keeping its texture", field: \.highlights),
-        EditControl("Shadows", .light, "The dark end lifted (positive) or deepened, keeping its texture", field: \.shadows),
-        EditControl("Whites", .light, "Where white sits: brighter (positive) or held lower", field: \.whites),
-        EditControl("Blacks", .light, "Where black sits: deeper (negative) or lifted", field: \.blacks),
-        EditControl("Dehaze", .light, "Haze removed (positive) or added", field: \.dehaze),
-        EditControl("Vibrance", .colour, "Muted colours made more colourful, strong ones and skin less so", field: \.vibrance),
-        EditControl("Saturation", .colour, "Every colour more or less colourful by the same proportion, brightness kept",
-                    field: \.saturation),
-        EditControl("Density", .colour,
-                    "Resolve's Color Density: rich colours made deeper and darker, as film dyes are (below 0, lighter and paler); greys untouched",
-                    field: \.colorStudio.density),
-        EditControl("Soften", .colour, range: SliderRange.unit, "The most saturated colours eased in before the stock",
-                    field: \.soften),
-        EditControl("Stock Intensity", .look, range: SliderRange.unit, "The film stock mixed with Neutral: 1 is all stock, 0 none",
-                    get: { s in s[keyPath: StockChoice(s).intensity ?? \.stockAmount] },
-                    set: { s, v in s[keyPath: StockChoice(s).intensity ?? \.stockAmount] = v }),
-        EditControl("Halation", .look, range: SliderRange.unit, "Red glow round bright highlights, as film's", field: \.halation),
-        EditControl("Vignette", .look, "Corners darker (negative) or lighter", field: \.vignette),
-        EditControl("Grain", .look, range: SliderRange.unit, "Film grain amount", field: \.grain),
-        EditControl("Grain Size", .look, range: SliderRange.unit, "Film grain size", field: \.grainSize),
-        EditControl("Texture", .detail, "Fine detail (leaves, fabric, bark) brought out (positive) or softened", field: \.texture),
-        EditControl("Clarity", .detail, "Local contrast: structure brought out (positive) or softened", field: \.clarity),
-        EditControl("Sharpening", .detail, "Edges at about a pixel: crisper (positive) or softer", field: \.sharpening),
-        EditControl("Lens Blur", .detail, range: SliderRange.unit, "The background blurred by its measured depth", field: \.lensBlur),
-        EditControl("Straighten", .geometry, range: SliderRange.straighten, unit: "°", "Rotation to level the horizon",
-                    field: \.shownStraighten),
-        EditControl("Vertical", .geometry, range: SliderRange.upright, unit: "°", "Converging verticals corrected",
-                    field: \.shownVertical),
-        EditControl("Horizontal", .geometry, range: SliderRange.upright, unit: "°", "Converging horizontals corrected",
-                    field: \.shownHorizontal),
+    /// The whole-frame sliders, in the panels' order within each section.
+    public static let wholeFrame: [EditControl] = [
+        .exposure, .contrast, .highlights, .shadows, .whites, .blacks, .dehaze,
+        .vibrance, .saturation, .density, .soften,
+        .stockIntensity, .halation, .vignette, .grain, .grainSize,
+        .texture, .clarity, .sharpening, .lensBlur,
+        .straighten, .vertical, .horizontal,
     ]
 
     /// Face Enhance's, from the list the renderer, paste and both editors share

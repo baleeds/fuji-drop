@@ -87,22 +87,8 @@ struct LibraryPhotoViewer: View {
         // Another day picked in the sidebar: the gallery stays, and ← → page it, not the sidebar.
         .onChange(of: model.scope) { focused = true }
         // The editor's own keys first; then the grid's and the gallery's (`libraryKeys`).
-        .onKeyPress(.return) {
-            guard editing else { return .ignored }
-            if editor.isSelectingObject {
-                // As its Done: not while Vision's working on a click.
-                if !editor.selecting { editor.doneSelecting() }
-                return .handled
-            }
-            // Remove: as its bar's Remove while something's marked; otherwise, as Crop, Done.
-            if editor.hasMarked {
-                editor.removeMarked()
-                return .handled
-            }
-            guard editor.frameTool != nil else { return .ignored }
-            editor.finishTool(keep: true)
-            return .handled
-        }
+        // ↵: the open mode's Done (Claude's proposal's Apply, Crop's Done…).
+        .onKeyPress(.return) { editing && editor.confirmMode() ? .handled : .ignored }
         .onKeyPress(characters: .init(charactersIn: "\\aAcCrRyY"), phases: .down) { press in
             guard editing, press.modifiers.isDisjoint(with: [.command, .control, .option]) else { return .ignored }
             switch press.characters.lowercased() {
