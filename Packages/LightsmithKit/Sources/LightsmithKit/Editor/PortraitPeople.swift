@@ -205,3 +205,43 @@ extension EditSettings {
         return out
     }
 }
+
+extension EditSettings {
+    // MARK: The editors' strip and zoom
+
+    /// The key the face `index` of `faces` (measured over a picture `size`) is kept under: its
+    /// matched person's, so their values carry on, else the face's own.
+    public func portraitKey(_ index: Int, of faces: [FaceParts.Face], in size: CGSize) -> FaceKey {
+        portraitPeople(on: faces, in: size)[index]?.face ?? FaceKey(faces[index], in: size)
+    }
+
+    /// A face's square in the finished picture (normalized, top-left origin; the box round it
+    /// after rotation): `faceFraming` × its longer side, centred on it, as the strip crops it and
+    /// the editors zoom to it. `picture`: the size the face was measured over; `source`: the
+    /// photo's. Nil when its middle is cropped away.
+    public func shownFace(_ face: FaceParts.Face, picture: CGSize, source: CGSize) -> CGRect? {
+        guard picture.width > 0, picture.height > 0 else { return nil }
+        func shown(_ x: CGFloat, _ y: CGFloat) -> CGPoint {
+            EditRenderer.shownPoint(CGPoint(x: x / picture.width, y: y / picture.height), settings: self, size: source, cropShown: true)
+        }
+        let b = face.bounds
+        let middle = shown(b.midX, b.midY)
+        guard (0...1).contains(middle.x), (0...1).contains(middle.y) else { return nil }
+        let half = max(b.width, b.height) * Self.faceFraming / 2
+        let corners = [shown(b.midX - half, b.midY - half), shown(b.midX + half, b.midY - half),
+                       shown(b.midX - half, b.midY + half), shown(b.midX + half, b.midY + half)]
+        let xs = corners.map(\.x), ys = corners.map(\.y)
+        return CGRect(x: xs.min()!, y: ys.min()!, width: xs.max()! - xs.min()!, height: ys.max()! - ys.min()!)
+    }
+
+    /// A face's square in its longer sides: a little room round it.
+    public static let faceFraming = 1.6
+}
+
+extension EditMasks {
+    /// The size the masks were measured over (the fixed decode), pixels: what faces and people
+    /// are placed in.
+    public var pictureSize: CGSize? {
+        people?.person.extent.size ?? faces?.masks.values.first?.extent.size
+    }
+}

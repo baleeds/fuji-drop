@@ -304,8 +304,19 @@ public struct MaskOverlay: Equatable, Sendable {
     /// (`LensBlur.blurMapTint`).
     public var showsBlurMap = false
 
+    /// Portrait's one person (a face's index): only their share of what's shown (`PeopleSplit`).
+    public var person: Int?
+
     /// What Portrait found (its eye): the person and their skin tinted, and each face's parts.
     public static let portrait = MaskOverlay(layers: [Mask(.person), Mask(.skin)], faces: true)
+
+    /// Portrait's eye with one person selected (nil: everyone, `portrait`): their person, skin and
+    /// face parts only.
+    public static func portrait(person: Int?) -> MaskOverlay {
+        var o = portrait
+        o.person = person
+        return o
+    }
 
     /// The blur already there, as Lens Blur reads it.
     public static let blurMap: MaskOverlay = { var o = MaskOverlay(layers: [], faces: false); o.showsBlurMap = true; return o }()
@@ -334,8 +345,15 @@ public struct MaskOverlay: Equatable, Sendable {
     public func tint(_ masks: EditMasks, guide: CIImage) -> CIImage? {
         if showsBlurMap { return LensBlur.blurMapTint(masks: masks, guide: guide) }
         let resolver = EditRenderer.MaskResolver(masks: masks, guide: guide)
-        let found = layers.compactMap { layer in resolver.mask(layer).map { (layer.region, $0) } }
         let extent = guide.extent
+        // One person's: everything × their share (the parts' tints, premultiplied, too).
+        let share = person.flatMap { i in masks.split.flatMap { i < $0.shares.count ? $0.shares[i] : nil } }
+            .map { EditRenderer.heldEnlarged($0, guide: guide) }
+        func theirs(_ image: CIImage) -> CIImage {
+            guard let share else { return image }
+            return image.applyingFilter("CIMultiplyCompositing", parameters: [kCIInputBackgroundImageKey: share]).cropped(to: extent)
+        }
+        let found = layers.compactMap { layer in resolver.mask(layer).map { (layer.region, theirs($0)) } }
         if outlining { return Self.outline(found.map(\.1), extent: extent) }
         // Each layer's colour where it is, at `strength`, stacked in order; then multiplied by the
         // picture in grey (lifted, so dark areas still take it) in one pass, however many layers.
@@ -359,7 +377,7 @@ public struct MaskOverlay: Equatable, Sendable {
                 .applyingFilter("CISourceInCompositing", parameters: [kCIInputBackgroundImageKey: stack]))
         }
         // People can have faces with no person or skin mask: their parts still show (undimmed).
-        if faces, let parts = masks.faces?.overlay(over: extent) { tints.append(parts) }
+        if faces, let parts = masks.faces?.overlay(over: extent) { tints.append(theirs(parts)) }
         var below: CIImage?
         if !removing, let first = found.first?.1 {
             let union = found.dropFirst().reduce(first) {

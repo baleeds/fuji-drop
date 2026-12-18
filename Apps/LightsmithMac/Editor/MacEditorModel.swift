@@ -196,6 +196,7 @@ final class MacEditorModel: ObservableObject {
         didSet {
             guard tool != oldValue else { return }
             if tool == .masks || tool == .portrait { findMasks() }
+            if tool == .portrait { measureSplitIfMissing() }
             if tool == .stock { scheduleThumbnails(); Task { await refreshRefinedStocks() } }
             if tool != .masks { selectionOpen = false; showMask = false }
             if tool != .detail { showBlurMap = false }
@@ -1001,7 +1002,9 @@ final class MacEditorModel: ObservableObject {
         didSet { if pickingNeutral { selectingScopeRegion = false } }
     }
 
-    @Published private(set) var masks = MasksState.unknown
+    @Published private(set) var masks = MasksState.unknown {
+        didSet { if masks.masks != nil { measureSplitIfMissing() } }
+    }
     /// The Masks tool's selected item (a layer's id; docs/MASKS-PLAN.md M3); nil: the first.
     @Published var selectedMask: UUID? {
         didSet {
@@ -1044,6 +1047,64 @@ final class MacEditorModel: ObservableObject {
     }
     /// The faces found, for Portrait's count; nil until the masks are.
     var portraitFaceCount: Int? { masks.masks.map { $0.faces?.faces.count ?? 0 } }
+
+    // MARK: Portrait's people (docs/PER-PERSON-PLAN.md)
+
+    /// Portrait's selected person: a face's index in the masks' faces (largest first); nil: All.
+    /// Kept while switching tools; All again on another photo.
+    @Published var portraitPerson: Int? {
+        didSet { if portraitPerson != oldValue, overlay != nil { overlayChanged() } }
+    }
+    /// The faces found and the size they were measured over; nil until the masks are, or with
+    /// no faces.
+    var portraitFaces: (faces: [FaceParts.Face], size: CGSize)? {
+        guard let m = masks.masks, let faces = m.faces?.faces, !faces.isEmpty, let size = m.pictureSize else { return nil }
+        return (faces, size)
+    }
+    /// The selected person's key: whom their sliders read and write (nil: All).
+    var portraitPersonKey: FaceKey? {
+        guard let i = portraitPerson, let found = portraitFaces, i < found.faces.count else { return nil }
+        return settings.portraitKey(i, of: found.faces, in: found.size)
+    }
+    /// Face `index`'s square in the finished picture (`EditSettings.shownFace`); nil when it's
+    /// cropped away.
+    func shownFace(_ index: Int) -> CGRect? {
+        guard let found = portraitFaces, index < found.faces.count, let source else { return nil }
+        return settings.shownFace(found.faces[index], picture: found.size, source: source.size)
+    }
+    /// Whether face `index`'s person has values of their own (their square's dot).
+    func hasOverrides(_ index: Int) -> Bool {
+        guard let found = portraitFaces, index < found.faces.count else { return false }
+        return settings.portraitPeople(on: found.faces, in: found.size)[index].map { !$0.values.isEmpty } ?? false
+    }
+    /// Where the canvas zooms for Portrait: the selected person's face, while Portrait shows; nil
+    /// otherwise (back to fit).
+    var portraitZoom: CGRect? {
+        guard tool == .portrait, frameTool == nil, let i = portraitPerson else { return nil }
+        return shownFace(i)
+    }
+    /// Whether a person's sliders can move: their share of the people is measured.
+    var portraitSplitReady: Bool { masks.masks?.split != nil }
+
+    private var measuringSplit = false
+
+    /// Masks saved before people were split (`MeasurementKey` 3) split now, for Portrait's people:
+    /// not saved, measured again the next time the photo opens.
+    private func measureSplitIfMissing() {
+        guard !measuringSplit, tool == .portrait || !settings.portraitPeople.isEmpty, let found = masks.masks, found.split == nil,
+              found.faces?.faces.isEmpty == false, let reading = engine?.reading else { return }
+        measuringSplit = true
+        let generation = self.generation
+        Task {
+            let measured = await Background.editor { reading.measuringSplit(found) }
+            measuringSplit = false
+            guard generation == self.generation, var current = masks.masks, current.split == nil,
+                  let split = measured.split else { return }
+            current.split = split
+            masks = .found(current)
+            if !settings.portraitPeople.isEmpty { pictureChanged() }
+        }
+    }
     /// The Detail tool's Lens Blur eye: the blur already there shown over the picture
     /// (`MaskOverlay.blurMap`), what's out of focus tinted, what's in focus dimmed.
     @Published var showBlurMap = false {
@@ -1188,6 +1249,7 @@ final class MacEditorModel: ObservableObject {
                 // A read-only variant says so in its "View only" pill (`EditorCanvas`), not here.
                 if !notes.isEmpty { say(notes.joined(separator: " ")) }
                 if tool == .masks || tool == .portrait { findMasks() }
+            if tool == .portrait { measureSplitIfMissing() }
                 // Whether it has people (the Portrait tab): its saved masks' say, else people and
                 // faces measured first, ahead of the other masks (which then reuse them). Below
                 // anything on screen, and skipped if the photo's left before its turn.
@@ -1255,6 +1317,7 @@ final class MacEditorModel: ObservableObject {
         analysis = nil
         masks = .unknown
         masksTask = nil
+        portraitPerson = nil
         autoStage = nil
         autoReport = nil
         autoUndo = nil
@@ -1569,6 +1632,7 @@ final class MacEditorModel: ObservableObject {
         switch panelTool {
         case .masks: return selectedItem?.title ?? tool.rawValue
         case .color: return colorPage.rawValue
+        case .portrait where portraitPersonKey != nil: return "Person"
         default: return panelTool.rawValue
         }
     }
@@ -1609,7 +1673,8 @@ final class MacEditorModel: ObservableObject {
             // The selected mask's adjustments at none; the layer stays.
             if let item = selectedItem { s.resetMaskItem(item) }
         case .portrait:
-            s.resetPortrait()
+            // A person selected: their own values only (they follow All again).
+            if let person = portraitPersonKey { s.resetPortrait(person: person) } else { s.resetPortrait() }
         default:
             s.copy(tool.part, from: fresh)
         }
@@ -1933,7 +1998,7 @@ final class MacEditorModel: ObservableObject {
             return canMarkRemoval ? removing?.overlay : nil
         }
         if tool == .detail { return showBlurMap ? .blurMap : nil }
-        if tool == .portrait { return showPortrait && !comparing && !showingOriginal ? .portrait : nil }
+        if tool == .portrait { return showPortrait && !comparing && !showingOriginal ? .portrait(person: portraitPerson) : nil }
         guard showMask, tool == .masks, let item = selectedItem else { return nil }
         return MaskOverlay(item)
     }

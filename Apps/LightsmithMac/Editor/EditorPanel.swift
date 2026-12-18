@@ -696,15 +696,20 @@ struct PageTab: View {
 struct SectionHeader: View {
     let title: String
     let first: Bool
-    init(_ title: String, first: Bool = false) { (self.title, self.first) = (title, first) }
+    /// A dot after it: Portrait's person has values of their own here.
+    let dot: Bool
+    init(_ title: String, first: Bool = false, dot: Bool = false) { (self.title, self.first, self.dot) = (title, first, dot) }
 
     var body: some View {
-        Text(title.uppercased())
-            .font(.caption.weight(.semibold))
-            .tracking(0.8)
-            .foregroundStyle(.secondary)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(.top, first ? 4 : 12)
+        HStack(spacing: 5) {
+            Text(title.uppercased())
+                .font(.caption.weight(.semibold))
+                .tracking(0.8)
+                .foregroundStyle(.secondary)
+            if dot { Circle().fill(Color.lightsmith).frame(width: 5, height: 5) }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.top, first ? 4 : 12)
     }
 }
 
@@ -1704,35 +1709,42 @@ private struct MaskSliderRow: View {
     let region: MaskRegion
     let value: Binding<Double>
     var title: String?
+    /// Where a double-click puts it back: a Portrait person's is All's value.
+    var defaultValue: Double = 0
 
     var body: some View {
         switch kind {
-        case .exposure: EditSlider(title ?? "Exposure", value: value, range: region.exposureRange, format: "%+.2f EV", model: model)
+        case .exposure:
+            EditSlider(title ?? "Exposure", value: value, range: region.exposureRange, format: "%+.2f EV", defaultValue: defaultValue, model: model)
         case .temperature:
-            EditSlider("Temperature", value: value, model: model, display: { v in
+            EditSlider("Temperature", value: value, defaultValue: defaultValue, model: model, display: { v in
                 model.source?.regionTemperatureLabel(slider: v, edit: model.settings.temperature) ?? EditRenderer.Source.tintLabel(v)
             }, track: kind.track)
-        case .tint: EditSlider("Tint", value: value, model: model, display: EditRenderer.Source.tintLabel, track: kind.track)
+        case .tint:
+            EditSlider("Tint", value: value, defaultValue: defaultValue, model: model, display: EditRenderer.Source.tintLabel, track: kind.track)
         case .lensBlur: EditSlider("Lens Blur", value: value, model: model)
-        case .uniformity: EditSlider("Uniformity", value: value, range: 0...1, model: model)
+        case .uniformity: EditSlider("Uniformity", value: value, range: 0...1, defaultValue: defaultValue, model: model)
         case .sharpening:
             HStack(spacing: 6) {
                 EditSlider("Sharpening", value: value, model: model)
                 SharpeningEye(model: model)
             }
-        default: EditSlider(title ?? kind.title, value: value, model: model, track: kind.track)
+        default: EditSlider(title ?? kind.title, value: value, defaultValue: defaultValue, model: model, track: kind.track)
         }
     }
 }
 
-/// Portrait (docs/PORTRAIT-PLAN.md): everyone in the photo at once. Person and Skin are the
-/// person and skin layers (`settings[.person]`, `[.skin]`; moving one adds them); Face, Eyes,
-/// Mouth and Hair are Face Enhance, on each face.
+/// Portrait (docs/PORTRAIT-PLAN.md): everyone in the photo at once, or one person
+/// (docs/PER-PERSON-PLAN.md). Person and Skin are the person and skin layers (`settings[.person]`,
+/// `[.skin]`; moving one adds them); Face, Eyes, Mouth and Hair are Face Enhance, on each face.
+/// With a person selected in the strip, the sliders are theirs: All's value until moved, a
+/// double-click back to it.
 private struct PortraitControls: View {
     @ObservedObject var model: MacEditorModel
 
     var body: some View {
         let people = model.portraitHasPeople, faces = model.portraitHasFaces
+        let person = model.portraitPersonKey
         if model.masks.isFinding {
             HStack(spacing: 6) {
                 ProgressView().controlSize(.mini)
@@ -1740,35 +1752,72 @@ private struct PortraitControls: View {
             }
         } else if model.masks.masks != nil, !people, !faces {
             Note("No people found in this photo.")
-        } else if let count = model.portraitFaceCount {
+        } else if model.portraitFaceCount != nil {
             HStack(spacing: 6) {
-                Text(count == 0 ? "No faces" : count == 1 ? "1 face" : "\(count) faces")
-                    .font(.callout).foregroundStyle(.secondary)
-                Spacer()
+                let shown = shownFaces
+                if shown.isEmpty {
+                    Text("No faces").font(.callout).foregroundStyle(.secondary)
+                } else {
+                    FacesStrip(picture: model.picture, faces: shown, dots: Set(shown.map(\.index).filter(model.hasOverrides)),
+                               selected: $model.portraitPerson)
+                }
+                Spacer(minLength: 0)
                 Button { model.showPortrait.toggle() } label: {
                     Image(systemName: model.showPortrait ? "eye.fill" : "eye")
                         .foregroundStyle(model.showPortrait ? Color.accentColor : .secondary)
                 }
                 .buttonStyle(.borderless)
-                .help(model.showPortrait ? "Hide what was found" : "Show what was found: the person, their skin and each face's parts")
+                .help(model.showPortrait ? "Hide what was found"
+                      : person == nil ? "Show what was found: the person, their skin and each face's parts"
+                      : "Show what was found for this person: their body, skin and face")
+            }
+            if person != nil, !model.portraitSplitReady {
+                HStack(spacing: 6) {
+                    ProgressView().controlSize(.mini)
+                    Text("Finding people…").font(.caption).foregroundStyle(.secondary)
+                }
             }
         }
+        // A person's sliders wait for their share of the people.
+        let ready = person == nil || model.portraitSplitReady
         ForEach(PortraitSection.allCases) { section in
             Group {
-                SectionHeader(section.rawValue)
-                ForEach(section.sliders(in: model.settings), id: \.self, content: slider)
+                SectionHeader(section.rawValue, dot: person.map { section.isOverridden(model.settings, person: $0) } ?? false)
+                ForEach(section.sliders(in: model.settings, person: person), id: \.self) { slider($0, person: person) }
             }
-            .disabled(section.isPeople ? !people : !faces)
+            .disabled((section.isPeople ? !people : !faces) || !ready)
         }
     }
 
-    @ViewBuilder private func slider(_ slider: PortraitSection.Slider) -> some View {
+    /// The faces in the strip: those not cropped away, largest first.
+    private var shownFaces: [(index: Int, square: CGRect)] {
+        (model.portraitFaces?.faces.indices ?? 0..<0).compactMap { i in model.shownFace(i).map { (i, $0) } }
+    }
+
+    @ViewBuilder private func slider(_ slider: PortraitSection.Slider, person: FaceKey?) -> some View {
+        // All's value is a person's default: their reset goes back to it.
+        let anchor = person == nil ? 0 : slider.control.map(model.settings.allValue) ?? 0
         switch slider {
         case let .layer(region, kind, title):
-            MaskSliderRow(model: model, kind: kind, region: region, value: $model.settings[region][dynamicMember: kind.keyPath], title: title)
+            let value = slider.control.map { $model.settings.portrait($0, person: person) }
+                ?? $model.settings[region][dynamicMember: kind.keyPath]
+            MaskSliderRow(model: model, kind: kind, region: region, value: value, title: title, defaultValue: anchor)
         case let .face(title, path):
-            EditSlider(title, value: $model.settings[dynamicMember: path], range: SliderRange.unit, model: model)
+            let value = slider.control.map { $model.settings.portrait($0, person: person) } ?? $model.settings[dynamicMember: path]
+            EditSlider(title, value: value, range: SliderRange.unit, defaultValue: anchor, model: model)
         }
+    }
+}
+
+/// Portrait's strip, redrawn with the preview (the rest of the panel isn't).
+private struct FacesStrip: View {
+    @ObservedObject var picture: MacEditorPicture
+    let faces: [(index: Int, square: CGRect)]
+    let dots: Set<Int>
+    @Binding var selected: Int?
+
+    var body: some View {
+        PortraitStrip(picture: picture.preview, tinted: picture.tinted, faces: faces, dots: dots, selected: $selected)
     }
 }
 
