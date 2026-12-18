@@ -22,6 +22,11 @@ struct EditorStage: View {
                 ViewOnlyBar(libraryPhoto: libraryPhoto, reason: reason,
                             findOriginal: { library.findOriginal(of: libraryPhoto.id) }, retry: { editor.retry(libraryPhoto.id) })
             }
+        }
+        // An overlay, not a layer of the ZStack: it takes the stage's size and never sets it. As a
+        // layer, the question's wrapped text, measured at a sliver of width, made the stage (and
+        // with it the panel's row) far taller than the window, pushing the sliders out of view.
+        .overlay {
             if let claude { ClaudeEditorOverlay(connection: claude, access: claude.access, photoKey: libraryPhoto.id) }
         }
         .onAppear {
