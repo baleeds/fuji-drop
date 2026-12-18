@@ -65,6 +65,20 @@ extension PortraitSection.Slider {
     }
 }
 
+extension PortraitSection.Slider {
+    /// Its value for `person` (nil: All) in `settings`, and where a reset puts it: a person's
+    /// default is All's value. People's Lens Blur from older edits (no control) is All's alone.
+    func value(in settings: Binding<EditSettings>, person: FaceKey?) -> (value: Binding<Double>, default: Double) {
+        guard let control else {
+            switch self {
+            case let .layer(region, slider, _): return (settings[region][dynamicMember: slider.keyPath], 0)
+            case let .face(_, path): return (settings[dynamicMember: path], 0)
+            }
+        }
+        return (settings.portrait(control, person: person), person == nil ? 0 : settings.wrappedValue.allValue(control))
+    }
+}
+
 extension PortraitSection {
     /// The sliders it shows with `person` selected (nil: All, `sliders(in:)`): a person's are the
     /// ones they can have their own of.

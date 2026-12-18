@@ -256,18 +256,17 @@ final class ZoomingScrollView: UIScrollView, UIScrollViewDelegate {
     /// Zooms onto `rect` when it changes (`ZoomableImage.focus`); back to fit when it goes.
     func setFocus(_ rect: CGRect?, fullPixels: CGSize) {
         guard rect != focus else { return }
-        let had = focus != nil
+        let old = focus
         focus = rect
         guard let rect else {
-            if had { apply(.fit, animated: true) }
+            if old != nil { apply(.fit, animated: true) }
             return
         }
         let fitted = fittedSize()
         guard fitted.width > 0, fitted.height > 0 else { return }
-        let k = min(bounds.width / max(rect.width * fitted.width, 1), bounds.height / max(rect.height * fitted.height, 1))
-        // 100 %: one finished-picture pixel to each screen pixel.
-        let full = max(fullPixels.width, fullPixels.height) / traitCollection.displayScale / max(fitted.width, fitted.height)
-        let target = Viewport(zoom: min(max(k, 1), max(full, 1)), center: CGPoint(x: rect.midX, y: rect.midY))
+        let full = fullZoom(finished: fullPixels, fitted: fitted, displayScale: traitCollection.displayScale)
+        let target = Viewport(zoom: PortraitStrip.zoom(toFit: rect, fitted: fitted, view: bounds.size, full: full),
+                              center: CGPoint(x: rect.midX, y: rect.midY))
         if contentSize.width > 0 { apply(target, animated: true) } else { keptViewport = target }
     }
 

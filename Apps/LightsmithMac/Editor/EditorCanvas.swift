@@ -223,9 +223,7 @@ struct EditorCanvas: View {
     /// 100 %: one RAW pixel to each screen pixel.
     private func zoomScale(_ fitted: CGSize) -> CGFloat {
         guard let source = model.source else { return 2 }
-        let full = model.settings.finishedSize(of: source.size)
-        let k = max(full.width, full.height) / displayScale / max(fitted.width, fitted.height)
-        return max(k, 1)
+        return fullZoom(finished: model.settings.finishedSize(of: source.size), fitted: fitted, displayScale: displayScale)
     }
 
     /// Where the picture's top-left sits: centred when it fits, else round `center`, never

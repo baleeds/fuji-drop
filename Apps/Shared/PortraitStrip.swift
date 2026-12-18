@@ -5,10 +5,10 @@ import SwiftUI
 /// four faces tiled, then each face shown, largest first, cropped from the edited picture. The
 /// selected square has the accent border; a dot means the person has values of their own.
 struct PortraitStrip: View, Equatable {
-    /// The edited picture the faces are cropped from, and whether a mask's tint is over it (then
-    /// the crops of the last picture without one stay).
+    /// The edited picture the faces are cropped from, and whether to keep the crops as they are
+    /// (a mask's tint over the picture, a slider dragging: they follow it once it settles).
     let picture: CGImage?
-    let tinted: Bool
+    let hold: Bool
     /// The faces shown (`EditSettings.portraitFaces`).
     let faces: [PortraitFace]
     /// The selected face's index (nil: All), and what a tap selects.
@@ -19,7 +19,7 @@ struct PortraitStrip: View, Equatable {
 
     /// Redrawn only for what it shows (not each edit the panel redraws for).
     static func == (a: Self, b: Self) -> Bool {
-        a.picture === b.picture && a.tinted == b.tinted && a.faces == b.faces && a.selected == b.selected && a.side == b.side
+        (a.hold && b.hold || a.picture === b.picture) && a.hold == b.hold && a.faces == b.faces && a.selected == b.selected && a.side == b.side
     }
 
     var body: some View {
@@ -36,16 +36,16 @@ struct PortraitStrip: View, Equatable {
             }
             .padding(2)
         }
-        .onChange(of: CropKey(picture: picture.map(ObjectIdentifier.init), tinted: tinted, squares: faces.map(\.square)), initial: true) {
-            guard !tinted, let picture else { return }
+        .onChange(of: CropKey(picture: picture.map(ObjectIdentifier.init), hold: hold, squares: faces.map(\.square)), initial: true) {
+            guard !hold, let picture else { return }
             crops = Dictionary(uniqueKeysWithValues: faces.compactMap { f in Self.crop(picture, f.square).map { (f.index, $0) } })
         }
     }
 
-    /// What the crops are made from: made again when it changes, the picture untinted.
+    /// What the crops are made from: made again when it changes, unless held.
     private struct CropKey: Equatable {
         let picture: ObjectIdentifier?
-        let tinted: Bool
+        let hold: Bool
         let squares: [CGRect]
     }
 

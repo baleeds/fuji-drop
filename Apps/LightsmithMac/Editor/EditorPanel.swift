@@ -1745,7 +1745,7 @@ private struct PortraitControls: View {
     var body: some View {
         let people = model.portraitHasPeople, faces = model.portraitHasFaces
         let shown = model.portraitFaces
-        let person = model.portraitPerson.flatMap { i in shown.first { $0.index == i }?.key }
+        let person = model.portraitSelected(in: shown)?.key
         if model.masks.isFinding {
             HStack(spacing: 6) {
                 ProgressView().controlSize(.mini)
@@ -1758,7 +1758,9 @@ private struct PortraitControls: View {
                 if shown.isEmpty {
                     Text("No faces").font(.callout).foregroundStyle(.secondary)
                 } else {
-                    FacesStrip(picture: model.picture, faces: shown, selected: model.portraitPerson) { model.portraitPerson = $0 }
+                    FacesStrip(picture: model.picture, dragging: model.dragging, faces: shown, selected: model.portraitPerson) {
+                        model.portraitPerson = $0
+                    }
                 }
                 Spacer(minLength: 0)
                 Button { model.showPortrait.toggle() } label: {
@@ -1790,16 +1792,12 @@ private struct PortraitControls: View {
 
     @ViewBuilder private func slider(_ slider: PortraitSection.Slider, person: FaceKey?) -> some View {
         // All's value is a person's default: their reset goes back to it.
-        let control = slider.control
-        let anchor = person == nil ? 0 : control.map(model.settings.allValue) ?? 0
-        // People's Lens Blur from older edits (no control): All's alone.
-        let own = control.map { $model.settings.portrait($0, person: person) }
+        let v = slider.value(in: $model.settings, person: person)
         switch slider {
         case let .layer(region, kind, title):
-            MaskSliderRow(model: model, kind: kind, region: region, value: own ?? $model.settings[region][dynamicMember: kind.keyPath],
-                          title: title, defaultValue: anchor)
-        case let .face(title, path):
-            EditSlider(title, value: own ?? $model.settings[dynamicMember: path], range: SliderRange.unit, defaultValue: anchor, model: model)
+            MaskSliderRow(model: model, kind: kind, region: region, value: v.value, title: title, defaultValue: v.default)
+        case let .face(title, _):
+            EditSlider(title, value: v.value, range: SliderRange.unit, defaultValue: v.default, model: model)
         }
     }
 }
@@ -1807,13 +1805,14 @@ private struct PortraitControls: View {
 /// Portrait's strip, redrawn with the preview (the rest of the panel isn't).
 private struct FacesStrip: View {
     @ObservedObject var picture: MacEditorPicture
+    let dragging: Bool
     let faces: [PortraitFace]
     let selected: Int?
     let select: (Int?) -> Void
 
     var body: some View {
         // Equatable: the zoomed area's and Before's updates leave it as it is.
-        PortraitStrip(picture: picture.preview, tinted: picture.tinted, faces: faces, selected: selected, select: select)
+        PortraitStrip(picture: picture.preview, hold: picture.tinted || dragging, faces: faces, selected: selected, select: select)
             .equatable()
     }
 }

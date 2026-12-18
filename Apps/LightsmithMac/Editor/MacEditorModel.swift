@@ -1053,24 +1053,10 @@ final class MacEditorModel: ObservableObject {
     @Published var portraitPerson: Int? {
         didSet { if portraitPerson != oldValue, overlay != nil { overlayChanged() } }
     }
-    /// The faces in Portrait's strip: those shown, largest first, with their people.
-    var portraitFaces: [PortraitFace] {
-        guard let source else { return [] }
-        return settings.portraitFaces(found: masks.masks, source: source.size)
-    }
-    /// The selected person's face, while it shows.
-    var portraitSelected: PortraitFace? {
-        guard let i = portraitPerson else { return nil }
-        return portraitFaces.first { $0.index == i }
-    }
-    /// Where the canvas zooms for Portrait: the selected person's face, while Portrait shows; nil
-    /// otherwise (back to fit).
-    var portraitZoom: CGRect? {
-        guard tool == .portrait, frameTool == nil else { return nil }
-        return portraitSelected?.square
-    }
-    /// Whether a person's sliders can move: their share of the people is measured.
-    var portraitSplitReady: Bool { masks.masks?.split != nil }
+    // `PortraitPeopleEditing`: the strip's faces, the selection, the zoom and Reset.
+    var portraitMasks: EditMasks? { masks.masks }
+    var portraitSourceSize: CGSize? { source?.size }
+    var portraitShown: Bool { tool == .portrait && frameTool == nil }
 
     private var measuringSplit = false
 
@@ -1617,7 +1603,7 @@ final class MacEditorModel: ObservableObject {
         switch panelTool {
         case .masks: return selectedItem?.title ?? tool.rawValue
         case .color: return colorPage.rawValue
-        case .portrait where portraitSelected != nil: return "Person"
+        case .portrait: return portraitResetName
         default: return panelTool.rawValue
         }
     }
@@ -1658,8 +1644,7 @@ final class MacEditorModel: ObservableObject {
             // The selected mask's adjustments at none; the layer stays.
             if let item = selectedItem { s.resetMaskItem(item) }
         case .portrait:
-            // A person selected: their own values only (they follow All again).
-            if let person = portraitSelected?.key { s.resetPortrait(person: person) } else { s.resetPortrait() }
+            s = resettingPortrait(s)
         default:
             s.copy(tool.part, from: fresh)
         }
@@ -3323,6 +3308,8 @@ extension CGPoint {
 }
 
 extension MacEditorModel: MaskPartEditing {}
+
+extension MacEditorModel: PortraitPeopleEditing {}
 
 extension MacEditorModel: PasteEditor {}
 

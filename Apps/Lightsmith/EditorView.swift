@@ -2558,18 +2558,17 @@ private struct PortraitControls: View {
     var body: some View {
         let people = model.portraitHasPeople, faces = model.portraitHasFaces
         let shown = model.portraitFaces
-        let person = model.portraitPerson.flatMap { i in shown.first { $0.index == i }?.key }
+        let person = model.portraitSelected(in: shown)?.key
         HStack(spacing: 8) {
             if model.masks.isFinding {
-                ProgressView().controlSize(.mini)
-                Text("Finding people…").foregroundStyle(.secondary)
+                findingPeople
             } else if model.masks.masks != nil, !people, !faces {
                 Text("No people found in this photo.").foregroundStyle(.secondary)
             } else if model.masks.masks != nil {
                 if shown.isEmpty {
                     Text("No faces").foregroundStyle(.secondary)
                 } else {
-                    PortraitStrip(picture: model.preview?.cgImage, tinted: !model.showsEditAsSaved, faces: shown,
+                    PortraitStrip(picture: model.preview?.cgImage, hold: !model.showsEditAsSaved || model.dragging, faces: shown,
                                   selected: model.portraitPerson, select: { i in
                                       if i != model.portraitPerson { Haptics.selection() }
                                       model.portraitPerson = i
@@ -2586,22 +2585,15 @@ private struct PortraitControls: View {
         .frame(minHeight: 32)
         .fadesWhileSliding()
         if person != nil, !model.portraitSplitReady {
-            HStack(spacing: 6) {
-                ProgressView().controlSize(.mini)
-                Text("Finding people…").foregroundStyle(.secondary)
-            }
-            .font(.footnote)
+            HStack(spacing: 8) { findingPeople }.font(.footnote)
         }
         // A person's sliders wait for their share of the people.
         let ready = person == nil || model.portraitSplitReady
         if !model.sectionTabs {
             // Every section under its header (the ⋯ menu's Section Tabs off).
             ForEach(PortraitSection.allCases) { section in
-                Group {
-                    SectionHeader(section.rawValue)
-                    ForEach(section.sliders(in: model.settings, person: person), id: \.self) { slider($0, person: person) }
-                }
-                .disabled((section.isPeople ? !people : !faces) || !ready)
+                SectionHeader(section.rawValue)
+                sliders(section, person: person, enabled: (section.isPeople ? people : faces) && ready)
             }
         } else {
             TabBar {
@@ -2614,27 +2606,32 @@ private struct PortraitControls: View {
                 }
             }
             let section = model.portraitSection
-            Group {
-                Spacer().frame(height: 6)
-                ForEach(section.sliders(in: model.settings, person: person), id: \.self) { slider($0, person: person) }
-            }
-            .disabled((section.isPeople ? !people : !faces) || !ready)
+            Spacer().frame(height: 6)
+            sliders(section, person: person, enabled: (section.isPeople ? people : faces) && ready)
+        }
+    }
+
+    /// A section's sliders, disabled without what they act on.
+    private func sliders(_ section: PortraitSection, person: FaceKey?, enabled: Bool) -> some View {
+        ForEach(section.sliders(in: model.settings, person: person), id: \.self) { slider($0, person: person) }
+            .disabled(!enabled)
+    }
+
+    private var findingPeople: some View {
+        Group {
+            ProgressView().controlSize(.mini)
+            Text("Finding people…").foregroundStyle(.secondary)
         }
     }
 
     @ViewBuilder private func slider(_ slider: PortraitSection.Slider, person: FaceKey?) -> some View {
-        let control = slider.control
-        // All's value is a person's default: their double tap goes back to it.
-        let anchor = person == nil ? 0 : control.map(model.settings.allValue) ?? 0
-        // People's Lens Blur from older edits (no control): All's alone.
-        let own = control.map { $model.settings.portrait($0, person: person) }
+        // A person's double tap goes back to All's value.
+        let v = slider.value(in: $model.settings, person: person)
         switch slider {
         case let .layer(region, kind, title):
-            MaskSliderRow(model: model, kind: kind, region: region, value: own ?? $model.settings[region][dynamicMember: kind.keyPath],
-                          title: title, defaultValue: anchor)
-        case let .face(title, path):
-            EditSlider(title, value: own ?? $model.settings[dynamicMember: path], range: SliderRange.unit, defaultValue: anchor,
-                       model: model, display: wholePercent)
+            MaskSliderRow(model: model, kind: kind, region: region, value: v.value, title: title, defaultValue: v.default)
+        case let .face(title, _):
+            EditSlider(title, value: v.value, range: SliderRange.unit, defaultValue: v.default, model: model, display: wholePercent)
         }
     }
 }
