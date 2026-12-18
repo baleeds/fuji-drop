@@ -537,7 +537,7 @@ private struct RemoveBar: View {
         .shadow(color: .black.opacity(0.25), radius: 6, y: 2)
     }
 
-    private var busy: Bool { model.selecting || model.filling != nil }
+    private var busy: Bool { model.selecting || model.filling != nil || model.measuringRemovalMasks }
 
     /// Add or Subtract: the selection's for an object, the brush's Erase for brushing.
     private var subtracts: Binding<Bool> {
