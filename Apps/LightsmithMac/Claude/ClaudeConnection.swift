@@ -1,29 +1,31 @@
 import AppKit
 import LightsmithKit
+import MCPRelay
 import SwiftUI
 
 /// Lightsmith as an MCP server for Claude on this Mac (docs/CLAUDE-MCP-PLAN.md): off until the
 /// owner turns it on in Settings › Claude, then on 127.0.0.1 only, behind a token. Claude Code
 /// connects to it directly; Claude Desktop through the bundled helper (`lightsmith-mcp`, in
-/// Contents/Helpers), which it starts and speaks stdio to.
+/// Contents/Helpers), which it starts and speaks stdio to. The settings live in the app group
+/// Lightsmith shares with the helper (`SharedSettings`), which reads the port and token there.
 @MainActor
 final class ClaudeConnection: ObservableObject {
-    static let enabledKey = "claude.mcp.enabled"
-    static let portKey = "claude.mcp.port"
-    static let tokenKey = "claude.mcp.token"
-    static let defaultPort = 47811
+    static let defaultPort = RelayConfig.defaultPort
+
+    /// The app group's preferences; this app's own if it has no group (an unsigned build).
+    private static var defaults: UserDefaults { SharedSettings.defaults ?? .standard }
 
     @Published var enabled: Bool {
         didSet {
             guard enabled != oldValue else { return }
-            UserDefaults.standard.set(enabled, forKey: Self.enabledKey)
+            Self.defaults.set(enabled, forKey: SharedSettings.enabledKey)
             restart()
         }
     }
     @Published private(set) var state = MCPHTTPListener.State.stopped
     @Published private(set) var port: Int
-    /// Kept in the app's own container (sandboxed: no other app reads it). Anyone with it can
-    /// read the photo open, so it can be made anew (`newToken`).
+    /// Kept in the app group's container, which only Lightsmith and its helper can read in the
+    /// sandbox. Anything with it can read the photo open, so it can be made anew (`newToken`).
     @Published private(set) var token: String
 
     private let editor: MacEditorModel
@@ -33,17 +35,31 @@ final class ClaudeConnection: ObservableObject {
 
     init(editor: MacEditorModel) {
         self.editor = editor
-        let defaults = UserDefaults.standard
-        enabled = defaults.bool(forKey: Self.enabledKey)
-        let saved = defaults.integer(forKey: Self.portKey)
+        let defaults = Self.defaults
+        Self.moveFromAppDefaults(to: defaults)
+        enabled = defaults.bool(forKey: SharedSettings.enabledKey)
+        let saved = defaults.integer(forKey: SharedSettings.portKey)
         port = (1024...65535).contains(saved) ? saved : Self.defaultPort
-        if let t = defaults.string(forKey: Self.tokenKey), !t.isEmpty {
+        // Written even when it's the default, so the helper never has to guess.
+        defaults.set(port, forKey: SharedSettings.portKey)
+        if let t = defaults.string(forKey: SharedSettings.tokenKey), !t.isEmpty {
             token = t
         } else {
             token = MCPHTTPGateway.makeToken()
-            defaults.set(token, forKey: Self.tokenKey)
+            defaults.set(token, forKey: SharedSettings.tokenKey)
         }
         restart()
+    }
+
+    /// The first version kept these in the app's own defaults: moved to the group's, once.
+    private static func moveFromAppDefaults(to group: UserDefaults) {
+        let own = UserDefaults.standard
+        guard group !== own else { return }
+        for key in [SharedSettings.enabledKey, SharedSettings.portKey, SharedSettings.tokenKey] {
+            guard let value = own.object(forKey: key) else { continue }
+            if group.object(forKey: key) == nil { group.set(value, forKey: key) }
+            own.removeObject(forKey: key)
+        }
     }
 
     var url: String { "http://127.0.0.1:\(port)\(MCPHTTPGateway.path)" }
@@ -59,13 +75,11 @@ final class ClaudeConnection: ObservableObject {
 
     var helperInstalled: Bool { FileManager.default.isExecutableFile(atPath: Self.helperURL.path) }
 
-    /// For Claude Desktop's `claude_desktop_config.json`, under `mcpServers`. The token goes in
-    /// the environment, not the arguments, which other users on the Mac could see.
+    /// For Claude Desktop's `claude_desktop_config.json`, under `mcpServers`: only where the
+    /// helper is. It reads the port and token from the app group, so a new token or port needs no
+    /// change here.
     var claudeDesktopConfig: String {
-        let entry: [String: Any] = [
-            "command": Self.helperURL.path,
-            "env": ["LIGHTSMITH_MCP_PORT": String(port), "LIGHTSMITH_MCP_TOKEN": token],
-        ]
+        let entry: [String: Any] = ["command": Self.helperURL.path]
         guard let data = try? JSONSerialization.data(withJSONObject: ["lightsmith": entry],
                                                      options: [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes]),
               let json = String(data: data, encoding: .utf8) else { return "" }
@@ -76,14 +90,15 @@ final class ClaudeConnection: ObservableObject {
     func setPort(_ p: Int) {
         guard (1024...65535).contains(p), p != port else { return }
         port = p
-        UserDefaults.standard.set(p, forKey: Self.portKey)
+        Self.defaults.set(p, forKey: SharedSettings.portKey)
         restart()
     }
 
-    /// A new token: Claude needs the new connection command; the old one stops working at once.
+    /// A new token: the old one stops working at once. Claude Desktop's helper picks the new one
+    /// up by itself; Claude Code needs its command again.
     func newToken() {
         token = MCPHTTPGateway.makeToken()
-        UserDefaults.standard.set(token, forKey: Self.tokenKey)
+        Self.defaults.set(token, forKey: SharedSettings.tokenKey)
         restart()
     }
 
@@ -134,13 +149,13 @@ struct ClaudeSettings: View {
             Section("Claude Desktop") {
                 copyRow(connection.claudeDesktopConfig, id: "desktop",
                         note: connection.helperInstalled
-                            ? "Add inside \"mcpServers\" in Claude Desktop's Settings › Developer › Edit Config, then restart Claude Desktop. If you move Lightsmith, set this up again."
+                            ? "Add inside \"mcpServers\" in Claude Desktop's Settings › Developer › Edit Config, then restart Claude Desktop. It holds no token. If you move Lightsmith, set this up again."
                             : "This copy of Lightsmith is missing its helper (Contents/Helpers/lightsmith-mcp): build the LightsmithMac scheme again.")
             }
             Section {
                 Button("Make a New Token") { connection.newToken() }
             } footer: {
-                Text("Anything with the token can read the photo open. A new one stops the old one working: copy the commands again.")
+                Text("Anything with the token can read the photo open. A new one stops the old one working: Claude Desktop picks it up by itself; Claude Code needs its command again.")
                     .foregroundStyle(.secondary)
             }
         }

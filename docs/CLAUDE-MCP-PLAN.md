@@ -17,13 +17,23 @@ Claude Desktop ─ stdio → lightsmith-mcp ─ HTTP ──┴→ 127.0.0.1:4781
   sees exactly what the owner sees: the photo open, its edit and its engine.
 - **Off by default.** Settings › Claude turns it on, shows its status, and copies the commands
   that connect Claude Code (`claude mcp add --transport http …`) and Claude Desktop (an
-  `mcpServers` entry that starts the bundled helper, with the port and token in its `env`).
+  `mcpServers` entry that only names the bundled helper).
 - **The bundled helper.** Claude Desktop only starts local servers as programs it talks to over
   stdin and stdout. `lightsmith-mcp` (target `LightsmithMCP`, logic in `Packages/MCPRelay`) is
   that program: it POSTs each line to Lightsmith's server and writes the answer back as one line.
   It needs only Foundation, so it stays small and installs nothing. If Lightsmith isn't running,
   the server is off, or the token is out of date, each request gets a JSON-RPC error saying what
   to do, and the helper keeps running, so Claude works again as soon as Lightsmith is open.
+- **The helper is sandboxed, and shares an app group with Lightsmith.** It has its own sandbox
+  (`app-sandbox`, `network.client`, the group), not `inherit`: Claude Desktop starts it, and a
+  tool with `inherit` and no sandboxed parent is killed. Its Info.plist is built into the binary
+  (`CREATE_INFOPLIST_SECTION_IN_BINARY`), giving it the bundle id its container needs.
+  Lightsmith writes the port, token and on/off to the group's preferences (`SharedSettings`), and
+  the helper reads them on each request. So Claude Desktop's config holds no token, and a new
+  token or port works without touching it. The group is
+  `$(TeamIdentifierPrefix)$(BUNDLE_ID_PREFIX).lightsmith` (`Config/Signing.xcconfig`):
+  team-prefixed, so no provisioning profile is needed outside the Mac App Store. `--port`,
+  `--token` or `LIGHTSMITH_MCP_*` still override it, for an unsigned build that has no group.
 - **Only this Mac, with a token.** It listens on 127.0.0.1 only. Every request needs
   `Authorization: Bearer <token>`. A request with an `Origin` other than localhost (a web page)
   is refused, so a website can't reach it through DNS rebinding. A new token can be made in
@@ -41,7 +51,7 @@ Claude Desktop ─ stdio → lightsmith-mcp ─ HTTP ──┴→ 127.0.0.1:4781
 | `LightsmithKit/MCP/JSONValue.swift` | Any JSON value |
 | `Apps/LightsmithMac/Claude/ClaudeTools.swift` | The four tools |
 | `Apps/LightsmithMac/Claude/ClaudeConnection.swift` | Starting and stopping the server; Settings › Claude |
-| `Packages/MCPRelay` | The helper's relay: command line, stdio framing, errors (own package, with tests) |
+| `Packages/MCPRelay` | The helper's relay: command line, stdio framing, errors, and the settings shared through the app group (own package, with tests) |
 | `Apps/LightsmithMCP/main.swift` | The helper: reads stdin, relays, writes stdout |
 | `Tests/…/MCPServerTests.swift` | Protocol, HTTP, gateway and helper tests |
 
@@ -65,12 +75,17 @@ over about 1,500 px, so detail comes from regions, not bigger renders.
 
 - `render` with a region shares the zoomed view's held decode (`ZoomedRender`). A region at
   another scale can replace it, so the owner's next zoom may read the RAW again.
-- The token is kept in the app's defaults (inside its sandbox container), not the Keychain.
+- The token is kept in the app group's preferences, not the Keychain. Inside the sandbox only
+  Lightsmith and the helper can read it, but any unsandboxed program running as the same user can.
 - Setting up Claude Desktop still means pasting a config entry. The next step is a Claude Desktop
   extension (`.mcpb`) that Settings › Claude makes and opens, so it installs in one click.
 - The helper's config names this copy of Lightsmith: moving the app means setting it up again.
-- The helper isn't sandboxed. That's fine for direct distribution; the Mac App Store would need
-  it sandboxed with its own entitlements.
+- The sandbox and app group can only be checked in a signed build: CI builds unsigned, where
+  entitlements aren't applied and there's no group. In such a build the helper finds no token
+  and says so; pass `--token` to try it.
+- Whether Mac App Store review accepts a bundled helper that another app starts is untested
+  (guideline 2.4.5 asks apps to be self-contained). Its App Store group id would need the
+  `group.` form and a provisioning profile.
 
 ## Next steps
 

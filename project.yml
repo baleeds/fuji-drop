@@ -78,6 +78,8 @@ targets:
     sources: [Apps/LightsmithMac, Apps/Shared]
     dependencies:
       - package: LightsmithKit
+      # The settings it shares with the helper (SharedSettings).
+      - package: MCPRelay
       # Claude Desktop's way in (docs/CLAUDE-MCP-PLAN.md): Lightsmith.app/Contents/Helpers/lightsmith-mcp.
       - target: LightsmithMCP
         embed: true
@@ -92,10 +94,13 @@ targets:
         # (the iPhone's for now; whether the Mac needs its own is checked in Phase 0).
         GoogleClientID: $(GOOGLE_CLIENT_ID)
         LSApplicationCategoryType: public.app-category.photography
+        # The app group it shares Claude's server settings through with lightsmith-mcp.
+        LightsmithAppGroup: $(LIGHTSMITH_APP_GROUP)
     entitlements:
       path: Config/LightsmithMac.entitlements
       properties:
         com.apple.security.app-sandbox: true
+        com.apple.security.application-groups: [$(LIGHTSMITH_APP_GROUP)]
         com.apple.security.network.client: true
         # Claude's MCP server (Settings › Claude), on 127.0.0.1 only.
         com.apple.security.network.server: true
@@ -122,17 +127,35 @@ targets:
   # lightsmith-mcp (docs/CLAUDE-MCP-PLAN.md): Claude Desktop starts it and speaks MCP over stdio;
   # it relays each message to Lightsmith's server on 127.0.0.1. Foundation only (MCPRelay), so
   # it stays small. Bundled in the Mac app's Contents/Helpers.
+  # Sandboxed in its own right (not `inherit`: Claude Desktop starts it, not Lightsmith), so its
+  # Info.plist is in the binary, giving it the bundle id its container needs.
   LightsmithMCP:
     type: tool
     platform: macOS
     sources: [Apps/LightsmithMCP]
     dependencies:
       - package: MCPRelay
+    info:
+      path: Config/LightsmithMCP-Info.plist
+      properties:
+        CFBundleIdentifier: $(PRODUCT_BUNDLE_IDENTIFIER)
+        CFBundleName: lightsmith-mcp
+        CFBundleShortVersionString: "1.0"
+        CFBundleVersion: "1"
+        LightsmithAppGroup: $(LIGHTSMITH_APP_GROUP)
+    entitlements:
+      path: Config/LightsmithMCP.entitlements
+      properties:
+        com.apple.security.app-sandbox: true
+        # Only out, to Lightsmith on 127.0.0.1.
+        com.apple.security.network.client: true
+        com.apple.security.application-groups: [$(LIGHTSMITH_APP_GROUP)]
     settings:
       base:
         PRODUCT_NAME: lightsmith-mcp
         PRODUCT_BUNDLE_IDENTIFIER: $(BUNDLE_ID_PREFIX).fujidrop.mcp
         GENERATE_INFOPLIST_FILE: NO
+        CREATE_INFOPLIST_SECTION_IN_BINARY: YES
         TARGETED_DEVICE_FAMILY: ""
         ENABLE_HARDENED_RUNTIME: YES
         SKIP_INSTALL: YES

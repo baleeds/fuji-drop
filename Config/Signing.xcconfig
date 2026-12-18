@@ -9,4 +9,8 @@
 BUNDLE_ID_PREFIX = com.example
 DEVELOPMENT_TEAM =
 
+// The Mac app and its Claude helper share settings through this app group (docs/CLAUDE-MCP-PLAN.md).
+// Team-prefixed, so it needs no provisioning profile outside the Mac App Store.
+LIGHTSMITH_APP_GROUP = $(TeamIdentifierPrefix)$(BUNDLE_ID_PREFIX).lightsmith
+
 #include? "Local.xcconfig"

@@ -3,7 +3,9 @@ import MCPRelay
 
 // lightsmith-mcp: bundled in Lightsmith.app/Contents/Helpers. Claude Desktop starts it and speaks
 // MCP over its stdin and stdout; it passes each message to Lightsmith's server on this Mac
-// (docs/CLAUDE-MCP-PLAN.md). Nothing to install: Claude Desktop's config names this file.
+// (docs/CLAUDE-MCP-PLAN.md). Nothing to install: Claude Desktop's config names this file, and
+// the port and token come from Lightsmith through their app group. Sandboxed: it can only reach
+// the network as a client and read the group's shared settings.
 // stdout carries only MCP messages; anything for a person goes to stderr, which Claude Desktop logs.
 
 let version = "1.0"
@@ -28,7 +30,10 @@ case .invalid(let problem):
     say("lightsmith-mcp: \(problem)\n\n\(RelayConfig.usage)")
     exit(64)
 case .relay(let config):
-    say("lightsmith-mcp \(version): relaying to \(config.url.absoluteString)\(config.token.isEmpty ? " (no token yet)" : "")")
+    let groupNote = SharedSettings.groupID.map { "app group \($0)" } ?? "no app group"
+    let shared = SharedSettings.defaults.map(SharedSettings.read(from:))
+    let (url, token) = config.resolved(with: shared)
+    say("lightsmith-mcp \(version): relaying to \(url.absoluteString) (\(groupNote)\(token == nil ? ", no token yet" : ""))")
     let relay = Relay(config: config)
     let output = Output()
     // Each message handled as it arrives, so a long render doesn't hold up a ping behind it.
