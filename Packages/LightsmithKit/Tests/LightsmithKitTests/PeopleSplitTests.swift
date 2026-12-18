@@ -8,12 +8,12 @@ import XCTest
 final class PeopleSplitTests: XCTestCase {
     /// Two people side by side, touching (a red top on the left, a blue one on the right), and a
     /// third, apart, whose face wasn't found (green). Pixels, top-left origin.
-    private static let size = (w: 300, h: 140)
-    private static let left = CGRect(x: 20, y: 20, width: 90, height: 120)
-    private static let right = CGRect(x: 110, y: 20, width: 90, height: 120)
-    private static let faceless = CGRect(x: 230, y: 20, width: 60, height: 120)
+    static let size = (w: 300, h: 140)
+    static let left = CGRect(x: 20, y: 20, width: 90, height: 120)
+    static let right = CGRect(x: 110, y: 20, width: 90, height: 120)
+    static let faceless = CGRect(x: 230, y: 20, width: 60, height: 120)
 
-    private static func picture() throws -> CGImage {
+    static func picture() throws -> CGImage {
         let (w, h) = (Double(size.w), Double(size.h))
         func block(_ r: CGRect, _ color: CIColor) -> CIImage {
             CIImage(color: color).cropped(to: CGRect(x: r.minX, y: h - r.maxY, width: r.width, height: r.height))
@@ -27,7 +27,7 @@ final class PeopleSplitTests: XCTestCase {
     }
 
     /// The person mask: 1 on the three people.
-    private static func person() -> CIImage {
+    static func person() -> CIImage {
         var values = [Float](repeating: 0, count: size.w * size.h)
         for r in [left, right, faceless] {
             for y in Int(r.minY)..<Int(r.maxY) { for x in Int(r.minX)..<Int(r.maxX) { values[y * size.w + x] = 1 } }
@@ -36,7 +36,7 @@ final class PeopleSplitTests: XCTestCase {
     }
 
     /// A face at the top of a person: its outline on an ellipse (the rest of the landmarks at its middle).
-    private static func face(over r: CGRect) -> FaceParts.Face {
+    static func face(over r: CGRect) -> FaceParts.Face {
         let center = CGPoint(x: r.midX, y: r.minY + 20), rx = 14.0, ry = 18.0
         var points = [CGPoint](repeating: center, count: 478)
         let oval = FaceMeshTopology.faceOval
@@ -48,7 +48,7 @@ final class PeopleSplitTests: XCTestCase {
                      roll: 0, eyesOpen: 0.3, mouthOpen: 0, points: points)
     }
 
-    private static func faces() -> FaceParts {
+    static func faces() -> FaceParts {
         FaceParts(faces: [face(over: left), face(over: right)], masks: [:])
     }
 
