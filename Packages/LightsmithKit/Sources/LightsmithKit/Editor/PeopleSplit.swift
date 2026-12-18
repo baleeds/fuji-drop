@@ -154,12 +154,12 @@ public struct PeopleSplit: @unchecked Sendable {
             let up = EditRenderer.lumaImage(weight, width: grid.width, height: grid.height)
                 .samplingLinear()
                 .transformed(by: CGAffineTransform(scaleX: Double(w) / Double(grid.width), y: Double(h) / Double(grid.height)))
-            let filter = CIFilter.guidedFilter()
-            filter.inputImage = up.clampedToExtent()
-            filter.guideImage = raw.clampedToExtent()
-            filter.radius = Float(Tuning.guidedRadius)
-            filter.epsilon = Float(Tuning.guidedEpsilon)
-            guard let guided = filter.outputImage?.applyingFilter("CIColorClamp") else { return nil }
+            // No CIFilterBuiltins wrapper for it: by name.
+            let guided = up.clampedToExtent().applyingFilter("CIGuidedFilter", parameters: [
+                "inputGuideImage": raw.clampedToExtent(),
+                "inputRadius": Tuning.guidedRadius,
+                "inputEpsilon": Tuning.guidedEpsilon,
+            ]).applyingFilter("CIColorClamp")
             let covered = grid.covered(weights[i], people: p, pad: Tuning.guidedRadius + 2 / k, height: h).intersection(extent).integral
             let share = covered.isEmpty ? nil : MaskPlane.eightBit(guided.cropped(to: covered))?.image
             shares.append((share?.composited(over: black) ?? black).cropped(to: extent))

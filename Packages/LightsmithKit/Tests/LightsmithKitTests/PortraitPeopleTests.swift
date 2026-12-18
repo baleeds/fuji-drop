@@ -155,7 +155,7 @@ final class PortraitPeopleTests: XCTestCase {
         return SIMD3(p[0], p[1], p[2])
     }
 
-    private func maxDifference(_ a: CIImage, _ b: CIImage) throws -> Float {
+    private func maxDifference(_ a: CIImage, _ b: CIImage) -> Float {
         let rect = CGRect(x: 0, y: 0, width: Scene.size.w, height: Scene.size.h)
         let p = EditRenderer.rgbaFloats(a, bounds: rect, colorSpace: nil), q = EditRenderer.rgbaFloats(b, bounds: rect, colorSpace: nil)
         return zip(p, q).map { abs($0 - $1) }.max() ?? .infinity

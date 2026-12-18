@@ -135,9 +135,7 @@ extension EditSettings {
     public mutating func setValue(_ control: PortraitControl, _ value: Double, person: FaceKey? = nil) {
         guard let person else {
             if let l = control.layer {
-                var a = self[l.region]
-                a[keyPath: l.slider.keyPath] = value
-                self[l.region] = a
+                self[l.region][keyPath: l.slider.keyPath] = value
             } else if let path = control.face {
                 self[keyPath: path] = value
             }

@@ -12,11 +12,12 @@ extension EditRenderer {
         /// Each face (its index in the masks' faces) with values of its own, and those values.
         let people: [Int: [PortraitControl: Double]]
         /// Each face's share of the people, laid over the render.
-        let shares: [CIImage]
-        let extent: CGRect
+        let shares: PeopleSplit
         /// All's People and Skin layers (`EditSettings.layerIndex`).
         let personLayer: UUID?, skinLayer: UUID?
         let settings: EditSettings
+        /// The clamped share of each set of faces asked for, made once a render.
+        private let weights = Weights()
 
         /// Nil when no one with values of their own is found in these masks (or they have no split).
         init?(settings s: EditSettings, masks: EditMasks, guide: CIImage) {
@@ -26,8 +27,7 @@ extension EditRenderer {
             guard !matched.isEmpty else { return nil }
             self.people = matched.mapValues(\.values)
             // The shares are smooth: enlarged plainly.
-            shares = split.shares.map { heldEnlarged($0, guide: guide) }
-            extent = guide.extent
+            shares = PeopleSplit(shares: split.shares.map { heldEnlarged($0, guide: guide) })
             personLayer = s.layerIndex(.person).map { s.layers[$0].id }
             skinLayer = s.layerIndex(.skin).map { s.layers[$0].id }
             settings = s
@@ -59,44 +59,48 @@ extension EditRenderer {
         /// As it is for All's when there are no others.
         func mask(_ mask: CIImage, for c: Class, in classes: [Class]) -> CIImage {
             let faces: IndexSet = c.faces ?? classes.dropFirst().reduce(into: IndexSet()) { $0.formUnion($1.faces ?? []) }
-            guard !faces.isEmpty else { return mask }
-            let share = faces.map { shares[$0] }.dropFirst().reduce(shares[faces.first!]) {
-                $1.applyingFilter("CIAdditionCompositing", parameters: [kCIInputBackgroundImageKey: $0])
-            }
+            guard let share = weights.share(of: faces, in: shares) else { return mask }
             let weight = c.faces == nil ? share.applyingFilter("CIColorInvert") : share
-            return mask.applyingFilter("CIMultiplyCompositing", parameters: [kCIInputBackgroundImageKey: weight.applyingFilter("CIColorClamp")])
+            return mask.applyingFilter("CIMultiplyCompositing", parameters: [kCIInputBackgroundImageKey: weight])
                 .cropped(to: mask.extent)
         }
 
-        /// The Portrait controls a pass reads on a layer, by its region.
-        static func controls(_ sliders: [MaskSlider], region: MaskRegion) -> [PortraitControl] {
-            sliders.compactMap { PortraitControl(region, $0) }
-        }
-
-        /// `layers` with their masks for a pass that reads `sliders`: All's People or Skin layer
-        /// once per class (a copy with the class's values, in its mask); any other as it is.
-        func passes(_ layers: [Mask], resolver: MaskResolver, sliders: [MaskSlider]) -> [(mask: CIImage, layer: Mask)] {
+        /// The active `layers` whose adjustments `uses`, with their masks, for a pass reading
+        /// `sliders`: All's People or Skin layer once per class (a copy with the class's values, in
+        /// its mask); any other as it is.
+        func passes(_ layers: [Mask], resolver: MaskResolver, sliders: [MaskSlider],
+                    uses: (EditSettings.MaskAdjustments) -> Bool) -> [(mask: CIImage, layer: Mask)] {
             layers.flatMap { layer -> [(mask: CIImage, layer: Mask)] in
-                guard let mask = resolver.mask(layer) else { return [] }
                 let region: MaskRegion? = layer.id == personLayer ? .person : layer.id == skinLayer ? .skin : nil
-                guard let region else { return [(mask, layer)] }
-                let classes = classes(Self.controls(sliders, region: region))
-                guard classes.count > 1 else { return [(mask, layer)] }
-                return classes.map { c in
+                let all = region.map { r in self.classes(sliders.compactMap { PortraitControl(r, $0) }) } ?? []
+                guard all.count > 1 else {
+                    guard uses(layer.adjustments), let mask = resolver.mask(layer) else { return [] }
+                    return [(mask, layer)]
+                }
+                let copies = all.map { c -> (Class, Mask) in
                     var copy = layer
                     for (control, value) in c.values { copy.adjustments[keyPath: control.layer!.slider.keyPath] = value }
-                    return (self.mask(mask, for: c, in: classes), copy)
+                    return (c, copy)
+                }.filter { uses($0.1.adjustments) }
+                guard !copies.isEmpty, let mask = resolver.mask(layer) else { return [] }
+                return copies.map { (self.mask(mask, for: $0.0, in: all), $0.1) }
+            }
+        }
+
+        /// The memo behind `mask`: each set of faces' summed share, clamped, built once.
+        private final class Weights: @unchecked Sendable {
+            private let lock = NSLock()
+            private var made: [IndexSet: CIImage] = [:]
+
+            func share(of faces: IndexSet, in split: PeopleSplit) -> CIImage? {
+                lock.withLock {
+                    if let made = made[faces] { return made }
+                    let share = split.share(of: faces)?.applyingFilter("CIColorClamp")
+                    made[faces] = share
+                    return share
                 }
             }
         }
-    }
-
-    /// `layers` with their masks for a pass reading `sliders` (`PortraitPasses.passes`; each
-    /// layer once without people of their own).
-    static func passes(_ layers: [Mask], resolver: MaskResolver, people: PortraitPasses?,
-                       sliders: [MaskSlider]) -> [(mask: CIImage, layer: Mask)] {
-        if let people { return people.passes(layers, resolver: resolver, sliders: sliders) }
-        return layers.compactMap { layer in resolver.mask(layer).map { ($0, layer) } }
     }
 
     /// Each pass's layer adjusted by `adjust` and blended over the running result by its mask.

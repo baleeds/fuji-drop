@@ -361,7 +361,8 @@ extension EditRenderer {
         /// The active layers whose adjustments `uses` for a pass reading `sliders`, with their masks.
         func passes(_ sliders: [MaskSlider], _ uses: (EditSettings.MaskAdjustments) -> Bool) -> [(mask: CIImage, layer: Mask)] {
             guard let layers else { return [] }
-            return Self.passes(s.activeLayers, resolver: layers, people: people, sliders: sliders).filter { uses($0.layer.adjustments) }
+            if let people { return people.passes(s.activeLayers, resolver: layers, sliders: sliders, uses: uses) }
+            return layers.passes(s.activeLayers.filter { uses($0.adjustments) })
         }
         // Lens Blur first of all: defocus is optical, so everything after sees the smoothed light
         // as any other (docs/BOKEH-PLAN.md). The masks and the guide stay the sharp decode's. It
@@ -655,12 +656,7 @@ extension EditRenderer {
     /// Each of `edit` (in the edit's order) adjusted by `adjust` inside its mask.
     static func maskAdjust(_ image: CIImage, layers: MaskResolver, of edit: [Mask],
                            adjust: (CIImage, EditSettings.MaskAdjustments) -> CIImage) -> CIImage {
-        var out = image
-        for layer in edit {
-            guard let mask = layers.mask(layer) else { continue }
-            out = blend(adjust(out, layer.adjustments), over: out, mask: mask)
-        }
-        return out
+        maskAdjust(image, passes: layers.passes(edit), adjust: adjust)
     }
 
     /// Region masks laid over one picture. Matted masks (the bright areas, half size) enlarged
@@ -837,6 +833,11 @@ extension EditRenderer {
             }
         }
 
+        /// Each of `layers` with its mask, those whose mask is found.
+        func passes(_ layers: [Mask]) -> [(mask: CIImage, layer: Mask)] {
+            layers.compactMap { layer in mask(layer).map { ($0, layer) } }
+        }
+
         /// `mask` inverted when `invert`.
         func inverted(_ mask: CIImage, _ invert: Bool) -> CIImage {
             invert ? mask.applyingFilter("CIColorInvert").cropped(to: guide.extent) : mask
@@ -934,7 +935,7 @@ extension EditRenderer {
         func cut(_ mask: CIImage, _ c: Class, _ all: [Class]) -> CIImage { people?.mask(mask, for: c, in: all) ?? mask }
         func amount(_ c: Class, _ control: PortraitControl, _ all: Double) -> Double { clamp(c.values[control] ?? all) }
         let parts: [PortraitControl] = [.faceSkin, .faceBlemishes, .faceEyeWhites, .faceIris, .faceTeeth, .faceLips]
-        let someoneOwn = people?.people.values.contains { $0.contains { parts.contains($0.key) && $0.value > 0.001 } } ?? false
+        let someoneOwn = people?.settings.overrides { parts.contains($0) } ?? false
 
         // Hair reaches past the faces' surroundings (long hair), so it's done on the whole picture.
         var image = image
@@ -959,9 +960,7 @@ extension EditRenderer {
         if let p = people {
             eyes = { face in (p.people[face]?[.faceBrowShadow] ?? brow, p.people[face]?[.faceUnderEyes] ?? under) }
         }
-        if brow + under > 0.001 || eyes != nil {
-            image = EyeShadows.apply(image, guide: guide, faces: faces, brow: brow, under: under, each: eyes)
-        }
+        image = EyeShadows.apply(image, guide: guide, faces: faces, brow: brow, under: under, each: eyes)
         guard clamp(skin) + clamp(blemishes) + clamp(eyeWhites) + clamp(irisAmount) + clamp(teeth) + clamp(lips) > 0.001 || someoneOwn,
               let anyMask = faces.masks.values.first, !faces.faces.isEmpty else { return image }
         let e = image.extent
