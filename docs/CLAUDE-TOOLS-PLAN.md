@@ -8,6 +8,30 @@ changes the edit itself: the owner applies a proposal or dismisses it.
 
 Owner's decisions (Dec 18) are under "Decided"; what's still open is at the end.
 
+## As built (Dec 19)
+
+The tools and the model, with a first, plain panel; the panel's look is to be refined to the
+mockup (`docs/mockups/claude-proposal.html`).
+
+- **Kit** (`LightsmithKit/MCP/ClaudePlan.swift`): `ChangeTarget` (whole, a layer by id, a found
+  region, All, a person by number and `FaceKey`), `ProposalCard` (a section, a mask, All, a
+  person; grouped Whole Picture, Masks, People), `TargetedChange`, and `ClaudePlan`, which makes
+  the changes in order (people last), drops changes that change nothing, reports each row (from →
+  to, own before and after, adds a mask) and leaves out unchecked cards. `EditControls.mask` and
+  `EditControls.portrait` make the controls; `ClaudeMasks` and `ClaudePeople` describe them for
+  Claude; `MCPImages.labelled` draws the numbers. Tests: `ClaudePlanTests`.
+- **Tools** (`ClaudeTools.swift`): `list_masks`, `list_people`; `mask` and `person` on changes
+  (names checked before the owner is asked, targets resolved once the photo is read);
+  `label_people` on `render` and `preview_changes`; `get_photo` gives `people` and
+  `lastProposalLeftOut`.
+- **Editor** (`MacEditorModel`, `ClaudeProposal.swift`): `proposalExcluded` (cards left out;
+  the picture follows at once); Apply makes the checked cards, and the outcome is `partly
+  applied` with the cards left out. The panel: a summary line, then cards by group, each with a
+  checkbox, a New tag for a mask Apply adds, rows with an "own" tag or "follows All"; Apply says
+  "Apply 7 of 9 Changes".
+- **Not yet (UI to refine):** the faces' squares on people's cards, hover marks on the picture,
+  folding long proposals, mask icons and colours, All's value beside a person's own.
+
 ## Decided (owner, Dec 18)
 
 - **Start simple.** Claude moves sliders on masks; it doesn't make or reshape them. No brush or
