@@ -52,7 +52,8 @@ struct ClaudeProposalPanel: View {
 
     var body: some View {
         let rows = proposal.plan.rows(on: model.settings, excluding: model.proposalExcluded)
-        let cards = proposal.plan.cards.filter { c in rows.contains { $0.card == c } }
+        let byCard = Dictionary(grouping: rows, by: \.card)
+        let cards = proposal.plan.cards.filter { byCard[$0] != nil }
         let taken = rows.filter { !model.proposalExcluded.contains($0.card) }.count
         OverTabsPanel(tint: ClaudeStyle.tint,
                       cancel: .init(label: "Dismiss", help: "Leave your edit as it is (Esc)") { model.dismissProposal() },
@@ -90,7 +91,7 @@ struct ClaudeProposalPanel: View {
                         VStack(alignment: .leading, spacing: 6) {
                             SectionHeader(group.title)
                             ForEach(inGroup, id: \.self) { card in
-                                cardView(card, rows: rows.filter { $0.card == card })
+                                cardView(card, rows: byCard[card] ?? [])
                             }
                         }
                     }
@@ -105,18 +106,14 @@ struct ClaudeProposalPanel: View {
         return "Apply \(taken) of \(total) Changes"
     }
 
-    /// "4 sliders · 2 masks · 3 people".
+    /// "4 sliders · 2 masks · 3 people · All".
     private func summary(rows: [ClaudePlan.Row], cards: [ProposalCard]) -> String {
-        let sliders = rows.filter { $0.card.group == .whole }.count
-        let masks = cards.filter { $0.group == .masks }.count
-        let people = cards.filter { if case .person = $0 { return true }; return false }.count
-        let all = cards.contains(.portraitAll)
-        var parts: [String] = []
-        if sliders > 0 { parts.append(sliders == 1 ? "1 slider" : "\(sliders) sliders") }
-        if masks > 0 { parts.append(masks == 1 ? "1 mask" : "\(masks) masks") }
-        if people > 0 { parts.append(people == 1 ? "1 person" : "\(people) people") }
-        if all { parts.append("All") }
-        return parts.joined(separator: " · ")
+        func count(_ n: Int, _ one: String, _ many: String) -> String? { n == 0 ? nil : n == 1 ? "1 \(one)" : "\(n) \(many)" }
+        return [count(rows.filter { $0.card.group == .whole }.count, "slider", "sliders"),
+                count(cards.filter { $0.group == .masks }.count, "mask", "masks"),
+                count(cards.filter { $0.face != nil }.count, "person", "people"),
+                cards.contains(.portraitAll) ? "All" : nil]
+            .compactMap { $0 }.joined(separator: " · ")
     }
 
     /// A card: its checkbox and title (a mask Apply adds says New), then its rows; left out, dimmed.

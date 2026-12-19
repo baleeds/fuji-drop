@@ -179,12 +179,12 @@ enum ClaudeTools {
                     "required": ["changes"],
                 ],
                 readOnly: true) { args in
-            let asked = try parseChanges(args)
+            let asked = try ClaudePlan.parse(args)
             let longEdge = parseLongEdge(args)
             let region = try parseRegion(args["region"])
             let withScopes = args["scopes"]?.bool == true
             let s = try await snapshot("Preview with \(sliders(asked.count)) moved, \(describe(region).lowercased()), \(longEdge) px")
-            let plan = ClaudePlan(try resolve(asked, s))
+            let plan = try resolved(asked, s)
             let (settings, rows) = plan.apply(to: s.settings)
             let (jpeg, histogram) = try await encodedPicture(s, settings: settings, region: region, longEdge: longEdge,
                                                    scopes: withScopes, labels: labels(s, args), what: "preview")
@@ -218,124 +218,23 @@ enum ClaudeTools {
         "description": "Draw each person's number (as list_people and changes' person give it) beside their face, on your copy only",
     ]
 
-    /// One change as Claude asked it: a slider's name and value, and where (`mask`, `person`).
-    struct AskedChange {
-        enum Person: Hashable { case all, number(Int) }
-        let name: String
-        let value: Double
-        let mask: String?
-        let person: Person?
-    }
-
-    /// `changes` as asked. Unknown names, and a mask and person together, are refused here, before
-    /// the owner is asked: a mistake shouldn't put a question over their photo. Where each applies
-    /// (a layer, a region, a person's face) is resolved once the photo is read (`resolve`).
-    static func parseChanges(_ args: JSONValue) throws -> [AskedChange] {
-        guard case .array(let items)? = args["changes"], !items.isEmpty else {
-            throw MCPToolError("changes needs at least one {name, value}")
-        }
-        return try items.map { item -> AskedChange in
-            guard let name = item["name"]?.string, let value = item["value"]?.double else {
-                throw MCPToolError("Each change needs a name and a number value")
-            }
-            let mask = item["mask"]?.string
-            var person: AskedChange.Person?
-            if let p = item["person"], p != .null {
-                if let word = p.string, word.caseInsensitiveCompare("all") == .orderedSame {
-                    person = .all
-                } else if let n = p.double ?? p.string.flatMap({ Double($0) }), n >= 1, n == n.rounded() {
-                    person = .number(Int(n))
-                } else {
-                    throw MCPToolError("person is a number from list_people, or \"all\"")
-                }
-            }
-            if mask != nil, person != nil { throw MCPToolError("A change has a mask or a person, not both (\(name))") }
-            if person != nil {
-                guard EditControls.portraitNames.contains(name.lowercased()) else {
-                    throw MCPToolError("Not a Portrait slider: \(name). With person, use one of: \(PortraitControl.allCases.map(EditControls.portraitName).joined(separator: ", ")).")
-                }
-            } else if mask != nil {
-                guard maskSlider(named: name) != nil else {
-                    throw MCPToolError("Not a mask's slider: \(name). Masks' sliders are: \(MaskSlider.allCases.map(\.title).joined(separator: ", ")).")
-                }
-            } else if !EditControls.names.contains(name.lowercased()) {
-                throw MCPToolError("Not a slider: \(name). Use names from list_controls (or set mask or person for a mask's or a person's).")
-            }
-            return AskedChange(name: name, value: value, mask: mask, person: person)
-        }
-    }
-
-    static func maskSlider(named name: String) -> MaskSlider? {
-        MaskSlider.allCases.first { $0.title.caseInsensitiveCompare(name) == .orderedSame }
-    }
-
-    /// Each asked change made a control on the photo read: a whole-frame slider, a mask's (a layer
-    /// by id, or a found region's, added if there's none), or a Portrait slider for All or a
-    /// person (their number in the strip). Each target and slider once, its last value.
-    static func resolve(_ asked: [AskedChange], _ s: MacEditorModel.ToolSnapshot) throws -> [TargetedChange] {
-        let numbers = s.faces.map { String($0.index + 1) }.joined(separator: ", ")
-        let made = try asked.map { a -> TargetedChange in
-            if let p = a.person {
-                guard let c = EditControls.portraitControl(named: a.name) else { throw MCPToolError("Not a Portrait slider: \(a.name)") }
-                switch p {
-                case .all:
-                    return TargetedChange(target: .portraitAll, control: EditControls.portrait(c, person: nil), value: a.value, portrait: c)
-                case .number(let n):
-                    guard let face = s.faces.first(where: { $0.index + 1 == n }) else {
-                        throw MCPToolError(s.faces.isEmpty
-                            ? "No one on this photo can be adjusted on their own: use person \"all\"."
-                            : "No person \(n) on this photo. Its people are \(numbers) (list_people; render with label_people shows who is who).")
-                    }
-                    return TargetedChange(target: .person(number: n, face: face.key), control: EditControls.portrait(c, person: face.key),
-                                          value: a.value, portrait: c)
-                }
-            }
-            if let m = a.mask {
-                guard let slider = maskSlider(named: a.name) else { throw MCPToolError("Not a mask's slider: \(a.name)") }
-                func refuse(_ region: MaskRegion, _ title: String) throws {
-                    guard region.sliders.contains(slider) else {
-                        throw MCPToolError("\(title) has no \(slider.title) slider. Its sliders are: \(region.sliders.map(\.title).joined(separator: ", ")).")
-                    }
-                }
-                if let id = UUID(uuidString: m), let layer = s.settings.layers.first(where: { $0.id == id }) {
-                    guard !layer.region.isPeople else {
-                        throw MCPToolError("\(layer.title) is Portrait's: set it with person \"all\" or a person's number.")
-                    }
-                    try refuse(layer.region, layer.title)
-                    return TargetedChange(target: .layer(id), control: EditControls.mask(slider, layer: id, region: layer.region), value: a.value)
-                }
-                guard let region = ClaudeMasks.region(named: m) else {
-                    throw MCPToolError("Not a mask: \(m). Use a layer's id or a found region's name from list_masks.")
-                }
-                try refuse(region, region.title)
-                if let i = s.settings.layerIndex(region) {
-                    let id = s.settings.layers[i].id
-                    return TargetedChange(target: .layer(id), control: EditControls.mask(slider, layer: id, region: region), value: a.value)
-                }
-                guard s.masks?.has(region) == true else {
-                    throw MCPToolError(s.masksFinding
-                        ? "The photo's masks are still being found. Try again in a moment."
-                        : "\(region.title) wasn't found in this photo: list_masks lists the regions found.")
-                }
-                return TargetedChange(target: .region(region), control: EditControls.mask(slider, region: region), value: a.value)
-            }
-            guard let c = EditControls.named(a.name, source: s.engine.source) else { throw MCPToolError("Not a slider: \(a.name)") }
-            return TargetedChange(target: .whole, control: c, value: a.value)
-        }
-        return ClaudePlan.deduplicated(made)
+    /// The asked changes as a plan on the photo read (`ClaudePlan.resolve`).
+    static func resolved(_ asked: [AskedChange], _ s: MacEditorModel.ToolSnapshot) throws -> ClaudePlan {
+        try ClaudePlan.resolve(asked, settings: s.settings, masks: s.masks, masksFinding: s.masksFinding, faces: s.faces,
+                               source: s.engine.source)
     }
 
     /// The people's numbers and faces to draw on Claude's copy, when it asked (`label_people`).
     static func labels(_ s: MacEditorModel.ToolSnapshot, _ args: JSONValue) -> [(number: Int, square: CGRect)] {
         guard args["label_people"]?.bool == true else { return [] }
-        return s.faces.map { (number: $0.index + 1, square: $0.square) }
+        return s.faces.map { (number: $0.number, square: $0.square) }
     }
 
     /// What the labels say, or that there were none to draw.
     static func labelNote(_ s: MacEditorModel.ToolSnapshot, _ args: JSONValue) -> String {
         guard args["label_people"]?.bool == true else { return "" }
         return s.faces.isEmpty ? " No one on this photo can be adjusted on their own (no numbers to draw)."
-            : " People numbered: \(s.faces.map { String($0.index + 1) }.joined(separator: ", "))."
+            : " People numbered: \(s.faces.map { String($0.number) }.joined(separator: ", "))."
     }
 
     // MARK: list_masks, list_people
@@ -386,10 +285,10 @@ enum ClaudeTools {
                     "required": ["changes", "reason"],
                 ],
                 readOnly: false) { args in
-            let asked = try parseChanges(args)
+            let asked = try ClaudePlan.parse(args)
             let reason = args["reason"]?.string?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
             let s = try await snapshot("Proposal with \(sliders(asked.count)) to change")
-            let plan = ClaudePlan(try resolve(asked, s))
+            let plan = try resolved(asked, s)
             let listed = try await MainActor.run { () throws -> String in
                 let rows = plan.apply(to: editor.settings).rows
                 guard !rows.isEmpty else {
@@ -412,9 +311,7 @@ enum ClaudeTools {
         guard !rows.isEmpty else { return "nothing changes" }
         return rows.map { r in
             let c = r.change
-            var name = c.name
-            if case .section = r.card {} else { name = "\(r.card.title(in: settings)) · \(c.name)" }
-            var text = "\(name) \(number(c.from)) → \(number(c.to))"
+            var text = "\(r.label(in: settings)) \(number(c.from)) → \(number(c.to))"
             if r.followsAll { text += " (follows All again: equal to All's value)" } else if r.isOwn { text += " (their own)" }
             if r.addsMask { text += " (adds the mask)" }
             if c.clamped, !r.followsAll { text += " (asked \(number(c.asked)), kept to its range)" }

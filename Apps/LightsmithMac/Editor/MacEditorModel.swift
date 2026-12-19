@@ -950,7 +950,7 @@ final class MacEditorModel: ObservableObject {
         let cards = open.plan.cards
         guard cards.contains(where: { !excluded.contains($0) }) else { return }
         let new = open.plan.apply(to: settings, excluding: excluded).settings
-        let leftOut = cards.filter(excluded.contains).map { $0.name(in: settings) }
+        let leftOut = cards.filter(excluded.contains).map { $0.title(in: settings) }
         dismissProposal(leftOut.isEmpty ? .applied : .partlyApplied(leftOut: leftOut))
         step(to: EditSnapshot(settings: new, auto: autoBaseline), kind: .claude, saves: true)
     }

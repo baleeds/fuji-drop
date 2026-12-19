@@ -119,6 +119,11 @@ public struct Mask: Codable, Equatable, Sendable, Identifiable {
     /// Whether it combines more than one selection.
     public var isCombined: Bool { selections.count > 1 }
 
+    /// What it's made of, in a line (the Selection strips', Claude's `list_masks`): "Sky − Person".
+    public var selectionSummary: String {
+        selections.enumerated().map { i, s in i == 0 ? s.title : "\(s.mode.sign) \(s.title)" }.joined(separator: " ")
+    }
+
     /// Its name, else its region's (an inverted mask other than the Subject says so).
     public var title: String {
         if let name, !name.isEmpty { return name }

@@ -19,7 +19,7 @@ enum PortraitSection: String, CaseIterable, Identifiable {
         switch self {
         case .person: return [MaskSlider.exposure, .contrast, .highlights, .shadows].map { .layer(.person, $0) }
         case .skin:
-            return [.layer(.skin, .highlights, title: "Shine")]
+            return [.layer(.skin, .highlights, title: EditControls.portraitName(.skinHighlights))]
                 + [MaskSlider.uniformity, .temperature, .tint, .saturation].map { .layer(.skin, $0) }
         case .face: return [.face(.faceSkin), .face(.faceBlemishes)]
         case .eyes: return [.face(.faceBrowShadow), .face(.faceUnderEyes), .face(.faceEyeWhites), .face(.faceIris)]

@@ -259,14 +259,6 @@ public enum EditControls {
         public var clamped: Bool { abs(asked - to) > 1e-9 }
     }
 
-    /// Each `(name, value)`'s control on a photo with `source`, in order; a name that isn't one
-    /// (`names` refuses those first) left out.
-    public static func resolve(_ asked: [(name: String, value: Double)], source: EditRenderer.Source?)
-        -> [(control: EditControl, value: Double)] {
-        let controls = all(for: source)
-        return asked.compactMap { name, value in named(name, in: controls).map { ($0, value) } }
-    }
-
     /// `settings` with each control set as the panel's slider would, in order, each value
     /// brought into its slider's range.
     public static func apply(_ changes: [(control: EditControl, value: Double)], to settings: EditSettings)

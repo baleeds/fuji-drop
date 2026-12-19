@@ -20,9 +20,7 @@ public struct MaskItem: Identifiable, Equatable, Sendable {
         main.selections.first { $0.id == id } ?? main.selections[0]
     }
     /// What it's made of, in a line, for the Selection strips: "Sky − Person".
-    public var selectionSummary: String {
-        main.selections.enumerated().map { i, s in i == 0 ? s.title : "\(s.mode.sign) \(s.title)" }.joined(separator: " ")
-    }
+    public var selectionSummary: String { main.selectionSummary }
     /// The mask groups Regenerate measures again for it (`MaskRegion.maskGroup`): its auto
     /// masks'. None for drawn ones only.
     public var groups: Set<String> { Set(layers.flatMap(\.selections).compactMap { $0.autoMask?.group }) }

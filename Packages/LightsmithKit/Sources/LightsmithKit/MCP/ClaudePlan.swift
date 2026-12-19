@@ -7,37 +7,22 @@ import Foundation
 // layer or one person, so preview, proposal, the panel and Apply take them as they take the
 // whole frame's.
 
-/// Where one of Claude's changes applies.
-public enum ChangeTarget: Hashable, Sendable {
-    /// A whole-frame slider (`EditControls.all`).
-    case whole
+/// Where one of Claude's changes applies, and the card in the proposal the owner checks or leaves
+/// out as one: whole-frame changes by their section, the rest by their mask or person.
+public enum ProposalCard: Hashable, Sendable {
+    case section(EditSettings.Group)
     /// A layer already in the edit, by its id (`list_masks`).
     case layer(UUID)
     /// A found region's plain layer (`EditSettings.layerIndex`), added when the edit has none.
     case region(MaskRegion)
     /// Portrait's All: everyone who hasn't a value of their own.
     case portraitAll
-    /// One person: the strip's number (`PortraitFace.index + 1`) and the face it stood for when
+    /// One person: the strip's number (`PortraitFace.number`) and the face it stood for when
     /// Claude asked, so the change keeps to that face if the strip's order shifts.
     case person(number: Int, face: FaceKey)
 
-    /// The person's face, if it's one person's.
-    public var face: FaceKey? {
-        if case .person(_, let face) = self { return face }
-        return nil
-    }
-}
-
-/// One card in Claude's proposal: what the owner checks or leaves out as one. Whole-frame changes
-/// go by their section; the rest by their target.
-public enum ProposalCard: Hashable, Sendable {
-    case section(EditSettings.Group)
-    case layer(UUID)
-    case region(MaskRegion)
-    case portraitAll
-    case person(number: Int, face: FaceKey)
-
-    public enum Group: Int, Comparable, Sendable, CaseIterable {
+    /// The panel's groups, in its order.
+    public enum Group: CaseIterable, Sendable {
         case whole, masks, people
 
         public var title: String {
@@ -47,8 +32,6 @@ public enum ProposalCard: Hashable, Sendable {
             case .people: return "People"
             }
         }
-
-        public static func < (a: Self, b: Self) -> Bool { a.rawValue < b.rawValue }
     }
 
     public var group: Group {
@@ -59,46 +42,35 @@ public enum ProposalCard: Hashable, Sendable {
         }
     }
 
-    /// Its title over its rows: the section's, the mask's, "All" or "Person 3".
+    /// The person's face, if it's one person's.
+    public var face: FaceKey? {
+        if case .person(_, let face) = self { return face }
+        return nil
+    }
+
+    /// Its title over its rows, and how Claude reads it back: the section's, the mask's, "All" or
+    /// "Person 3".
     public func title(in settings: EditSettings) -> String {
         switch self {
         case .section(let g): return g.title
-        case .layer(let id): return settings.layers.first { $0.id == id }?.title ?? "Mask"
+        case .layer(let id): return settings.layerIndex(id: id).map { settings.layers[$0].title } ?? "Mask"
         case .region(let r): return r.title
         case .portraitAll: return "All"
         case .person(let n, _): return "Person \(n)"
         }
     }
-
-    /// How Claude reads it back (left out of a proposal): "Light", "Sky", "Person 3".
-    public func name(in settings: EditSettings) -> String { title(in: settings) }
 }
 
-/// One change Claude asked for: a slider (made for its target), the value, and where it applies.
+/// One change Claude asked for: a slider (made for its card), the value, and where it applies.
 public struct TargetedChange: Sendable {
-    public let target: ChangeTarget
+    public let card: ProposalCard
     public let control: EditControl
     public let value: Double
     /// The Portrait slider, for a person's change: whether they have their own value of it.
     public let portrait: PortraitControl?
 
-    public init(target: ChangeTarget, control: EditControl, value: Double, portrait: PortraitControl? = nil) {
-        (self.target, self.control, self.value, self.portrait) = (target, control, value, portrait)
-    }
-
-    public var card: ProposalCard {
-        switch target {
-        case .whole: return .section(control.section)
-        case .layer(let id): return .layer(id)
-        case .region(let r): return .region(r)
-        case .portraitAll: return .portraitAll
-        case .person(let n, let face): return .person(number: n, face: face)
-        }
-    }
-
-    /// "Exposure", "Sky · Highlights", "Person 3 · Exposure", "All · Smooth Skin".
-    public func label(in settings: EditSettings) -> String {
-        target == .whole ? control.name : "\(card.title(in: settings)) · \(control.name)"
+    public init(_ card: ProposalCard, control: EditControl, value: Double, portrait: PortraitControl? = nil) {
+        (self.card, self.control, self.value, self.portrait) = (card, control, value, portrait)
     }
 }
 
@@ -109,124 +81,232 @@ public struct TargetedChange: Sendable {
 public struct ClaudePlan: Sendable {
     public let changes: [TargetedChange]
 
-    public init(_ changes: [TargetedChange]) { self.changes = changes }
+    /// Each card and slider once: a later change replaces an earlier, where it was.
+    public init(_ changes: [TargetedChange]) {
+        var out: [TargetedChange] = [], at: [String: Int] = [:]
+        for c in changes {
+            let key = "\(c.card)|\(c.control.name.lowercased())"
+            if let i = at[key] { out[i] = c } else {
+                at[key] = out.count
+                out.append(c)
+            }
+        }
+        self.changes = out
+    }
 
-    /// One change as made: its card, the slider's from → to (and what was asked), and for a
-    /// person, whether the value was theirs before and after; for a mask, whether it adds it.
+    /// One change as made: its card, the slider's from → to (and what was asked); for a person,
+    /// whether the value is theirs after it, or was and now follows All; for a mask, whether it
+    /// adds it.
     public struct Row: Sendable {
         public let card: ProposalCard
         public let change: EditControls.Change
-        public let ownBefore: Bool
-        public let ownAfter: Bool
+        public let isOwn: Bool
+        public let followsAll: Bool
         public let addsMask: Bool
 
-        /// A person's own value the plan set back to All's: it follows All now.
-        public var followsAll: Bool { ownBefore && !ownAfter }
-        /// A person's value of their own after the plan.
-        public var isOwn: Bool { ownAfter }
+        /// "Exposure", "Sky · Highlights", "Person 3 · Exposure".
+        public func label(in settings: EditSettings) -> String {
+            if case .section = card { return change.name }
+            return "\(card.title(in: settings)) · \(change.name)"
+        }
     }
 
     /// `settings` with the plan made, but for the cards in `excluding`, and the rows made.
     public func apply(to settings: EditSettings, excluding: Set<ProposalCard> = []) -> (settings: EditSettings, rows: [Row]) {
         var s = settings
         let taken = changes.filter { !excluding.contains($0.card) }
-        let ordered = taken.filter { $0.target.face == nil } + taken.filter { $0.target.face != nil }
         var rows: [Row] = []
-        for c in ordered {
+        for c in taken.filter({ $0.card.face == nil }) + taken.filter({ $0.card.face != nil }) {
             func own() -> Bool {
-                guard let face = c.target.face, let p = c.portrait else { return false }
+                guard let face = c.card.face, let p = c.portrait else { return false }
                 return s.person(face)?.values[p] != nil
             }
             let ownBefore = own()
-            let addsMask: Bool = {
-                if case .region(let r) = c.target { return s.layerIndex(r) == nil }
-                return false
-            }()
-            let from = c.control.get(s), to = c.value.clamped(to: c.control.range)
-            c.control.set(&s, to)
+            var addsMask = false
+            if case .region(let r) = c.card { addsMask = s.layerIndex(r) == nil }
+            let (next, made) = EditControls.apply([(c.control, c.value)], to: s)
+            s = next
             let ownAfter = own()
             // Its value as the edit now reads it (a person set to All's reads All's).
-            let made = EditControls.Change(control: c.control, from: from, to: c.control.get(s), asked: c.value)
-            guard abs(made.to - made.from) > 1e-9 || ownBefore != ownAfter else { continue }
-            rows.append(Row(card: c.card, change: made, ownBefore: ownBefore, ownAfter: ownAfter,
-                            addsMask: addsMask && s.layerIndex(regionOf(c.target)!) != nil))
+            let change = EditControls.Change(control: c.control, from: made[0].from, to: c.control.get(s), asked: c.value)
+            // Kept only when it changed something: so a mask counts as added only when it was.
+            guard abs(change.to - change.from) > 1e-9 || ownBefore != ownAfter else { continue }
+            rows.append(Row(card: c.card, change: change, isOwn: ownAfter, followsAll: ownBefore && !ownAfter, addsMask: addsMask))
         }
         return (s, rows)
     }
 
-    private func regionOf(_ t: ChangeTarget) -> MaskRegion? {
-        if case .region(let r) = t { return r }
-        return nil
-    }
-
-    /// Every card's rows, for the panel: a checked card's as the plan makes them now; a card left
-    /// out, as they'd be if it were put back (the rest as they are). In `cards`' order.
+    /// Every card's rows, for the panel, in `cards`' order: a checked card's as the plan makes them
+    /// now; a card left out, as they'd be if it were put back (the rest as they are).
     public func rows(on settings: EditSettings, excluding: Set<ProposalCard> = []) -> [Row] {
         var rows = apply(to: settings, excluding: excluding).rows
         for card in cards where excluding.contains(card) {
             rows += apply(to: settings, excluding: excluding.subtracting([card])).rows.filter { $0.card == card }
         }
-        let order = Dictionary(uniqueKeysWithValues: cards.enumerated().map { ($1, $0) })
-        return rows.enumerated().sorted { a, b in
-            let (x, y) = (order[a.element.card] ?? .max, order[b.element.card] ?? .max)
-            return x != y ? x < y : a.offset < b.offset
-        }.map(\.element)
+        let byCard = Dictionary(grouping: rows, by: \.card)
+        return cards.flatMap { byCard[$0] ?? [] }
     }
 
-    /// The cards, in the panel's order: the whole frame's by section, the masks as asked, All,
-    /// then each person by number.
+    /// The cards, in the panel's order: by group; the whole frame's by section, the masks as
+    /// asked, All, then each person by number.
     public var cards: [ProposalCard] {
         var seen = Set<ProposalCard>(), out: [ProposalCard] = []
         for c in changes.map(\.card) where seen.insert(c).inserted { out.append(c) }
         func rank(_ c: ProposalCard) -> (Int, Int) {
+            let within: Int
             switch c {
-            case .section(let g): return (0, EditControls.sectionOrder.firstIndex(of: g) ?? 99)
-            case .layer, .region: return (1, 0)
-            case .portraitAll: return (2, 0)
-            case .person(let n, _): return (3, n)
+            case .section(let g): within = EditControls.sectionOrder.firstIndex(of: g) ?? .max
+            case .layer, .region, .portraitAll: within = 0
+            case .person(let n, _): within = n
             }
+            return (ProposalCard.Group.allCases.firstIndex(of: c.group) ?? 0, within)
         }
         return out.enumerated().sorted { a, b in
             let (x, y) = (rank(a.element), rank(b.element))
             return x != y ? x < y : a.offset < b.offset
         }.map(\.element)
     }
+}
 
-    /// The changes, each target and slider once: a later one replaces an earlier, where it was.
-    public static func deduplicated(_ changes: [TargetedChange]) -> [TargetedChange] {
-        var out: [TargetedChange] = [], at: [String: Int] = [:]
-        for c in changes {
-            let key = "\(c.target)|\(c.control.name.lowercased())"
-            if let i = at[key] { out[i] = c } else {
-                at[key] = out.count
-                out.append(c)
-            }
-        }
-        return out
+// MARK: Changes as Claude asks them
+
+/// One change as Claude asked it: a slider's name and value, and where (`mask`, `person`).
+public struct AskedChange: Sendable {
+    public enum Person: Hashable, Sendable { case all, number(Int) }
+    public let name: String
+    public let value: Double
+    public let mask: String?
+    public let person: Person?
+
+    public init(name: String, value: Double, mask: String? = nil, person: Person? = nil) {
+        (self.name, self.value, self.mask, self.person) = (name, value, mask, person)
     }
+}
+
+extension ClaudePlan {
+    /// A tool's `changes` as asked. Unknown names, and a mask and a person together, are refused
+    /// here, before the owner is asked: a mistake shouldn't put a question over their photo. Where
+    /// each applies (a layer, a region, a face) is resolved once the photo is read (`resolve`).
+    public static func parse(_ args: JSONValue) throws -> [AskedChange] {
+        guard case .array(let items)? = args["changes"], !items.isEmpty else {
+            throw MCPToolError("changes needs at least one {name, value}")
+        }
+        return try items.map { item -> AskedChange in
+            guard let name = item["name"]?.string, let value = item["value"]?.double else {
+                throw MCPToolError("Each change needs a name and a number value")
+            }
+            let mask = item["mask"]?.string
+            var person: AskedChange.Person?
+            if let p = item["person"], p != .null {
+                if let word = p.string, word.caseInsensitiveCompare("all") == .orderedSame {
+                    person = .all
+                } else if let n = p.double ?? p.string.flatMap({ Double($0) }), n >= 1, n == n.rounded() {
+                    person = .number(Int(n))
+                } else {
+                    throw MCPToolError("person is a number from list_people, or \"all\"")
+                }
+            }
+            if mask != nil, person != nil { throw MCPToolError("A change has a mask or a person, not both (\(name))") }
+            if person != nil {
+                guard EditControls.portraitControl(named: name) != nil else {
+                    throw MCPToolError("Not a Portrait slider: \(name). With person, use one of: \(PortraitControl.allCases.map(EditControls.portraitName).joined(separator: ", ")).")
+                }
+            } else if mask != nil {
+                guard EditControls.maskSlider(named: name) != nil else {
+                    throw MCPToolError("Not a mask's slider: \(name). Masks' sliders are: \(MaskSlider.allCases.map(\.title).joined(separator: ", ")).")
+                }
+            } else if !EditControls.names.contains(name.lowercased()) {
+                throw MCPToolError("Not a slider: \(name). Use names from list_controls (or set mask or person for a mask's or a person's).")
+            }
+            return AskedChange(name: name, value: value, mask: mask, person: person)
+        }
+    }
+
+    /// The asked changes made controls on the photo read: a whole-frame slider (Face Enhance's as
+    /// All's, which they are), a mask's (a layer by id, or a found region's, added if there's
+    /// none), or a Portrait slider for All or a person (their number in the strip). `masks`: the
+    /// photo's, nil while `masksFinding`; `faces`: the strip's.
+    public static func resolve(_ asked: [AskedChange], settings: EditSettings, masks: EditMasks?, masksFinding: Bool,
+                               faces: [PortraitFace], source: EditRenderer.Source?) throws -> ClaudePlan {
+        func portrait(_ c: PortraitControl, _ person: AskedChange.Person, value: Double) throws -> TargetedChange {
+            guard case .number(let n) = person else {
+                return TargetedChange(.portraitAll, control: EditControls.portrait(c, person: nil), value: value, portrait: c)
+            }
+            guard let face = faces.first(where: { $0.number == n }) else {
+                throw MCPToolError(faces.isEmpty
+                    ? "No one on this photo can be adjusted on their own: use person \"all\"."
+                    : "No person \(n) on this photo. Its people are \(faces.map { String($0.number) }.joined(separator: ", ")) (list_people; render with label_people shows who is who).")
+            }
+            return TargetedChange(.person(number: n, face: face.key), control: EditControls.portrait(c, person: face.key), value: value, portrait: c)
+        }
+        let made = try asked.map { a -> TargetedChange in
+            if let p = a.person {
+                guard let c = EditControls.portraitControl(named: a.name) else { throw MCPToolError("Not a Portrait slider: \(a.name)") }
+                return try portrait(c, p, value: a.value)
+            }
+            if let m = a.mask {
+                guard let slider = EditControls.maskSlider(named: a.name) else { throw MCPToolError("Not a mask's slider: \(a.name)") }
+                func checked(_ region: MaskRegion, _ title: String) throws -> MaskRegion {
+                    guard region.sliders.contains(slider) else {
+                        throw MCPToolError("\(title) has no \(slider.title) slider. Its sliders are: \(region.sliders.map(\.title).joined(separator: ", ")).")
+                    }
+                    return region
+                }
+                if let id = UUID(uuidString: m), let i = settings.layerIndex(id: id) {
+                    let layer = settings.layers[i]
+                    guard !layer.region.isPeople else {
+                        throw MCPToolError("\(layer.title) is Portrait's: set it with person \"all\" or a person's number.")
+                    }
+                    let region = try checked(layer.region, layer.title)
+                    return TargetedChange(.layer(id), control: EditControls.mask(slider, region: region, layer: id), value: a.value)
+                }
+                guard let named = ClaudeMasks.region(named: m) else {
+                    throw MCPToolError("Not a mask: \(m). Use a layer's id or a found region's name from list_masks.")
+                }
+                let region = try checked(named, named.title)
+                if let i = settings.layerIndex(region) {
+                    let id = settings.layers[i].id
+                    return TargetedChange(.layer(id), control: EditControls.mask(slider, region: region, layer: id), value: a.value)
+                }
+                guard masks?.has(region) == true else {
+                    throw MCPToolError(masksFinding
+                        ? "The photo's masks are still being found. Try again in a moment."
+                        : "\(region.title) wasn't found in this photo: list_masks lists the regions found.")
+                }
+                return TargetedChange(.region(region), control: EditControls.mask(slider, region: region), value: a.value)
+            }
+            guard let c = EditControls.named(a.name, source: source) else { throw MCPToolError("Not a slider: \(a.name)") }
+            // Face Enhance's whole-frame sliders are All's: one card, one value.
+            if c.section == .faces, let p = EditControls.portraitControl(named: a.name) { return try portrait(p, .all, value: a.value) }
+            return TargetedChange(.section(c.section), control: c, value: a.value)
+        }
+        return ClaudePlan(made)
+    }
+}
+
+extension PortraitFace {
+    /// The person's number, as the strip names them ("Person 3") and Claude asks for them.
+    public var number: Int { index + 1 }
 }
 
 // MARK: Controls for a mask and for Portrait
 
 extension EditControls {
-    /// A mask's slider on the layer `id` (of `region`, whose range and behaviour it takes).
-    public static func mask(_ slider: MaskSlider, layer id: UUID, region: MaskRegion) -> EditControl {
+    /// A mask's slider: on the layer `id` (`EditSettings[layer:]`), or with none, on the region's
+    /// plain layer (`EditSettings[region]`), added by setting it when there's none. `region`
+    /// gives its range and behaviour.
+    public static func mask(_ slider: MaskSlider, region: MaskRegion, layer id: UUID? = nil) -> EditControl {
         EditControl(slider.title, .regions, range: slider.range(in: region), readout: maskReadout(slider), track: slider.track,
                     maskHelp(slider), defaultValue: { _ in 0 },
-                    get: { s in s.layers.first { $0.id == id }?.adjustments[keyPath: slider.keyPath] ?? 0 },
+                    get: { s in (id.map { s[layer: $0] } ?? s[region])[keyPath: slider.keyPath] },
                     set: { s, v in
-                        guard let i = s.layers.firstIndex(where: { $0.id == id }) else { return }
-                        s.layers[i].adjustments[keyPath: slider.keyPath] = v
+                        if let id { s[layer: id][keyPath: slider.keyPath] = v } else { s[region][keyPath: slider.keyPath] = v }
                     })
     }
 
-    /// A mask's slider on the region's plain layer, added by setting it when there's none
-    /// (`EditSettings[region]`).
-    public static func mask(_ slider: MaskSlider, region: MaskRegion) -> EditControl {
-        EditControl(slider.title, .regions, range: slider.range(in: region), readout: maskReadout(slider), track: slider.track,
-                    maskHelp(slider), defaultValue: { _ in 0 },
-                    get: { $0[region][keyPath: slider.keyPath] },
-                    set: { s, v in s[region][keyPath: slider.keyPath] = v })
+    /// The mask's slider called `name` (case ignored).
+    public static func maskSlider(named name: String) -> MaskSlider? {
+        MaskSlider.allCases.first { $0.title.caseInsensitiveCompare(name) == .orderedSame }
     }
 
     private static func maskReadout(_ slider: MaskSlider) -> EditControl.Readout {
@@ -250,9 +330,6 @@ extension EditControls {
         case .uniformity: return "Skin's colour evened toward its average"
         }
     }
-
-    /// The mask's sliders Claude may set: its region's (`MaskRegion.sliders`).
-    public static func maskSliders(_ region: MaskRegion) -> [MaskSlider] { region.sliders }
 
     /// A Portrait slider's name for Claude: Person's Exposure…, Skin's Shine, Uniformity, Skin
     /// Temperature…, Face Enhance's whole names ("Smooth Skin", "Eye Whites").
@@ -302,18 +379,17 @@ public enum ClaudeMasks {
     /// a change naming one adds it.
     public static func describe(_ settings: EditSettings, masks: EditMasks?) -> JSONValue {
         let layers: [JSONValue] = settings.layers.map { layer -> JSONValue in
-            let made = layer.selections.enumerated().map { i, sel in i == 0 ? sel.title : "\(sel.mode.sign) \(sel.title)" }
             var o: [String: JSONValue] = [
                 "id": .string(layer.id.uuidString),
                 "title": .string(layer.title),
-                "madeOf": .string(made.joined(separator: " ")),
+                "madeOf": .string(layer.selectionSummary),
                 "drawn": .bool(layer.hasDrawnParts),
             ]
             if layer.region.isPeople {
                 o["portrait"] = "Portrait's Person or Skin: set these with person \"all\" or a person's number, not as a mask"
             } else {
-                o["sliders"] = .array(EditControls.maskSliders(layer.region).map { slider -> JSONValue in
-                    let c = EditControls.mask(slider, layer: layer.id, region: layer.region)
+                o["sliders"] = .array(layer.region.sliders.map { slider -> JSONValue in
+                    let c = EditControls.mask(slider, region: layer.region, layer: layer.id)
                     var s: [String: JSONValue] = ["name": .string(c.name), "value": .rounded(c.get(settings)),
                                                   "min": .rounded(c.range.lowerBound), "max": .rounded(c.range.upperBound)]
                     if let unit = c.unit { s["unit"] = .string(unit) }
@@ -353,10 +429,10 @@ public enum ClaudePeople {
         let people: [JSONValue] = faces.map { f -> JSONValue in
             let own = settings.person(f.key)?.values ?? [:]
             var o: [String: JSONValue] = [
-                "number": .int(f.index + 1),
+                "number": .int(f.number),
                 "region": ["x": .rounded(f.square.minX), "y": .rounded(f.square.minY),
                            "width": .rounded(f.square.width), "height": .rounded(f.square.height)],
-                "hasOwnValues": .bool(!own.isEmpty),
+                "hasOwnValues": .bool(f.hasOverrides),
             ]
             if !own.isEmpty {
                 o["ownValues"] = .object(Dictionary(uniqueKeysWithValues: own.map { (EditControls.portraitName($0.key), JSONValue.rounded($0.value)) }))
