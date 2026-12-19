@@ -200,7 +200,7 @@ extension ClaudePlan {
             if let p = item["person"], p != .null {
                 if let word = p.string, word.caseInsensitiveCompare("all") == .orderedSame {
                     person = .all
-                } else if let n = p.double ?? p.string.flatMap({ Double($0) }), n >= 1, n == n.rounded() {
+                } else if let n = p.double ?? p.string.flatMap({ Double($0) }), n >= 1, n <= 10_000, n == n.rounded() {
                     person = .number(Int(n))
                 } else {
                     throw MCPToolError("person is a number from list_people, or \"all\"")
@@ -233,7 +233,9 @@ extension ClaudePlan {
                 return TargetedChange(.portraitAll, control: EditControls.portrait(c, person: nil), value: value, portrait: c)
             }
             guard let face = faces.first(where: { $0.number == n }) else {
-                throw MCPToolError(faces.isEmpty
+                throw MCPToolError(faces.isEmpty && masksFinding
+                    ? "The photo's people are still being found. Try again in a moment."
+                    : faces.isEmpty
                     ? "No one on this photo can be adjusted on their own: use person \"all\"."
                     : "No person \(n) on this photo. Its people are \(faces.map { String($0.number) }.joined(separator: ", ")) (list_people; render with label_people shows who is who).")
             }

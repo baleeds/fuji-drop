@@ -1228,6 +1228,9 @@ final class MacEditorModel: ObservableObject {
         let masks: EditMasks?
         /// The masks are still being found: an edit that needs them renders without them yet.
         let masksFinding: Bool
+        /// The photo's masks are still being found, whether or not the edit needs them: its regions
+        /// and people aren't known yet (`list_masks`, `list_people`, a change naming them).
+        let masksPending: Bool
         let hasPeople: Bool
         /// The faces in Portrait's strip, largest first: Claude's people, by number (index + 1).
         let faces: [PortraitFace]
@@ -1247,7 +1250,7 @@ final class MacEditorModel: ObservableObject {
         let shown = lastExact.flatMap { $0.settings == settings ? $0 : nil }
         return ToolSnapshot(key: photo.key, name: name, variantName: variantName, settings: settings, start: fresh, engine: engine,
                             analysis: analysis, masks: masks.masks, masksFinding: masks.isFinding && settings.needsMasks,
-                            hasPeople: photoHasPeople, faces: portraitFaces, readOnly: readOnly, previewLongEdge: previewLongEdge,
+                            masksPending: masks.isFinding, hasPeople: photoHasPeople, faces: portraitFaces, readOnly: readOnly, previewLongEdge: previewLongEdge,
                             shown: shown.map { ($0.image, $0.histogram) },
                             proposal: proposalOutcome(on: photo.key))
     }

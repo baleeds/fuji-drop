@@ -154,7 +154,8 @@ enum ClaudeTools {
             let before = args["before"]?.bool == true
             let s = try await snapshot("\(describe(region)), \(longEdge) px\(before ? ", before the edit" : "")")
             let (jpeg, _) = try await encodedPicture(s, settings: before ? s.settings.before : s.settings, region: region,
-                                           longEdge: longEdge, scopes: false, labels: labels(s, args), what: "render")
+                                           longEdge: longEdge, scopes: false,
+                                           labels: labels(s, args, settings: before ? s.settings.before : s.settings), what: "render")
             let what = region.map { String(format: "region x %.2f y %.2f w %.2f h %.2f", $0.minX, $0.minY, $0.width, $0.height) }
                 ?? "whole picture"
             return MCPToolResult([.image(jpeg.data, mimeType: "image/jpeg"),
@@ -187,7 +188,7 @@ enum ClaudeTools {
             let plan = try resolved(asked, s)
             let (settings, rows) = plan.apply(to: s.settings)
             let (jpeg, histogram) = try await encodedPicture(s, settings: settings, region: region, longEdge: longEdge,
-                                                   scopes: withScopes, labels: labels(s, args), what: "preview")
+                                                   scopes: withScopes, labels: labels(s, args, settings: settings), what: "preview")
             var content: [MCPToolResult.Content] = [
                 .image(jpeg.data, mimeType: "image/jpeg"),
                 .text("Preview of \(s.name), not applied: \(moved(rows, on: s.settings)). \(jpeg.width)×\(jpeg.height) px.\(labelNote(s, args))"),
@@ -220,14 +221,18 @@ enum ClaudeTools {
 
     /// The asked changes as a plan on the photo read (`ClaudePlan.resolve`).
     static func resolved(_ asked: [AskedChange], _ s: MacEditorModel.ToolSnapshot) throws -> ClaudePlan {
-        try ClaudePlan.resolve(asked, settings: s.settings, masks: s.masks, masksFinding: s.masksFinding, faces: s.faces,
+        try ClaudePlan.resolve(asked, settings: s.settings, masks: s.masks, masksFinding: s.masksPending, faces: s.faces,
                                source: s.engine.source)
     }
 
     /// The people's numbers and faces to draw on Claude's copy, when it asked (`label_people`).
-    static func labels(_ s: MacEditorModel.ToolSnapshot, _ args: JSONValue) -> [(number: Int, square: CGRect)] {
-        guard args["label_people"]?.bool == true else { return [] }
-        return s.faces.map { (number: $0.number, square: $0.square) }
+    /// Placed on `settings`, the edit rendered: a preview's Straighten or Upright moves the faces.
+    static func labels(_ s: MacEditorModel.ToolSnapshot, _ args: JSONValue, settings: EditSettings) -> [(number: Int, square: CGRect)] {
+        guard args["label_people"]?.bool == true, !s.faces.isEmpty else { return [] }
+        let numbers = Set(s.faces.map(\.number))
+        let faces = settings == s.settings ? s.faces
+            : settings.portraitFaces(found: s.masks, source: s.engine.source.size).filter { numbers.contains($0.number) }
+        return faces.map { (number: $0.number, square: $0.square) }
     }
 
     /// What the labels say, or that there were none to draw.
@@ -245,7 +250,7 @@ enum ClaudeTools {
                 readOnly: true) { _ in
             let s = try await snapshot("Masks")
             var described = ClaudeMasks.describe(s.settings, masks: s.masks)
-            if s.masksFinding, case .object(var o) = described {
+            if s.masksPending, case .object(var o) = described {
                 o["finding"] = "The photo's masks are still being found: regions may be missing for now"
                 described = .object(o)
             }
@@ -262,7 +267,9 @@ enum ClaudeTools {
             let s = try await snapshot("People in the photo")
             var described = ClaudePeople.describe(s.settings, faces: s.faces, values: args["values"]?.bool ?? false)
             if s.faces.isEmpty, case .object(var o) = described {
-                o["none"] = .string(s.hasPeople
+                o["none"] = .string(s.masksPending
+                    ? "The photo's people are still being found. Try again in a moment."
+                    : s.hasPeople
                     ? "People were found, but no one can be told apart to adjust on their own: use person \"all\""
                     : "No people were found in this photo")
                 described = .object(o)
