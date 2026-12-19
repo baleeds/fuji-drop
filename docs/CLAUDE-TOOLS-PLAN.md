@@ -29,6 +29,10 @@ mockup (`docs/mockups/claude-proposal.html`).
   applied` with the cards left out. The panel: a summary line, then cards by group, each with a
   checkbox, a New tag for a mask Apply adds, rows with an "own" tag or "follows All"; Apply says
   "Apply 7 of 9 Changes".
+- **Measuring through a mask or a person (Dec 19, owner: build before the panel's look):** below,
+  "Measuring a mask or a person". Kit: `ScopeTarget`, `WeightedScopes`,
+  `MaskOverlay.coverage(of:person:)`; tests `WeightedScopesTests`. Tools: `targets` on
+  `get_scopes` and `preview_changes`.
 - **Not yet (UI to refine):** the faces' squares on people's cards, hover marks on the picture,
   folding long proposals, mask icons and colours, All's value beside a person's own.
 
@@ -172,6 +176,33 @@ stops reading. New elements, kept to what the panel already looks like (`OverTab
 
 A mockup (`docs/mockups/claude-proposal.html`, as the other mockups) comes before the panel's
 code, with a small, a mixed and a large proposal.
+
+## Measuring a mask or a person (owner, Dec 19)
+
+Claude judged a face's brightness by eye, or through `get_scopes`' rectangle, which takes in the
+background round the face, the hair, the shirt. It needs the numbers of what a change would touch:
+the person, their skin, the sky's mask.
+
+- **Targets.** `get_scopes` takes `targets`, up to 6, each measured on its own, so one call
+  compares: `{}` the whole picture; `{mask}` a layer's id or a found region's name (its layer if
+  the edit has one, as the edit has it; else the region as found); `{person: n}` one person, or
+  `"all"` for everyone, with `skin_only` for only their skin. No targets: the whole picture.
+  `region` (the rectangle) still works, and crops every target.
+- **Weighted, not cut out.** Each pixel counts as much as the mask covers it (a soft edge
+  partly), and a person is their share of the person or skin mask (`PeopleSplit`), as the eye shows
+  them with one person selected. The weight is the editor's overlay for that mask, made alone
+  (`MaskOverlay.coverage(of:person:)` through `PhotoEngine.renderOverlay`), laid over the
+  preview-sized picture: no full-RAW render, and a geometry change in a preview moves both alike.
+- **The numbers.** The histogram numbers as before (per channel mean, percentiles, clipping; luma
+  in 16 bins), weighted; and per target: `coveragePercent` (how much of the area measured it
+  covers), `meanStopsFromMidGray` (mean linear luminance against 18% grey), and `color` — the mean
+  colour's hue as the vectorscope places it, its saturation and each pixel's, and
+  `skinLineOffsetDegrees` from the skin-tone line (negative redder, positive yellower).
+- **Previews too.** `preview_changes` takes the same `targets` (with or without `scopes`), measured
+  on the result: "is person 2's face half a stop brighter now?" in one call.
+- **Measured at 512 px** on the long side of the whole picture: plenty for a histogram, and quick.
+  A small region is measured from fewer pixels than before (it was rendered from the RAW); for
+  numbers that's fine.
 
 ## Build order
 

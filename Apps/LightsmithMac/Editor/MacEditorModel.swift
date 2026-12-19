@@ -1201,8 +1201,6 @@ final class MacEditorModel: ObservableObject {
     private struct LastExact {
         let image: CGImage
         let settings: EditSettings
-        /// The whole picture's histogram, when the scopes measured all of it at 1:1.
-        let histogram: Scopes.Histogram?
     }
     /// Bumped on each photo opened: work for an earlier one stops.
     private var generation = 0
@@ -1239,8 +1237,8 @@ final class MacEditorModel: ObservableObject {
         /// comes from it, without reading the RAW again.
         let previewLongEdge: Double
         /// The editor's own exact preview of this edit, if it has one: the whole picture, as on
-        /// screen, and its histogram if the scopes measured all of it. Read instead of rendering.
-        let shown: (image: CGImage, histogram: Scopes.Histogram?)?
+        /// screen. Read instead of rendering.
+        let shown: CGImage?
         /// What became of Claude's last proposal on this photo.
         let proposal: ClaudeProposal.Outcome?
     }
@@ -1251,7 +1249,7 @@ final class MacEditorModel: ObservableObject {
         return ToolSnapshot(key: photo.key, name: name, variantName: variantName, settings: settings, start: fresh, engine: engine,
                             analysis: analysis, masks: masks.masks, masksFinding: masks.isFinding && settings.needsMasks,
                             masksPending: masks.isFinding, hasPeople: photoHasPeople, faces: portraitFaces, readOnly: readOnly, previewLongEdge: previewLongEdge,
-                            shown: shown.map { ($0.image, $0.histogram) },
+                            shown: shown?.image,
                             proposal: proposalOutcome(on: photo.key))
     }
 
@@ -2760,8 +2758,7 @@ final class MacEditorModel: ObservableObject {
         } == true
         if request.scopes, !sharper { scopes.set(vector: result.vectorTrace, waveform: result.waveformTrace, histogram: result.histogram) }
         if request.quality == .exact, request.settings == settings, showsEditAsIs, !request.sharpeningMap {
-            let whole = request.scopes && request.scopeRegion == PhotoEngine.wholePicture && request.scopeZoom == 1
-            lastExact = LastExact(image: result.image, settings: settings, histogram: whole ? result.histogram : nil)
+            lastExact = LastExact(image: result.image, settings: settings)
             prepareFullSize()
         }
         if detailWaiting, Self.analysisFits(result.analysis, settings) {

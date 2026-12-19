@@ -13,8 +13,9 @@ enum ClaudeTools {
         Lightsmith is a photo editor with film-stock rendering. These tools read the photo open in its editor. \
         Start with get_photo. Look with render: about 1024 px for the whole picture (larger is scaled down by the \
         model anyway, and costs more), and a region at 512-768 px to judge detail such as a face, skin, grain or \
-        sharpness. Use get_scopes for exposure and clipping: its numbers are cheaper and more exact than judging \
-        a picture. list_controls gives each slider's value, range, and what it does. list_masks gives the edit's \
+        sharpness. Use get_scopes for exposure, clipping and colour: its numbers are cheaper and more exact than \
+        judging a picture. It measures the whole picture, or through a mask or a person (or only their skin), \
+        several at once to compare: how bright a face is against the rest, whether skin is too red. list_controls gives each slider's value, range, and what it does. list_masks gives the edit's \
         masks and the regions found in the photo (sky, subject, people…); a change with mask set adjusts one \
         (naming a found region adds its mask). Masks are only adjusted: never drawn, reshaped or inverted. \
         list_people gives the people Portrait can adjust one by one, by number; render with label_people draws \
@@ -153,8 +154,8 @@ enum ClaudeTools {
             let region = try parseRegion(args["region"])
             let before = args["before"]?.bool == true
             let s = try await snapshot("\(describe(region)), \(longEdge) px\(before ? ", before the edit" : "")")
-            let (jpeg, _) = try await encodedPicture(s, settings: before ? s.settings.before : s.settings, region: region,
-                                           longEdge: longEdge, scopes: false,
+            let jpeg = try await encodedPicture(s, settings: before ? s.settings.before : s.settings, region: region,
+                                           longEdge: longEdge,
                                            labels: labels(s, args, settings: before ? s.settings.before : s.settings), what: "render")
             let what = region.map { String(format: "region x %.2f y %.2f w %.2f h %.2f", $0.minX, $0.minY, $0.width, $0.height) }
                 ?? "whole picture"
@@ -167,14 +168,15 @@ enum ClaudeTools {
 
     static func previewChanges(_ snapshot: @escaping Snapshot) -> MCPTool {
         MCPTool(name: "preview_changes", title: "Preview slider changes",
-                description: "The photo as it would look with some sliders moved, as a JPEG like render's, without changing the edit: the owner's photo stays as it is. Each change is a slider name and the value to set it to (not an amount to add); a value outside the slider's range is kept to it. Without mask or person, a whole-frame slider from list_controls; with mask, a mask's slider (list_masks); with person, a Portrait slider for that person or \"all\" (list_people). Sliders not named keep their values. Set scopes to also get the histogram numbers of the result, as get_scopes gives them.",
+                description: "The photo as it would look with some sliders moved, as a JPEG like render's, without changing the edit: the owner's photo stays as it is. Each change is a slider name and the value to set it to (not an amount to add); a value outside the slider's range is kept to it. Without mask or person, a whole-frame slider from list_controls; with mask, a mask's slider (list_masks); with person, a Portrait slider for that person or \"all\" (list_people). Sliders not named keep their values. Set scopes (or give targets) to also get the result's numbers as get_scopes gives them, measured on the whole result (region crops them).",
                 inputSchema: [
                     "type": "object",
                     "properties": [
                         "changes": changesSchema,
                         "long_edge": longEdgeSchema,
                         "region": regionSchema,
-                        "scopes": ["type": "boolean", "default": false, "description": "Also the result's histogram numbers"],
+                        "scopes": ["type": "boolean", "default": false, "description": "Also the result's numbers, as get_scopes gives them"],
+                        "targets": targetsSchema,
                         "label_people": labelPeopleSchema,
                     ],
                     "required": ["changes"],
@@ -183,18 +185,19 @@ enum ClaudeTools {
             let asked = try ClaudePlan.parse(args)
             let longEdge = parseLongEdge(args)
             let region = try parseRegion(args["region"])
-            let withScopes = args["scopes"]?.bool == true
+            let targets = try ScopeTarget.parse(args)
+            let withScopes = args["scopes"]?.bool == true || args["targets"].map { $0 != .null } == true
             let s = try await snapshot("Preview with \(sliders(asked.count)) moved, \(describe(region).lowercased()), \(longEdge) px")
             let plan = try resolved(asked, s)
             let (settings, rows) = plan.apply(to: s.settings)
-            let (jpeg, histogram) = try await encodedPicture(s, settings: settings, region: region, longEdge: longEdge,
-                                                   scopes: withScopes, labels: labels(s, args, settings: settings), what: "preview")
+            let jpeg = try await encodedPicture(s, settings: settings, region: region, longEdge: longEdge,
+                                                labels: labels(s, args, settings: settings), what: "preview")
             var content: [MCPToolResult.Content] = [
                 .image(jpeg.data, mimeType: "image/jpeg"),
                 .text("Preview of \(s.name), not applied: \(moved(rows, on: s.settings)). \(jpeg.width)×\(jpeg.height) px.\(labelNote(s, args))"),
             ]
-            if let histogram {
-                content.append(.text(HistogramSummary.describe(histogram).jsonString))
+            if withScopes {
+                content.append(.text(try await measured(s, settings: settings, region: region, targets: targets).jsonString))
             }
             return MCPToolResult(content)
         }
@@ -335,55 +338,99 @@ enum ClaudeTools {
     // MARK: get_scopes
 
     static func scopes(_ snapshot: @escaping Snapshot) -> MCPTool {
-        MCPTool(name: "get_scopes", title: "Histogram as numbers",
-                description: "The edited picture's histogram as numbers: per channel (luma, red, green, blue) the mean, percentiles and the percentage clipped to black and to white, on the 0-255 sRGB scale; and luma in 16 bins. Give a region to measure only that part (a face, the sky).",
-                inputSchema: ["type": "object", "properties": ["region": regionSchema]],
+        MCPTool(name: "get_scopes", title: "Measure the picture",
+                description: "The edited picture measured, as numbers, for each target: per channel (luma, red, green, blue) the mean, percentiles and the percentage clipped to black and to white, on the 0-255 sRGB scale; luma in 16 bins; the mean brightness in stops from mid grey; and the mean colour's hue, saturation and offset from the skin-tone line. A target is the whole picture, a mask, or a person (or everyone, or only their skin): each pixel counts as much as the mask covers it. Give several to compare (a face against the whole picture, one person against another). A region measures only that part of each.",
+                inputSchema: ["type": "object", "properties": ["targets": targetsSchema, "region": regionSchema]],
                 readOnly: true) { args in
+            let targets = try ScopeTarget.parse(args)
             let region = try parseRegion(args["region"])
-            let s = try await snapshot(region == nil ? "Histogram" : "Histogram of a part of the picture")
-            guard let histogram = await picture(s, settings: s.settings, region: region, longEdge: 768, scopes: true)?.histogram else {
-                throw MCPToolError("The measure didn't finish: the editor may have moved to another photo. Try again.")
-            }
-            return .json(HistogramSummary.describe(histogram))
+            let s = try await snapshot(targets.count > 1 ? "Measures of \(targets.count) parts of the picture"
+                                       : region == nil && targets == [ScopeTarget(.whole)] ? "Histogram" : "Histogram of a part of the picture")
+            return .json(try await measured(s, settings: s.settings, region: region, targets: targets))
         }
+    }
+
+    static let targetsSchema: JSONValue = [
+        "type": "array", "minItems": 1, "maxItems": .int(ScopeTarget.most),
+        "description": "What to measure, each on its own: {} is the whole picture; {mask} a mask; {person} a person, or \"all\" for everyone, with skin_only for only their skin. Default: the whole picture.",
+        "items": [
+            "type": "object",
+            "properties": [
+                "mask": ["type": "string", "description": "A mask's id from list_masks, or a found region's name (\"Sky\"): its layer if the edit has one, else the region as found"],
+                "person": ["type": ["integer", "string"], "description": "A person's number from list_people (or render's label_people), or \"all\" for everyone"],
+                "skin_only": ["type": "boolean", "default": false, "description": "With person: only their skin"],
+            ],
+        ],
+    ]
+
+    /// `targets` measured on `settings`, whole picture or `region`: each pixel weighed by the
+    /// target's mask (`WeightedScopes`), from the preview-sized picture and the mask laid over it.
+    static func measured(_ s: MacEditorModel.ToolSnapshot, settings: EditSettings, region: CGRect?,
+                         targets: [ScopeTarget]) async throws -> JSONValue {
+        let made = try targets.map { try $0.resolve(settings: settings, masks: s.masks, masksFinding: s.masksPending, faces: s.faces) }
+        let unfinished = MCPToolError("The measure didn't finish: the editor may have moved to another photo. Try again.")
+        guard let shown = await picture(s, settings: settings, region: nil, longEdge: WeightedScopes.longEdge) else {
+            throw unfinished
+        }
+        let engine = s.engine, masks = s.masks
+        var measures: [JSONValue] = []
+        for target in made {
+            let mask = target.mask, person = target.person
+            let measure = await Background.editor { () -> WeightedScopes.Measurement? in
+                var weight: CGImage?
+                if let mask {
+                    weight = engine.renderOverlay(PhotoEngine.RenderRequest(settings: settings, masks: masks,
+                                                                            overlay: .coverage(of: mask, person: person), interactive: false))
+                    guard weight != nil else { return nil }
+                }
+                return WeightedScopes.measure(shown, weight: weight, region: region)
+            }
+            guard let measure else { throw unfinished }
+            guard case .object(var o) = WeightedScopes.describe(measure) else { continue }
+            o["target"] = .string(target.title)
+            measures.append(.object(o))
+        }
+        return [
+            "measured": .string(describe(region)),
+            "targets": .array(measures),
+            "note": .string(WeightedScopes.note),
+        ]
     }
 
     // MARK: Rendering
 
-    /// `picture` as a JPEG fitted to `longEdge`, with its histogram if `scopes`; `what` names it
-    /// in the error when it doesn't finish.
-    static func encodedPicture(_ s: MacEditorModel.ToolSnapshot, settings: EditSettings, region: CGRect?, longEdge: Int, scopes: Bool,
+    /// `picture` as a JPEG fitted to `longEdge`; `what` names it in the error when it doesn't
+    /// finish.
+    static func encodedPicture(_ s: MacEditorModel.ToolSnapshot, settings: EditSettings, region: CGRect?, longEdge: Int,
                                labels: [(number: Int, square: CGRect)] = [],
-                               what: String) async throws -> (jpeg: (data: Data, width: Int, height: Int), histogram: Scopes.Histogram?) {
-        guard let rendered = await picture(s, settings: settings, region: region, longEdge: longEdge, scopes: scopes),
-              let jpeg = MCPImages.jpeg(MCPImages.labelled(rendered.image, people: labels, region: region), longEdge: longEdge) else {
+                               what: String) async throws -> (data: Data, width: Int, height: Int) {
+        guard let rendered = await picture(s, settings: settings, region: region, longEdge: longEdge),
+              let jpeg = MCPImages.jpeg(MCPImages.labelled(rendered, people: labels, region: region), longEdge: longEdge) else {
             throw MCPToolError("The \(what) didn't finish: the editor may have moved to another photo. Try again.")
         }
-        return (jpeg, rendered.histogram)
+        return jpeg
     }
 
     /// `settings` on the photo, all of it or `region`, at about `longEdge`: a whole picture no
     /// larger than the preview from the preview decode (no file read, nothing the editor holds
     /// is moved); anything else from the full RAW, as the zoomed view is.
-    static func picture(_ s: MacEditorModel.ToolSnapshot, settings: EditSettings, region: CGRect?, longEdge: Int,
-                        scopes: Bool) async -> (image: CGImage, histogram: Scopes.Histogram?)? {
-        // The editor's own preview of this edit, when it's big enough (and measured, for scopes):
-        // nothing rendered, and the owner's next render doesn't wait behind Claude's.
-        if region == nil, settings == s.settings, let shown = s.shown,
-           max(shown.image.width, shown.image.height) >= longEdge, !scopes || shown.histogram != nil {
+    static func picture(_ s: MacEditorModel.ToolSnapshot, settings: EditSettings, region: CGRect?,
+                        longEdge: Int) async -> CGImage? {
+        // The editor's own preview of this edit, when it's big enough: nothing rendered, and the
+        // owner's next render doesn't wait behind Claude's.
+        if region == nil, settings == s.settings, let shown = s.shown, max(shown.width, shown.height) >= longEdge {
             return shown
         }
         let engine = s.engine, masks = s.masks
         if region == nil, Double(longEdge) <= s.previewLongEdge {
             return await Background.editor {
-                engine.render(PhotoEngine.RenderRequest(settings: settings, masks: masks, scopes: scopes, interactive: false)).map { ($0.image, $0.histogram) }
+                engine.render(PhotoEngine.RenderRequest(settings: settings, masks: masks, scopes: false, interactive: false))?.image
             }
         }
         let analysis = s.analysis
         return await Background.editorRAW {
             engine.renderDetail(settings: settings, region: region ?? PhotoEngine.wholePicture, longEdge: Double(longEdge),
-                                analysis: engine.analysis(for: settings) ?? analysis, masks: masks, scopes: scopes)
-                .map { ($0.image, $0.histogram) }
+                                analysis: engine.analysis(for: settings) ?? analysis, masks: masks, scopes: false)?.image
         }
     }
 

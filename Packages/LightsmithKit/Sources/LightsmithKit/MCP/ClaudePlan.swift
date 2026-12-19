@@ -172,7 +172,19 @@ public struct ClaudePlan: Sendable {
 
 /// One change as Claude asked it: a slider's name and value, and where (`mask`, `person`).
 public struct AskedChange: Sendable {
-    public enum Person: Hashable, Sendable { case all, number(Int) }
+    public enum Person: Hashable, Sendable {
+        case all, number(Int)
+
+        /// A tool's `person`: a number from list_people, or "all"; nil when it's not given.
+        public static func parse(_ value: JSONValue?) throws -> Person? {
+            guard let value, value != .null else { return nil }
+            if let word = value.string, word.caseInsensitiveCompare("all") == .orderedSame { return .all }
+            guard let n = value.double ?? value.string.flatMap({ Double($0) }), n >= 1, n <= 10_000, n == n.rounded() else {
+                throw MCPToolError("person is a number from list_people, or \"all\"")
+            }
+            return .number(Int(n))
+        }
+    }
     public let name: String
     public let value: Double
     public let mask: String?
@@ -196,16 +208,7 @@ extension ClaudePlan {
                 throw MCPToolError("Each change needs a name and a number value")
             }
             let mask = item["mask"]?.string
-            var person: AskedChange.Person?
-            if let p = item["person"], p != .null {
-                if let word = p.string, word.caseInsensitiveCompare("all") == .orderedSame {
-                    person = .all
-                } else if let n = p.double ?? p.string.flatMap({ Double($0) }), n >= 1, n <= 10_000, n == n.rounded() {
-                    person = .number(Int(n))
-                } else {
-                    throw MCPToolError("person is a number from list_people, or \"all\"")
-                }
-            }
+            let person = try AskedChange.Person.parse(item["person"])
             if mask != nil, person != nil { throw MCPToolError("A change has a mask or a person, not both (\(name))") }
             if person != nil {
                 guard EditControls.portraitControl(named: name) != nil else {
@@ -232,13 +235,7 @@ extension ClaudePlan {
             guard case .number(let n) = person else {
                 return TargetedChange(.portraitAll, control: EditControls.portrait(c, person: nil), value: value, portrait: c)
             }
-            guard let face = faces.first(where: { $0.number == n }) else {
-                throw MCPToolError(faces.isEmpty && masksFinding
-                    ? "The photo's people are still being found. Try again in a moment."
-                    : faces.isEmpty
-                    ? "No one on this photo can be adjusted on their own: use person \"all\"."
-                    : "No person \(n) on this photo. Its people are \(faces.map { String($0.number) }.joined(separator: ", ")) (list_people; render with label_people shows who is who).")
-            }
+            let face = try ClaudePeople.face(n, in: faces, masksFinding: masksFinding)
             return TargetedChange(.person(number: n, face: face.key), control: EditControls.portrait(c, person: face.key), value: value, portrait: c)
         }
         let made = try asked.map { a -> TargetedChange in
@@ -423,6 +420,18 @@ public enum ClaudeMasks {
 }
 
 public enum ClaudePeople {
+    /// Person `number` (the strip's) of `faces`, or why there's none.
+    public static func face(_ number: Int, in faces: [PortraitFace], masksFinding: Bool) throws -> PortraitFace {
+        guard let face = faces.first(where: { $0.number == number }) else {
+            throw MCPToolError(faces.isEmpty && masksFinding
+                ? "The photo's people are still being found. Try again in a moment."
+                : faces.isEmpty
+                ? "No one on this photo can be adjusted on their own: use person \"all\"."
+                : "No person \(number) on this photo. Its people are \(faces.map { String($0.number) }.joined(separator: ", ")) (list_people; render with label_people shows who is who).")
+        }
+        return face
+    }
+
     public static let note = "Each person's Portrait sliders follow All's unless that person has their own value. A value set equal to All's isn't kept as theirs: they follow All again. Name a person by their number (render with label_people shows each number beside the face)."
 
     /// The faces in the strip, by number, each with its region (for render) and its own values;

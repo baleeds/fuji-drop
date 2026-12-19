@@ -301,6 +301,9 @@ public struct MaskOverlay: Equatable, Sendable {
 
     /// Portrait's one person (a face's index): only their share of what's shown (`PeopleSplit`).
     public var person: Int?
+    /// The first layer's coverage alone, white with the mask as its alpha, not tinted: what
+    /// Claude's measurements weigh each pixel by (`coverage(of:person:)`, `WeightedScopes`).
+    public var coverage = false
 
     /// What Portrait found (its eye): the person and their skin tinted, and each face's parts.
     public static let portrait = MaskOverlay(layers: [Mask(.person), Mask(.skin)], faces: true)
@@ -310,6 +313,14 @@ public struct MaskOverlay: Equatable, Sendable {
     public static func portrait(person: Int?) -> MaskOverlay {
         var o = portrait
         o.person = person
+        return o
+    }
+
+    /// `layer`'s coverage (and only `person`'s share of it, a face's index), to measure through.
+    public static func coverage(of layer: Mask, person: Int? = nil) -> MaskOverlay {
+        var o = MaskOverlay(layers: [layer], faces: false)
+        o.person = person
+        o.coverage = true
         return o
     }
 
@@ -349,6 +360,9 @@ public struct MaskOverlay: Equatable, Sendable {
             return image.applyingFilter("CIMultiplyCompositing", parameters: [kCIInputBackgroundImageKey: share]).cropped(to: extent)
         }
         let found = layers.compactMap { layer in resolver.mask(layer).map { (layer.region, theirs($0)) } }
+        if coverage {
+            return found.first.map { EditRenderer.maskOverlay($0.1, red: 1, green: 1, blue: 1, alpha: 1).cropped(to: extent) }
+        }
         if outlining { return Self.outline(found.map(\.1), extent: extent) }
         // Each layer's colour at `opacity`, as much as its mask is there, stacked in order over
         // the photo as it is: nothing dimmed, nothing blended with the picture, so what's under
