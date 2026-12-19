@@ -906,6 +906,10 @@ final class MacEditorModel: ObservableObject {
     @Published var showingCurrent = false {
         didSet { if showingCurrent != oldValue { pictureChanged() } }
     }
+    /// The proposal's cards the owner unchecked: left out of the picture and of Apply.
+    @Published private(set) var proposalExcluded: Set<ProposalCard> = [] {
+        didSet { if proposalExcluded != oldValue, showsProposal { pictureChanged() } }
+    }
     /// How the last proposal ended, for Claude's get_photo (an open one is `proposal`): kept past
     /// it, so a photo reopened still says it was closed.
     private var proposalEnded: (key: String, outcome: ClaudeProposal.Outcome)?
@@ -921,21 +925,33 @@ final class MacEditorModel: ObservableObject {
 
     /// Opens Claude's proposal for the photo `key`, in place of any open one. Throws, for Claude,
     /// when it can't be shown: another photo is open, or the owner is in a tool.
-    func propose(key: String, reason: String, changes: [(control: EditControl, value: Double)]) throws {
+    func propose(key: String, reason: String, plan: ClaudePlan) throws {
         guard phase == .ready, photo?.key == key else {
             throw MCPToolError("The editor went to another photo. Ask the owner which photo to work on.")
         }
         guard frameTool == nil, refinery == nil, !isSelectingObject else {
             throw MCPToolError("The owner is in the middle of a tool (Crop, Remove, a selection or the Refinery). Ask them to finish it, then propose again.")
         }
-        proposal = ClaudeProposal(photoKey: key, reason: reason, changes: changes)
+        proposalExcluded = []
+        proposal = ClaudeProposal(photoKey: key, reason: reason, plan: plan)
     }
 
-    /// Every change in the proposal applied, as one step marked as Claude's.
+    /// Puts a card of the open proposal back, or leaves it out; the picture follows at once.
+    func setProposalCard(_ card: ProposalCard, included: Bool) {
+        guard proposal != nil else { return }
+        if included { proposalExcluded.remove(card) } else { proposalExcluded.insert(card) }
+    }
+
+    /// The proposal's checked cards applied, as one step marked as Claude's. Nothing checked:
+    /// nothing to apply.
     func applyProposal() {
         guard let open = proposal else { return }
-        let new = EditControls.apply(open.changes, to: settings).settings
-        dismissProposal(.applied)
+        let excluded = proposalExcluded
+        let cards = open.plan.cards
+        guard cards.contains(where: { !excluded.contains($0) }) else { return }
+        let new = open.plan.apply(to: settings, excluding: excluded).settings
+        let leftOut = cards.filter(excluded.contains).map { $0.name(in: settings) }
+        dismissProposal(leftOut.isEmpty ? .applied : .partlyApplied(leftOut: leftOut))
         step(to: EditSnapshot(settings: new, auto: autoBaseline), kind: .claude, saves: true)
     }
 
@@ -1213,6 +1229,8 @@ final class MacEditorModel: ObservableObject {
         /// The masks are still being found: an edit that needs them renders without them yet.
         let masksFinding: Bool
         let hasPeople: Bool
+        /// The faces in Portrait's strip, largest first: Claude's people, by number (index + 1).
+        let faces: [PortraitFace]
         let readOnly: Bool
         /// The long edge the preview decode is made at now: a whole-frame render up to this size
         /// comes from it, without reading the RAW again.
@@ -1229,7 +1247,7 @@ final class MacEditorModel: ObservableObject {
         let shown = lastExact.flatMap { $0.settings == settings ? $0 : nil }
         return ToolSnapshot(key: photo.key, name: name, variantName: variantName, settings: settings, start: fresh, engine: engine,
                             analysis: analysis, masks: masks.masks, masksFinding: masks.isFinding && settings.needsMasks,
-                            hasPeople: photoHasPeople, readOnly: readOnly, previewLongEdge: previewLongEdge,
+                            hasPeople: photoHasPeople, faces: portraitFaces, readOnly: readOnly, previewLongEdge: previewLongEdge,
                             shown: shown.map { ($0.image, $0.histogram) },
                             proposal: proposalOutcome(on: photo.key))
     }
@@ -2704,7 +2722,7 @@ final class MacEditorModel: ObservableObject {
             s[keyPath: path].showing = selectedRange
         }
         if cropping { s.crop = .full }
-        if showsProposal, let proposal { s = EditControls.apply(proposal.changes, to: s).settings }
+        if showsProposal, let proposal { s = proposal.plan.apply(to: s, excluding: proposalExcluded).settings }
         return s
     }
 

@@ -161,7 +161,7 @@ public enum EditControls {
     }
 
     /// The sections, in the order the panels show them.
-    private static let sectionOrder: [EditSettings.Group] = [.light, .whiteBalance, .colour, .look, .detail, .geometry, .faces]
+    static let sectionOrder: [EditSettings.Group] = [.light, .whiteBalance, .colour, .look, .detail, .geometry, .faces]
 
     /// Every control's name, whatever the photo: to refuse a wrong one before the photo is read.
     public static let names: Set<String> = Set(((wholeFrame + faces).map(\.name) + whiteBalanceNames).map { $0.lowercased() })
@@ -207,7 +207,7 @@ public enum EditControls {
                     get: { $0.allValue(c) }, set: { $0.setValue(c, $1) })
     }
 
-    private static let faceHelp: [PortraitControl: String] = [
+    static let faceHelp: [PortraitControl: String] = [
         .faceSkin: "Redness on the skin evened, its light left alone (all faces)",
         .faceBlemishes: "Small red patches healed from the skin round them",
         .faceBrowShadow: "Skin above the eye line evened toward the face round it (light only: a deep socket)",

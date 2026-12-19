@@ -1,0 +1,128 @@
+import CoreGraphics
+import Foundation
+import XCTest
+@testable import LightsmithKit
+
+/// Claude's changes to masks and people (docs/CLAUDE-TOOLS-PLAN.md): the order a plan is made in,
+/// the cleanup (a person set to All's value follows All), cards left out, and masks added.
+final class ClaudePlanTests: XCTestCase {
+    private let boy = FaceKey(x: 0.72, y: 0.6, width: 0.06)
+    private let girl = FaceKey(x: 0.28, y: 0.6, width: 0.07)
+
+    private func person(_ n: Int, _ face: FaceKey, _ c: PortraitControl, _ v: Double) -> TargetedChange {
+        TargetedChange(target: .person(number: n, face: face), control: EditControls.portrait(c, person: face), value: v, portrait: c)
+    }
+
+    private func all(_ c: PortraitControl, _ v: Double) -> TargetedChange {
+        TargetedChange(target: .portraitAll, control: EditControls.portrait(c, person: nil), value: v, portrait: c)
+    }
+
+    func testAPersonSetToAllsFinalValueFollowsAll() {
+        var s = EditSettings()
+        s.setValue(.skinUniformity, 0.4, person: boy)
+        // The person's change comes first as asked, but is made after All's.
+        let plan = ClaudePlan([person(3, boy, .skinUniformity, 0.2), all(.skinUniformity, 0.2)])
+        let (made, rows) = plan.apply(to: s)
+        XCTAssertNil(made.person(boy), "their own value equal to All's isn't kept")
+        XCTAssertEqual(made.value(.skinUniformity, person: boy), 0.2, accuracy: 1e-9)
+        let row = rows.first { $0.card == .person(number: 3, face: boy) }
+        XCTAssertEqual(row?.followsAll, true)
+        XCTAssertEqual(row?.change.from ?? 0, 0.4, accuracy: 1e-9)
+
+        // All's card left out: the person's value is theirs again.
+        let without = plan.apply(to: s, excluding: [.portraitAll])
+        XCTAssertEqual(without.settings.value(.skinUniformity), 0, accuracy: 1e-9)
+        XCTAssertEqual(without.settings.value(.skinUniformity, person: boy), 0.2, accuracy: 1e-9)
+        XCTAssertEqual(without.rows.first?.isOwn, true)
+        XCTAssertEqual(without.rows.count, 1)
+    }
+
+    func testALeftOutCardStillShowsItsRows() {
+        let plan = ClaudePlan([all(.personExposure, 0.3), person(2, girl, .personExposure, 0.6)])
+        let rows = plan.rows(on: EditSettings(), excluding: [.portraitAll])
+        XCTAssertEqual(rows.map(\.card), [.portraitAll, .person(number: 2, face: girl)], "in the cards' order")
+        XCTAssertEqual(rows[0].change.to, 0.3, accuracy: 1e-9, "as if put back")
+    }
+
+    func testAChangeThatEndsWhereItStartedIsDropped() {
+        var s = EditSettings()
+        s.exposure = 0.5
+        let plan = ClaudePlan([TargetedChange(target: .whole, control: .exposure, value: 0.5),
+                               TargetedChange(target: .whole, control: .contrast, value: 0.2)])
+        XCTAssertEqual(plan.apply(to: s).rows.map(\.change.name), ["Contrast"])
+    }
+
+    func testARegionsLayerIsAddedByItsChange() {
+        let plan = ClaudePlan([TargetedChange(target: .region(.sky), control: EditControls.mask(.highlights, region: .sky), value: -0.35)])
+        let (made, rows) = plan.apply(to: EditSettings())
+        XCTAssertNotNil(made.layerIndex(.sky))
+        XCTAssertEqual(made[.sky].highlights, -0.35, accuracy: 1e-9)
+        XCTAssertEqual(rows.first?.addsMask, true)
+        XCTAssertNil(plan.apply(to: EditSettings(), excluding: [.region(.sky)]).settings.layerIndex(.sky), "left out, no mask")
+
+        // With the layer there already, it's adjusted, not added.
+        let again = plan.apply(to: made)
+        XCTAssertEqual(made.layers.count, again.settings.layers.count)
+    }
+
+    func testALayerIsAdjustedByItsID() {
+        var s = EditSettings()
+        let i = s.addLayer(.subject)
+        let id = s.layers[i].id
+        let plan = ClaudePlan([TargetedChange(target: .layer(id), control: EditControls.mask(.exposure, layer: id, region: .subject), value: 9)])
+        let (made, rows) = plan.apply(to: s)
+        XCTAssertEqual(made.layers[i].adjustments.exposure, MaskRegion.subject.exposureRange.upperBound, accuracy: 1e-9, "kept to its range")
+        XCTAssertEqual(rows.first?.change.clamped, true)
+    }
+
+    func testCardsGoWholeMasksAllThenPeople() {
+        let plan = ClaudePlan([
+            person(3, boy, .personExposure, 0.4),
+            TargetedChange(target: .region(.sky), control: EditControls.mask(.saturation, region: .sky), value: 0.1),
+            all(.faceSkin, 0.2),
+            person(2, girl, .faceEyeWhites, 0.3),
+            TargetedChange(target: .whole, control: .vibrance, value: 0.1),
+            TargetedChange(target: .whole, control: .exposure, value: 0.1),
+        ])
+        XCTAssertEqual(plan.cards, [.section(.light), .section(.colour), .region(.sky), .portraitAll,
+                                    .person(number: 2, face: girl), .person(number: 3, face: boy)])
+    }
+
+    func testDeduplicatedKeepsTheLastValue() {
+        let changes = ClaudePlan.deduplicated([person(3, boy, .personExposure, 0.2), all(.personExposure, 0.1),
+                                               person(3, boy, .personExposure, 0.4)])
+        XCTAssertEqual(changes.count, 2)
+        XCTAssertEqual(changes[0].value, 0.4)
+    }
+
+    func testNames() {
+        XCTAssertEqual(EditControls.portraitControl(named: "shine"), .skinHighlights)
+        XCTAssertEqual(EditControls.portraitControl(named: "Smooth Skin"), .faceSkin)
+        XCTAssertEqual(EditControls.portraitControl(named: "Exposure"), .personExposure)
+        XCTAssertEqual(ClaudeMasks.region(named: "sky"), .sky)
+        XCTAssertEqual(ClaudeMasks.region(named: "People"), .people)
+        XCTAssertNil(ClaudeMasks.region(named: "Person"), "Portrait's: set through a person")
+        XCTAssertEqual(EditControls.portraitNames.count, PortraitControl.allCases.count, "every name its own")
+    }
+
+    func testListsMasksAndRegionsToAdd() {
+        var s = EditSettings()
+        s[.sky].exposure = -0.4
+        guard case .object(let o) = ClaudeMasks.describe(s, masks: nil), case .array(let layers)? = o["layers"],
+              case .object(let sky)? = layers.first else { return XCTFail() }
+        XCTAssertEqual(sky["title"], "Sky")
+        guard case .array(let sliders)? = sky["sliders"] else { return XCTFail() }
+        XCTAssertTrue(sliders.contains { $0["name"] == "Exposure" && $0["value"] == JSONValue.rounded(-0.4) })
+    }
+
+    func testLabelsDrawOnClaudesCopy() {
+        let ctx = CGContext(data: nil, width: 400, height: 300, bitsPerComponent: 8, bytesPerRow: 0,
+                            space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
+        ctx.setFillColor(CGColor(red: 0.2, green: 0.4, blue: 0.2, alpha: 1))
+        ctx.fill(CGRect(x: 0, y: 0, width: 400, height: 300))
+        let plain = ctx.makeImage()!
+        let labelled = MCPImages.labelled(plain, people: [(number: 3, square: CGRect(x: 0.6, y: 0.4, width: 0.1, height: 0.13))], region: nil)
+        XCTAssertEqual(labelled.width, 400)
+        XCTAssertNotEqual(LocalFiles.jpegData(labelled), LocalFiles.jpegData(plain), "a tag was drawn")
+    }
+}
