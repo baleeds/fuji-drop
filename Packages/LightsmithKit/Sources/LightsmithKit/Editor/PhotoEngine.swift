@@ -72,6 +72,9 @@ public final class PhotoEngine: @unchecked Sendable {
         public var interactive: Bool
         /// Show what sharpening adds (`SharpeningMap`) in place of the picture.
         public var sharpeningMap: Bool
+        /// An overlay made is kept for the next ask (`renderOverlay`). False for one made aside
+        /// (Claude's measures), so the editor's own isn't put out of the cache.
+        public var keepsOverlay = true
 
         public init(settings: EditSettings, quality: EditRenderer.Quality = .exact, allowDecode: Bool = true,
                     masks: EditMasks? = nil, overlay: MaskOverlay? = nil, scopeRegion: CGRect = PhotoEngine.wholePicture,
@@ -314,7 +317,7 @@ public final class PhotoEngine: @unchecked Sendable {
             let shown = tint.map { EditRenderer.geometry($0, settings: s) } ?? CIImage.clear.cropped(to: placed)
             let drawing = request.quality == .interactive ? EditRenderer.interactiveContext : EditRenderer.context
             guard let image = EditRenderer.cgImage(shown.cropped(to: placed), rect: placed, context: drawing) else { return nil }
-            self.overlayKept = (key, image)
+            if request.keepsOverlay { self.overlayKept = (key, image) }
             return image
         }
         return request.interactive ? EnginePriority.interactive(work) : work()

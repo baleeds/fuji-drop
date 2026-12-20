@@ -29,11 +29,11 @@ struct PortraitStrip: View, Equatable {
         ScrollView(.horizontal, showsIndicators: false) {
             HStack(spacing: 6) {
                 square(selected: selected == nil, dot: false, label: "All people") {
-                    allSquare(faces.prefix(4).map { crops[$0.index] })
+                    FaceTiles(crops: faces.prefix(4).map { crops[$0.index] }, side: side, allMark: true)
                 } action: { select(nil) }
                 ForEach(faces, id: \.index) { face in
                     square(selected: selected == face.index, dot: face.hasOverrides, label: "Person \(face.index + 1)") {
-                        crop(crops[face.index])
+                        FaceTiles(crops: [crops[face.index]], side: side)
                     } action: { select(face.index) }
                     .contextMenu {
                         Button("Reset Person \(face.index + 1)", systemImage: "arrow.counterclockwise") { reset(face.index) }
@@ -78,35 +78,6 @@ struct PortraitStrip: View, Equatable {
         .accessibilityAddTraits(selected ? .isSelected : [])
     }
 
-    @ViewBuilder private func crop(_ image: CGImage?) -> some View {
-        if let image {
-            Image(decorative: image, scale: 1).resizable().interpolation(.medium).aspectRatio(contentMode: .fill)
-        } else {
-            Rectangle().fill(Color.white.opacity(0.08))
-        }
-    }
-
-    /// One face, or up to four tiled 2×2.
-    @ViewBuilder private func allSquare(_ crops: [CGImage?]) -> some View {
-        if crops.count <= 1 {
-            ZStack {
-                crop(crops.first ?? nil)
-                Image(systemName: "person.2.fill").font(.caption).foregroundStyle(.white).shadow(radius: 2)
-            }
-        } else {
-            let tiles = crops + Array(repeating: nil, count: 4 - crops.count)
-            Grid(horizontalSpacing: 0, verticalSpacing: 0) {
-                ForEach(0..<2, id: \.self) { row in
-                    GridRow {
-                        ForEach(0..<2, id: \.self) { column in
-                            crop(tiles[row * 2 + column]).frame(width: side / 2, height: side / 2).clipped()
-                        }
-                    }
-                }
-            }
-        }
-    }
-
     /// The most a face is zoomed to: 200 %, twice `full`.
     static let faceZoomLimit: CGFloat = 2
 
@@ -125,5 +96,42 @@ struct PortraitStrip: View, Equatable {
         guard side >= 1 else { return nil }
         let x = min(max(rect.midX * w - side / 2, 0), w - side), y = min(max(rect.midY * h - side / 2, 0), h - side)
         return image.cropping(to: CGRect(x: x, y: y, width: side, height: side).integral)
+    }
+}
+
+/// One face's crop, or up to four tiled 2×2 (All's): Portrait's strip and the faces on Claude's
+/// proposal cards.
+struct FaceTiles: View {
+    let crops: [CGImage?]
+    let side: CGFloat
+    /// All's people mark over a single face.
+    var allMark = false
+
+    var body: some View {
+        if crops.count <= 1 {
+            ZStack {
+                face(crops.first ?? nil)
+                if allMark { Image(systemName: "person.2.fill").font(.caption).foregroundStyle(.white).shadow(radius: 2) }
+            }
+        } else {
+            let tiles = crops + Array(repeating: nil, count: max(0, 4 - crops.count))
+            Grid(horizontalSpacing: 0, verticalSpacing: 0) {
+                ForEach(0..<2, id: \.self) { row in
+                    GridRow {
+                        ForEach(0..<2, id: \.self) { column in
+                            face(tiles[row * 2 + column]).frame(width: side / 2, height: side / 2).clipped()
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    @ViewBuilder private func face(_ image: CGImage?) -> some View {
+        if let image {
+            Image(decorative: image, scale: 1).resizable().interpolation(.medium).aspectRatio(contentMode: .fill)
+        } else {
+            Rectangle().fill(Color.white.opacity(0.08))
+        }
     }
 }

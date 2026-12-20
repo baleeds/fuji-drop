@@ -58,7 +58,8 @@ struct EditorPanel: View {
                     .opacity(model.coversTabs ? 0.25 : 1)
                     .allowsHitTesting(!model.coversTabs)
                     if let proposal = model.proposal {
-                        ClaudeProposalPanel(model: model, proposal: proposal)
+                        // Its own per proposal: a new one's cards start unfolded as it says.
+                        ClaudeProposalPanel(model: model, proposal: proposal).id(proposal.id)
                             .padding(.horizontal, 8)
                             .padding(.bottom, 8)
                     } else if let tool = model.frameTool {

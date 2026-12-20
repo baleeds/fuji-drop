@@ -22,7 +22,10 @@ protocol PortraitPeopleEditing: AnyObject {
 
 extension PortraitPeopleEditing {
     /// The faces in the strip: those shown, largest first, with their people.
-    var portraitFaces: [PortraitFace] {
+    var portraitFaces: [PortraitFace] { portraitFaces(on: settings) }
+
+    /// The strip's faces placed on `settings`' picture (another crop or straighten moves them).
+    func portraitFaces(on settings: EditSettings) -> [PortraitFace] {
         guard !portraitSplitFailed, let size = portraitSourceSize else { return [] }
         return settings.portraitFaces(found: portraitMasks, source: size)
     }

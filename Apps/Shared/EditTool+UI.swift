@@ -15,6 +15,22 @@ extension EditTool {
     }
 }
 
+extension EditSettings.Group {
+    /// The symbol for the section: its tool's, where it has one.
+    var systemImage: String {
+        switch self {
+        case .light: return EditTool.light.systemImage
+        case .whiteBalance: return "thermometer.medium"
+        case .colour: return EditTool.color.systemImage
+        case .look: return EditTool.stock.systemImage
+        case .detail: return EditTool.detail.systemImage
+        case .geometry: return EditTool.crop.systemImage
+        case .faces: return EditTool.portrait.systemImage
+        case .regions: return EditTool.masks.systemImage
+        }
+    }
+}
+
 /// How the Remove tool marks (docs/REMOVE-PLAN.md): an object Vision selects, or exactly what's
 /// painted.
 enum RemoveMarking: String, CaseIterable, Identifiable {

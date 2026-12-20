@@ -33,8 +33,37 @@ mockup (`docs/mockups/claude-proposal.html`).
   "Measuring a mask or a person". Kit: `ScopeTarget`, `WeightedScopes`,
   `MaskOverlay.coverage(of:person:)`; tests `WeightedScopesTests`. Tools: `targets` on
   `get_scopes` and `preview_changes`.
-- **Not yet (UI to refine):** the faces' squares on people's cards, hover marks on the picture,
-  folding long proposals, mask icons and colours, All's value beside a person's own.
+- **From a working session's feedback (owner, Dec 19: build these, and stock and crop):**
+  - *Refused, not silent.* `ClaudePlan.resolve` refuses a mask or person change while the masks
+    are being found or when they couldn't be, All's Portrait sliders with no people found, and a
+    person when the photo has no split of its people (`PeopleSplit`; without one their own values
+    don't render, `PortraitPasses`). `preview_changes` and `propose_plan` then measure each mask's
+    and person's coverage of the finished picture (the editor's overlay made alone) and refuse one
+    covering none (under 0.05 %); a preview reads the coverages back ("Reach: Sky 31 % of the
+    picture, Person 3 2.1 %").
+  - *`neutral_white_balance`* {x, y} in the finished picture: the Temperature and Tint the
+    white balance dropper would set there (`EditRenderer.neutralWhiteBalance`), not applied.
+  - *`by`* on a change, instead of `value`: added to the slider's value as it is when resolved.
+  - *Directions in Portrait's help* (from the masks' help: Skin Tint "negative greener, positive
+    more magenta"), and `list_people` with `values` gives each slider's help.
+  - *Film stock.* `list_stocks` (the Stock tab's choices: film, refined, imported looks; which is
+    current); `stock` on `preview_changes` and `propose_plan`, made first, as the Stock tab
+    makes it (`StockChoice.applied`: its grain, halation and Intensity). Its card, Film Stock,
+    lists "Classic → Portra 400" and each slider the stock moved, marked as the stock's own.
+  - *Crop.* `crop` on both: "none", or a rectangle in the uncropped picture as it's turned
+    (`EditSettings.shownCrop`; `render` with `uncropped` shows it) and/or an aspect (width:height
+    or "original"), trimmed about its centre (`AskedCrop`). Its card, Crop, lists "Whole picture,
+    6000×4000 → 3200×4000 (4:5)". `get_photo` gives the crop the same way.
+  - Not built: noise reduction for Claude, several variants in one preview, drawn masks.
+  Tests: `ClaudePlanTests` (refusals, `by`, stock rows, crop by aspect and rectangle).
+- **The panel's look (owner, Dec 19: tidy it, faces on people's cards; no hover marks):** chips
+  for the summary; each card a checkbox, an icon (the section's or mask's symbol, the film strip,
+  the crop) and its title; a person's card their face cropped from the picture as it shows
+  (`MacEditorModel.shownFaces`, as Portrait's strip crops it) with their number, All's up to four
+  faces tiled; rows in columns, name, from, → to; the stock's sliders and "follows All"
+  secondary; a value kept to its range dotted. Cards fold by their chevron, folded showing
+  "N changes"; a proposal of more than 8 rows opens with only each group's first card unfolded.
+  Hover marks and the summary's buttons aren't built.
 
 ## Decided (owner, Dec 18)
 

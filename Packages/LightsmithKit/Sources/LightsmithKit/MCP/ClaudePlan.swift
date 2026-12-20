@@ -11,6 +11,10 @@ import Foundation
 /// out as one: whole-frame changes by their section, the rest by their mask or person.
 public enum ProposalCard: Hashable, Sendable {
     case section(EditSettings.Group)
+    /// The film stock chosen (with what it starts: its grain, halation, Intensity).
+    case stock
+    /// The crop.
+    case crop
     /// A layer already in the edit, by its id (`list_masks`).
     case layer(UUID)
     /// A found region's plain layer (`EditSettings.layerIndex`), added when the edit has none.
@@ -36,7 +40,7 @@ public enum ProposalCard: Hashable, Sendable {
 
     public var group: Group {
         switch self {
-        case .section: return .whole
+        case .section, .stock, .crop: return .whole
         case .layer, .region: return .masks
         case .portraitAll, .person: return .people
         }
@@ -53,6 +57,8 @@ public enum ProposalCard: Hashable, Sendable {
     public func title(in settings: EditSettings) -> String {
         switch self {
         case .section(let g): return g.title
+        case .stock: return "Film Stock"
+        case .crop: return "Crop"
         case .layer(let id): return settings.layerIndex(id: id).map { settings.layers[$0].title } ?? "Mask"
         case .region(let r): return r.title
         case .portraitAll: return "All"
@@ -80,9 +86,18 @@ public struct TargetedChange: Sendable {
 /// started is dropped. Cards left out (`excluding`) are made as if they weren't asked.
 public struct ClaudePlan: Sendable {
     public let changes: [TargetedChange]
+    /// The stock chosen, made before the sliders (so Stock Intensity, Grain and Halation asked
+    /// for are set on it).
+    public let stock: StockChoice?
+    /// The crop, as the finished picture's orientation has it (`EditSettings.shownCrop`).
+    public let crop: EditSettings.Crop?
+    /// The picture's size before the crop, as it's turned (`EditSettings.orientedSize`): for the
+    /// crop's sizes in pixels.
+    public let pictureSize: CGSize?
 
     /// Each card and slider once: a later change replaces an earlier, where it was.
-    public init(_ changes: [TargetedChange]) {
+    public init(_ changes: [TargetedChange], stock: StockChoice? = nil, crop: EditSettings.Crop? = nil, pictureSize: CGSize? = nil) {
+        (self.stock, self.crop, self.pictureSize) = (stock, crop, pictureSize)
         var out: [TargetedChange] = [], at: [String: Int] = [:]
         for c in changes {
             let key = "\(c.card)|\(c.control.name.lowercased())"
@@ -99,13 +114,33 @@ public struct ClaudePlan: Sendable {
     /// adds it.
     public struct Row: Sendable {
         public let card: ProposalCard
-        public let change: EditControls.Change
+        public let value: Value
         public let isOwn: Bool
         public let followsAll: Bool
         public let addsMask: Bool
 
-        /// "Exposure", "Sky · Highlights", "Person 3 · Exposure".
+        /// A slider's from → to, or the stock's or the crop's in words (Classic → Portra 400).
+        public enum Value: Sendable {
+            case slider(EditControls.Change)
+            case choice(from: String, to: String)
+        }
+
+        init(card: ProposalCard, _ value: Value, isOwn: Bool = false, followsAll: Bool = false, addsMask: Bool = false) {
+            (self.card, self.value, self.isOwn, self.followsAll, self.addsMask) = (card, value, isOwn, followsAll, addsMask)
+        }
+
+        /// The slider's change; nil for the stock's or the crop's own row.
+        public var change: EditControls.Change? {
+            if case .slider(let c) = value { return c }
+            return nil
+        }
+
+        /// A slider the stock moved (its own Intensity, grain or halation), not one asked for.
+        public var withStock: Bool { card == .stock && change != nil }
+
+        /// "Exposure", "Sky · Highlights", "Person 3 · Exposure", "Film Stock", "Film Stock · Grain".
         public func label(in settings: EditSettings) -> String {
+            guard let change else { return card.title(in: settings) }
             if case .section = card { return change.name }
             return "\(card.title(in: settings)) · \(change.name)"
         }
@@ -116,6 +151,23 @@ public struct ClaudePlan: Sendable {
         var s = settings
         let taken = changes.filter { !excluding.contains($0.card) }
         var rows: [Row] = []
+        if let stock, !excluding.contains(.stock), StockChoice(s) != stock {
+            let before = s
+            s = stock.applied(to: s)
+            rows.append(Row(card: .stock, .choice(from: StockChoice(before).name ?? before.stock, to: stock.name ?? stock.id)))
+            // What the stock starts: its Intensity, grain and halation.
+            for c in EditControls.wholeFrame {
+                let from = c.get(before), to = c.get(s)
+                guard abs(to - from) > 1e-9 else { continue }
+                rows.append(Row(card: .stock, .slider(EditControls.Change(control: c, from: from, to: to, asked: to))))
+            }
+        }
+        if let crop, !excluding.contains(.crop), !ClaudeCrop.same(s.shownCrop, crop) {
+            let from = s.shownCrop
+            s.shownCrop = crop
+            rows.append(Row(card: .crop, .choice(from: ClaudeCrop.describe(from, pictureSize: pictureSize),
+                                                 to: ClaudeCrop.describe(crop, pictureSize: pictureSize))))
+        }
         for c in taken.filter({ $0.card.face == nil }) + taken.filter({ $0.card.face != nil }) {
             func own() -> Bool {
                 guard let face = c.card.face, let p = c.portrait else { return false }
@@ -131,7 +183,7 @@ public struct ClaudePlan: Sendable {
             let change = EditControls.Change(control: c.control, from: made[0].from, to: c.control.get(s), asked: c.value)
             // Kept only when it changed something: so a mask counts as added only when it was.
             guard abs(change.to - change.from) > 1e-9 || ownBefore != ownAfter else { continue }
-            rows.append(Row(card: c.card, change: change, isOwn: ownAfter, followsAll: ownBefore && !ownAfter, addsMask: addsMask))
+            rows.append(Row(card: c.card, .slider(change), isOwn: ownAfter, followsAll: ownBefore && !ownAfter, addsMask: addsMask))
         }
         return (s, rows)
     }
@@ -151,10 +203,13 @@ public struct ClaudePlan: Sendable {
     /// asked, All, then each person by number.
     public var cards: [ProposalCard] {
         var seen = Set<ProposalCard>(), out: [ProposalCard] = []
-        for c in changes.map(\.card) where seen.insert(c).inserted { out.append(c) }
+        let asked = (stock != nil ? [ProposalCard.stock] : []) + changes.map(\.card) + (crop != nil ? [ProposalCard.crop] : [])
+        for c in asked where seen.insert(c).inserted { out.append(c) }
         func rank(_ c: ProposalCard) -> (Int, Int) {
             let within: Int
             switch c {
+            case .stock: within = -1
+            case .crop: within = .max
             case .section(let g): within = EditControls.sectionOrder.firstIndex(of: g) ?? .max
             case .layer, .region, .portraitAll: within = 0
             case .person(let n, _): within = n
@@ -186,12 +241,14 @@ public struct AskedChange: Sendable {
         }
     }
     public let name: String
+    /// The value to set it to, or with `relative`, the amount to add to its value as it is.
     public let value: Double
+    public let relative: Bool
     public let mask: String?
     public let person: Person?
 
-    public init(name: String, value: Double, mask: String? = nil, person: Person? = nil) {
-        (self.name, self.value, self.mask, self.person) = (name, value, mask, person)
+    public init(name: String, value: Double, relative: Bool = false, mask: String? = nil, person: Person? = nil) {
+        (self.name, self.value, self.relative, self.mask, self.person) = (name, value, relative, mask, person)
     }
 }
 
@@ -200,13 +257,15 @@ extension ClaudePlan {
     /// here, before the owner is asked: a mistake shouldn't put a question over their photo. Where
     /// each applies (a layer, a region, a face) is resolved once the photo is read (`resolve`).
     public static func parse(_ args: JSONValue) throws -> [AskedChange] {
-        guard case .array(let items)? = args["changes"], !items.isEmpty else {
-            throw MCPToolError("changes needs at least one {name, value}")
-        }
+        guard let value = args["changes"], value != .null else { return [] }
+        guard case .array(let items) = value else { throw MCPToolError("changes is a list of {name, value or by}") }
         return try items.map { item -> AskedChange in
-            guard let name = item["name"]?.string, let value = item["value"]?.double else {
-                throw MCPToolError("Each change needs a name and a number value")
+            guard let name = item["name"]?.string else { throw MCPToolError("Each change needs a slider's name") }
+            let set = item["value"]?.double, by = item["by"]?.double
+            guard (set == nil) != (by == nil) else {
+                throw MCPToolError("\(name): give value (the value to set) or by (the amount to add), as a number, not both")
             }
+            let value = set ?? by!, relative = by != nil
             let mask = item["mask"]?.string
             let person = try AskedChange.Person.parse(item["person"])
             if mask != nil, person != nil { throw MCPToolError("A change has a mask or a person, not both (\(name))") }
@@ -221,27 +280,61 @@ extension ClaudePlan {
             } else if !EditControls.names.contains(name.lowercased()) {
                 throw MCPToolError("Not a slider: \(name). Use names from list_controls (or set mask or person for a mask's or a person's).")
             }
-            return AskedChange(name: name, value: value, mask: mask, person: person)
+            return AskedChange(name: name, value: value, relative: relative, mask: mask, person: person)
         }
     }
 
     /// The asked changes made controls on the photo read: a whole-frame slider (Face Enhance's as
     /// All's, which they are), a mask's (a layer by id, or a found region's, added if there's
-    /// none), or a Portrait slider for All or a person (their number in the strip). `masks`: the
-    /// photo's, nil while `masksFinding`; `faces`: the strip's.
-    public static func resolve(_ asked: [AskedChange], settings: EditSettings, masks: EditMasks?, masksFinding: Bool,
+    /// none), or a Portrait slider for All or a person (their number in the strip); with the stock
+    /// and the crop asked (`stocks`: the choices this Mac has). `masks`: the photo's, nil while
+    /// `masksFinding` (or when they couldn't be found); `faces`: the strip's.
+    ///
+    /// A change that would do nothing on this photo is refused, never shown as made: a mask or a
+    /// person while the masks are being found, a person no one could be told apart from.
+    public static func resolve(_ asked: [AskedChange], stock: String? = nil, crop: AskedCrop? = nil, stocks: [StockChoice] = [],
+                               settings: EditSettings, masks: EditMasks?, masksFinding: Bool,
                                faces: [PortraitFace], source: EditRenderer.Source?) throws -> ClaudePlan {
-        func portrait(_ c: PortraitControl, _ person: AskedChange.Person, value: Double) throws -> TargetedChange {
+        let stillFinding = "The photo's masks are still being found: a change to a mask or a person would show nothing yet. Try again in a moment."
+        func needMasks() throws -> EditMasks {
+            guard let masks else {
+                throw MCPToolError(masksFinding ? stillFinding
+                    : "This photo's masks couldn't be found, so no mask or person can be adjusted on it.")
+            }
+            return masks
+        }
+        func portrait(_ c: PortraitControl, _ person: AskedChange.Person, _ a: AskedChange) throws -> TargetedChange {
+            let masks = try needMasks()
             guard case .number(let n) = person else {
-                return TargetedChange(.portraitAll, control: EditControls.portrait(c, person: nil), value: value, portrait: c)
+                // Face Enhance's work on the faces' parts; Person's and Skin's on the people.
+                guard c.faceTitle != nil ? masks.faces?.faces.isEmpty == false : masks.has(.person) else {
+                    throw MCPToolError(c.faceTitle != nil
+                        ? "No faces were found in this photo, so \(EditControls.portraitName(c)) would change nothing."
+                        : "No people were found in this photo, so \(EditControls.portraitName(c)) would change nothing.")
+                }
+                let control = EditControls.portrait(c, person: nil)
+                return TargetedChange(.portraitAll, control: control, value: value(a, control), portrait: c)
             }
             let face = try ClaudePeople.face(n, in: faces, masksFinding: masksFinding)
-            return TargetedChange(.person(number: n, face: face.key), control: EditControls.portrait(c, person: face.key), value: value, portrait: c)
+            // A person's own values render only in their share of the people (`PortraitPasses`).
+            guard masks.peopleSplit != nil else {
+                throw MCPToolError("Person \(n) can't be adjusted on their own on this photo: Lightsmith couldn't tell its people apart. Use person \"all\", or a mask.")
+            }
+            let control = EditControls.portrait(c, person: face.key)
+            return TargetedChange(.person(number: n, face: face.key), control: control, value: value(a, control), portrait: c)
+        }
+        // The stock is made before the sliders (`apply`): `by` adds to its values (its own
+        // Intensity, grain and halation), not the ones it replaces.
+        let chosen = try stock.map { try ClaudeStocks.choice(named: $0, among: stocks) }
+        let base = chosen.map { $0.applied(to: settings) } ?? settings
+        /// The value asked, or with `by`, the slider's value then plus it.
+        func value(_ a: AskedChange, _ control: EditControl) -> Double {
+            a.relative ? control.get(base) + a.value : a.value
         }
         let made = try asked.map { a -> TargetedChange in
             if let p = a.person {
                 guard let c = EditControls.portraitControl(named: a.name) else { throw MCPToolError("Not a Portrait slider: \(a.name)") }
-                return try portrait(c, p, value: a.value)
+                return try portrait(c, p, a)
             }
             if let m = a.mask {
                 guard let slider = EditControls.maskSlider(named: a.name) else { throw MCPToolError("Not a mask's slider: \(a.name)") }
@@ -251,35 +344,186 @@ extension ClaudePlan {
                     }
                     return region
                 }
+                func onLayer(_ id: UUID, _ region: MaskRegion) -> TargetedChange {
+                    let control = EditControls.mask(slider, region: region, layer: id)
+                    return TargetedChange(.layer(id), control: control, value: value(a, control))
+                }
                 if let id = UUID(uuidString: m), let i = settings.layerIndex(id: id) {
                     let layer = settings.layers[i]
                     guard !layer.region.isPeople else {
                         throw MCPToolError("\(layer.title) is Portrait's: set it with person \"all\" or a person's number.")
                     }
                     let region = try checked(layer.region, layer.title)
-                    return TargetedChange(.layer(id), control: EditControls.mask(slider, region: region, layer: id), value: a.value)
+                    // A mask only drawn renders without the found ones; any other needs them.
+                    if !layer.selections.allSatisfy(\.isDrawn) { _ = try needMasks() }
+                    return onLayer(id, region)
                 }
                 guard let named = ClaudeMasks.region(named: m) else {
                     throw MCPToolError("Not a mask: \(m). Use a layer's id or a found region's name from list_masks.")
                 }
                 let region = try checked(named, named.title)
-                if let i = settings.layerIndex(region) {
-                    let id = settings.layers[i].id
-                    return TargetedChange(.layer(id), control: EditControls.mask(slider, region: region, layer: id), value: a.value)
+                let masks = try needMasks()
+                if let i = settings.layerIndex(region) { return onLayer(settings.layers[i].id, region) }
+                guard masks.has(region) else {
+                    throw MCPToolError("\(region.title) wasn't found in this photo: list_masks lists the regions found.")
                 }
-                guard masks?.has(region) == true else {
-                    throw MCPToolError(masksFinding
-                        ? "The photo's masks are still being found. Try again in a moment."
-                        : "\(region.title) wasn't found in this photo: list_masks lists the regions found.")
-                }
-                return TargetedChange(.region(region), control: EditControls.mask(slider, region: region), value: a.value)
+                let control = EditControls.mask(slider, region: region)
+                return TargetedChange(.region(region), control: control, value: value(a, control))
             }
             guard let c = EditControls.named(a.name, source: source) else { throw MCPToolError("Not a slider: \(a.name)") }
             // Face Enhance's whole-frame sliders are All's: one card, one value.
-            if c.section == .faces, let p = EditControls.portraitControl(named: a.name) { return try portrait(p, .all, value: a.value) }
-            return TargetedChange(.section(c.section), control: c, value: a.value)
+            if c.section == .faces, let p = EditControls.portraitControl(named: a.name) { return try portrait(p, .all, a) }
+            return TargetedChange(.section(c.section), control: c, value: value(a, c))
         }
-        return ClaudePlan(made)
+        let size = source.map { settings.orientedSize($0.size) }
+        let cropped = try crop.map { asked -> EditSettings.Crop in
+            guard let size else { throw MCPToolError("The photo isn't read yet: try again in a moment.") }
+            return try asked.crop(pictureSize: size)
+        }
+        return ClaudePlan(made, stock: chosen, crop: cropped, pictureSize: size)
+    }
+}
+
+// MARK: Stock and crop
+
+public enum ClaudeStocks {
+    /// The choice called `name` among `stocks` (its name, or its id; case ignored).
+    public static func choice(named name: String, among stocks: [StockChoice]) throws -> StockChoice {
+        let wanted = name.trimmingCharacters(in: .whitespaces)
+        if let found = stocks.first(where: { ($0.name ?? "").caseInsensitiveCompare(wanted) == .orderedSame })
+            ?? stocks.first(where: { $0.id.caseInsensitiveCompare(wanted) == .orderedSame }) {
+            return found
+        }
+        throw MCPToolError("Not a film stock: \(name). list_stocks gives the stocks by name.")
+    }
+
+    /// The stocks Claude can choose, by name, each with what it is and whether it's the photo's.
+    public static func describe(_ stocks: [StockChoice], settings: EditSettings) -> JSONValue {
+        let current = StockChoice(settings)
+        let listed: [JSONValue] = stocks.compactMap { choice in
+            guard let name = choice.name else { return nil }
+            var o: [String: JSONValue] = ["name": .string(name)]
+            switch choice {
+            case .stock(let id):
+                if let d = StockLibrary.stock(id)?.header.description { o["description"] = .string(d) }
+            case .refined:
+                o["description"] = "A stock refined in Lightsmith's Refinery"
+            case .custom:
+                o["description"] = "A look imported as a table"
+            }
+            if choice == current { o["current"] = true }
+            return .object(o)
+        }
+        return [
+            "current": .string(current.name ?? settings.stock),
+            "stocks": .array(listed),
+            "note": "A stock starts its own Intensity (refined stocks at full), grain and halation, as choosing it in Lightsmith does; set Stock Intensity, Grain or Halation in the same changes to keep your own. The proposal lists every slider the stock moves.",
+        ]
+    }
+}
+
+/// A crop as Claude asks it (`crop` on preview_changes and propose_plan): none, or a rectangle
+/// of the picture before any crop (as render with uncropped shows it), an aspect, or both.
+public struct AskedCrop: Sendable, Equatable {
+    /// Normalized, top-left origin, in the uncropped picture as it's turned. Nil: as large as the
+    /// aspect allows, centred.
+    public var rect: CGRect?
+    /// Width / height in pixels; nil: free.
+    public var aspect: Aspect?
+    /// No crop: the whole picture.
+    public var none = false
+
+    public enum Aspect: Sendable, Equatable {
+        case original, ratio(Double)
+    }
+
+    public static let aspects = ["original", "1:1", "4:5", "5:4", "2:3", "3:2", "3:4", "4:3", "9:16", "16:9", "5:7", "7:5"]
+
+    /// A tool's `crop`: "none", or {x, y, width, height} and/or {aspect}. Nil when it's not given.
+    public static func parse(_ value: JSONValue?) throws -> AskedCrop? {
+        guard let value, value != .null else { return nil }
+        if let word = value.string {
+            guard ["none", "full"].contains(word.lowercased()) else { throw MCPToolError("crop is \"none\" or {x, y, width, height, aspect}") }
+            return AskedCrop(none: true)
+        }
+        var out = AskedCrop()
+        if let a = value["aspect"]?.string { out.aspect = try parseAspect(a) }
+        if ["x", "y", "width", "height"].contains(where: { value[$0] != nil }) {
+            out.rect = try MCPRegion.parse(value, name: "crop", minimum: 0.05)
+        }
+        guard out.rect != nil || out.aspect != nil else { throw MCPToolError("crop needs a rectangle, an aspect, or both (or \"none\")") }
+        return out
+    }
+
+    /// "4:5" (width:height), "original".
+    static func parseAspect(_ text: String) throws -> Aspect {
+        let t = text.lowercased().trimmingCharacters(in: .whitespaces)
+        if t == "original" { return .original }
+        let parts = t.split(separator: ":").map { Double($0.trimmingCharacters(in: .whitespaces)) }
+        guard parts.count == 2, let w = parts[0], let h = parts[1], w > 0, h > 0, w / h > 0.1, w / h < 10 else {
+            throw MCPToolError("aspect is width:height, such as \(aspects.joined(separator: ", "))")
+        }
+        return .ratio(w / h)
+    }
+
+    /// The crop made on a picture of `pictureSize` (pixels, as it's turned): the rectangle, made
+    /// the aspect by trimming its longer way about its centre, kept inside the picture.
+    public func crop(pictureSize size: CGSize) throws -> EditSettings.Crop {
+        if none { return .full }
+        guard size.width > 0, size.height > 0 else { throw MCPToolError("The photo's size isn't known yet: try again in a moment.") }
+        var r = rect ?? PhotoEngine.wholePicture
+        if let aspect {
+            let pixels: Double = {
+                switch aspect {
+                case .original: return size.width / size.height
+                case .ratio(let x): return x
+                }
+            }()
+            // Width / height in normalized units.
+            let n = pixels * size.height / size.width
+            let (cx, cy) = (r.midX, r.midY)
+            var (w, h) = (r.width, r.height)
+            if w / h > n { w = h * n } else { h = w / n }
+            r = CGRect(x: cx - w / 2, y: cy - h / 2, width: w, height: h)
+        }
+        let c = EditSettings.Crop(x: r.minX, y: r.minY, width: r.width, height: r.height)
+        guard c.width >= 0.05, c.height >= 0.05 else { throw MCPToolError("That crop would be under 5 % of the picture on a side.") }
+        return c.clamped
+    }
+}
+
+/// A part of the picture as Claude's tools take it (`region`, `crop`): {x, y, width, height}, each
+/// 0-1 from the top left, kept within the picture.
+public enum MCPRegion {
+    /// Nil when it's not given; refused when it's incomplete or smaller than `minimum` a side.
+    public static func parse(_ value: JSONValue?, name: String, minimum: Double) throws -> CGRect? {
+        guard let value, value != .null else { return nil }
+        guard let x = value["x"]?.double, let y = value["y"]?.double, let w = value["width"]?.double, let h = value["height"]?.double
+        else { throw MCPToolError("\(name) needs x, y, width and height, each 0-1") }
+        let r = CGRect(x: x, y: y, width: w, height: h).intersection(PhotoEngine.wholePicture)
+        guard !r.isNull, r.width >= minimum, r.height >= minimum else {
+            throw MCPToolError("\(name) must lie within 0-1 and be at least \(minimum) wide and high")
+        }
+        return r
+    }
+}
+
+public enum ClaudeCrop {
+    /// Whether two crops are the same but for rounding (turning one to the finished picture and
+    /// back isn't exact).
+    public static func same(_ a: EditSettings.Crop, _ b: EditSettings.Crop) -> Bool {
+        abs(a.x - b.x) < 1e-6 && abs(a.y - b.y) < 1e-6 && abs(a.width - b.width) < 1e-6 && abs(a.height - b.height) < 1e-6
+    }
+
+    /// "Whole picture, 6000×4000", "3200×4000 (4:5)": its size in pixels on `pictureSize`, and
+    /// its aspect as paste's summary names it.
+    public static func describe(_ crop: EditSettings.Crop, pictureSize: CGSize?) -> String {
+        guard let size = pictureSize, size.width > 0, size.height > 0 else {
+            return crop.isFull ? "Whole picture" : String(format: "%.0f%% × %.0f%%", crop.width * 100, crop.height * 100)
+        }
+        let w = (crop.width * size.width).rounded(), h = (crop.height * size.height).rounded()
+        let px = "\(Int(w))×\(Int(h))"
+        return crop.isFull ? "Whole picture, \(px)" : "\(px) (\(CopiedEdit.aspect(w / max(h, 1))))"
     }
 }
 
@@ -357,10 +601,12 @@ extension EditControls {
     public static func portrait(_ c: PortraitControl, person: FaceKey?) -> EditControl {
         let help: String = {
             if let face = faceHelp[c] { return face }
-            switch c.layer?.region {
-            case .person?: return "The person's light (Portrait's Person)"
-            case .skin?: return "The skin's (Portrait's Skin)"
-            default: return ""
+            // Which way it goes, as the mask's slider says it.
+            guard let layer = c.layer else { return "" }
+            switch layer.region {
+            case .person: return "Portrait's Person, the whole person: " + maskHelp(layer.slider)
+            case .skin: return "Portrait's Skin, only the skin: " + maskHelp(layer.slider)
+            default: return maskHelp(layer.slider)
             }
         }()
         return EditControl(portraitName(c), .faces, range: c.range,
@@ -456,6 +702,7 @@ public enum ClaudePeople {
                 [
                     "name": .string(EditControls.portraitName(c)), "value": .rounded(settings.allValue(c)),
                     "min": .rounded(c.range.lowerBound), "max": .rounded(c.range.upperBound),
+                    "help": .string(EditControls.portrait(c, person: nil).help),
                 ]
             })
         }

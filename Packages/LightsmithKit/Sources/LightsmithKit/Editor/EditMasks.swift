@@ -223,6 +223,13 @@ public struct EditMasks: @unchecked Sendable {
     /// adjustments. Nil without people and faces, or for masks saved before it was measured
     /// (`PhotoReading.measuringSplit`).
     public var split: PeopleSplit? = nil
+    /// `split` when it's usable: people found, and a share for every face. What Portrait's
+    /// per-person values render in (`PortraitPasses`), and what Claude adjusts and measures one
+    /// person by; nil: everyone is All's.
+    public var peopleSplit: PeopleSplit? {
+        guard people != nil, let split, split.shares.count == faces?.faces.count else { return nil }
+        return split
+    }
     /// The light the photo was taken in and its content (`PhotoReading.classes`): the scene
     /// regions' conditions (`SkyRange`). Empty when the scene wasn't asked for or the models
     /// failed.

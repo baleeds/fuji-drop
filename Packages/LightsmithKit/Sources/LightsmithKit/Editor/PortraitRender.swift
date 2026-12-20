@@ -21,8 +21,8 @@ extension EditRenderer {
 
         /// Nil when no one with values of their own is found in these masks (or they have no split).
         init?(settings s: EditSettings, masks: EditMasks, guide: CIImage) {
-            guard !s.portraitPeople.isEmpty, let faces = masks.faces, let split = masks.split, let people = masks.people,
-                  split.shares.count == faces.faces.count else { return nil }
+            guard !s.portraitPeople.isEmpty, let faces = masks.faces, let split = masks.peopleSplit, let people = masks.people
+            else { return nil }
             let matched = s.portraitPeople(on: faces.faces, in: people.person.extent.size).filter { !$0.value.values.isEmpty }
             guard !matched.isEmpty else { return nil }
             self.people = matched.mapValues(\.values)

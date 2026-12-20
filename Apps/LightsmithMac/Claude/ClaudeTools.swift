@@ -22,7 +22,9 @@ enum ClaudeTools {
         each number beside its face, so you can tell who is who. Each person's Portrait sliders follow All's \
         (person "all") unless that person has their own value; a value set equal to All's follows All again. \
         preview_changes renders the photo with values you choose, to check an idea before suggesting it, without \
-        changing the edit. When you have changes to suggest, send them with propose_plan: Lightsmith shows them \
+        changing the edit; it can also choose a film stock (list_stocks) and a crop. For white balance, \
+        neutral_white_balance gives the Temperature and Tint that make a point grey. A change that would show \
+        nothing on this photo is refused with why, never shown as made. When you have changes to suggest, send them with propose_plan: Lightsmith shows them \
         on the photo, listed over its panel by section, mask and person; the owner can leave any of those out, \
         then applies the rest or dismisses them. Nothing changes the edit until they apply it; get_photo says \
         what became of your last proposal, and what was left out. \
@@ -52,8 +54,9 @@ enum ClaudeTools {
                 throw MCPToolError("The editor went to another photo before the owner answered. Ask them which photo to look at.")
             }
         }
-        return [getPhoto(snapshot), listControls(snapshot), listMasks(snapshot), listPeople(snapshot), render(snapshot),
-                scopes(snapshot), previewChanges(snapshot), proposePlan(snapshot, editor: editor)]
+        return [getPhoto(snapshot), listControls(snapshot), listMasks(snapshot), listPeople(snapshot), listStocks(snapshot),
+                render(snapshot), scopes(snapshot), neutralWhiteBalance(snapshot), previewChanges(snapshot),
+                proposePlan(snapshot, editor: editor)]
     }
 
     /// A region in the owner's words: how much of the picture, and roughly where.
@@ -82,6 +85,7 @@ enum ClaudeTools {
                     "asShot": .bool(e.temperature == nil && e.tint == nil),
                 ],
                 "cropped": .bool(!e.crop.isFull),
+                "crop": .string(ClaudeCrop.describe(e.shownCrop, pictureSize: e.orientedSize(source.size))),
                 "masks": .int(e.layers.count),
                 "hasPeople": .bool(s.hasPeople),
                 "people": .int(s.faces.count),
@@ -146,21 +150,24 @@ enum ClaudeTools {
                         "long_edge": longEdgeSchema,
                         "region": regionSchema,
                         "before": ["type": "boolean", "default": false, "description": "The photo before any edit, for comparison"],
+                        "uncropped": ["type": "boolean", "default": false,
+                                      "description": "The whole picture as if there were no crop: what a crop's rectangle is given in (region too, then)"],
                         "label_people": labelPeopleSchema,
                     ],
                 ],
                 readOnly: true) { args in
             let longEdge = parseLongEdge(args)
             let region = try parseRegion(args["region"])
-            let before = args["before"]?.bool == true
-            let s = try await snapshot("\(describe(region)), \(longEdge) px\(before ? ", before the edit" : "")")
-            let jpeg = try await encodedPicture(s, settings: before ? s.settings.before : s.settings, region: region,
-                                           longEdge: longEdge,
-                                           labels: labels(s, args, settings: before ? s.settings.before : s.settings), what: "render")
+            let before = args["before"]?.bool == true, uncropped = args["uncropped"]?.bool == true
+            let s = try await snapshot("\(describe(region)), \(longEdge) px\(before ? ", before the edit" : "")\(uncropped ? ", uncropped" : "")")
+            var settings = before ? s.settings.before : s.settings
+            if uncropped { settings.crop = .full }
+            let jpeg = try await encodedPicture(s, settings: settings, region: region, longEdge: longEdge,
+                                                labels: labels(s, args, settings: settings), what: "render")
             let what = region.map { String(format: "region x %.2f y %.2f w %.2f h %.2f", $0.minX, $0.minY, $0.width, $0.height) }
                 ?? "whole picture"
             return MCPToolResult([.image(jpeg.data, mimeType: "image/jpeg"),
-                                  .text("\(s.name): \(what), \(jpeg.width)×\(jpeg.height) px\(before ? ", before" : "")\(labelNote(s, args))")])
+                                  .text("\(s.name): \(what), \(jpeg.width)×\(jpeg.height) px\(before ? ", before" : "")\(uncropped ? ", uncropped" : "")\(labelNote(s, args))")])
         }
     }
 
@@ -168,33 +175,35 @@ enum ClaudeTools {
 
     static func previewChanges(_ snapshot: @escaping Snapshot) -> MCPTool {
         MCPTool(name: "preview_changes", title: "Preview slider changes",
-                description: "The photo as it would look with some sliders moved, as a JPEG like render's, without changing the edit: the owner's photo stays as it is. Each change is a slider name and the value to set it to (not an amount to add); a value outside the slider's range is kept to it. Without mask or person, a whole-frame slider from list_controls; with mask, a mask's slider (list_masks); with person, a Portrait slider for that person or \"all\" (list_people). Sliders not named keep their values. Set scopes (or give targets) to also get the result's numbers as get_scopes gives them, measured on the whole result (region crops them).",
+                description: "The photo as it would look with some sliders moved, a film stock chosen or a crop, as a JPEG like render's, without changing the edit: the owner's photo stays as it is. Each change is a slider name and the value to set it to, or by, an amount to add to it; a value outside the slider's range is kept to it. Without mask or person, a whole-frame slider from list_controls; with mask, a mask's slider (list_masks); with person, a Portrait slider for that person or \"all\" (list_people). Sliders not named keep their values. The stock is made first, then the crop, then the sliders. The result says what moved, every slider the stock moved too, and how much of the picture each mask or person changed covers; a change that would show nothing is refused. Set scopes (or give targets) to also get the result's numbers as get_scopes gives them, measured on the whole result (region crops them).",
                 inputSchema: [
                     "type": "object",
                     "properties": [
                         "changes": changesSchema,
+                        "stock": stockSchema,
+                        "crop": cropSchema,
                         "long_edge": longEdgeSchema,
                         "region": regionSchema,
                         "scopes": ["type": "boolean", "default": false, "description": "Also the result's numbers, as get_scopes gives them"],
                         "targets": targetsSchema,
                         "label_people": labelPeopleSchema,
                     ],
-                    "required": ["changes"],
                 ],
                 readOnly: true) { args in
-            let asked = try ClaudePlan.parse(args)
+            let asked = try Asked(args)
             let longEdge = parseLongEdge(args)
             let region = try parseRegion(args["region"])
             let targets = try ScopeTarget.parse(args)
             let withScopes = args["scopes"]?.bool == true || args["targets"].map { $0 != .null } == true
-            let s = try await snapshot("Preview with \(sliders(asked.count)) moved, \(describe(region).lowercased()), \(longEdge) px")
+            let s = try await snapshot("Preview with \(asked.summary), \(describe(region).lowercased()), \(longEdge) px")
             let plan = try resolved(asked, s)
             let (settings, rows) = plan.apply(to: s.settings)
+            let covered = try await reach(plan, s, settings: settings)
             let jpeg = try await encodedPicture(s, settings: settings, region: region, longEdge: longEdge,
                                                 labels: labels(s, args, settings: settings), what: "preview")
             var content: [MCPToolResult.Content] = [
                 .image(jpeg.data, mimeType: "image/jpeg"),
-                .text("Preview of \(s.name), not applied: \(moved(rows, on: s.settings)). \(jpeg.width)×\(jpeg.height) px.\(labelNote(s, args))"),
+                .text("Preview of \(s.name), not applied: \(moved(rows, on: s.settings)).\(reachNote(covered, on: settings)) \(jpeg.width)×\(jpeg.height) px.\(labelNote(s, args))"),
             ]
             if withScopes {
                 content.append(.text(try await measured(s, settings: settings, region: region, targets: targets).jsonString))
@@ -210,12 +219,57 @@ enum ClaudeTools {
             "properties": [
                 "name": ["type": "string", "description": "A slider's name: from list_controls; with mask, a mask's slider from list_masks; with person, a Portrait slider from list_people"],
                 "value": ["type": "number", "description": "The value to set it to"],
+                "by": ["type": "number", "description": "Instead of value: an amount to add to its value as it is (0.1 nudges it up)"],
                 "mask": ["type": "string", "description": "A mask's id from list_masks, or a found region's name (\"Sky\"): its mask, added if the edit has none. Omit for the whole picture"],
                 "person": ["type": ["integer", "string"], "description": "A person's number from list_people (or render's label_people), or \"all\" for Portrait's All. Omit for the whole picture"],
             ],
-            "required": ["name", "value"],
+            "required": ["name"],
         ],
     ]
+
+    static let stockSchema: JSONValue = [
+        "type": "string",
+        "description": "A film stock's name from list_stocks, chosen before the changes are made. It starts its own grain, halation and Intensity; set those in changes to keep your own",
+    ]
+
+    static let cropSchema: JSONValue = [
+        "description": .string("\"none\" for no crop, or {x, y, width, height} (0-1, top-left origin) in the picture before any crop as render with uncropped shows it, and/or aspect (width:height, such as \(AskedCrop.aspects.joined(separator: ", "))). With an aspect, the rectangle is trimmed to it about its centre; an aspect alone is the largest crop of it, centred."),
+        "oneOf": [
+            ["type": "string", "enum": ["none"]],
+            [
+                "type": "object",
+                "properties": [
+                    "x": ["type": "number"], "y": ["type": "number"], "width": ["type": "number"], "height": ["type": "number"],
+                    "aspect": ["type": "string"],
+                ],
+            ],
+        ],
+    ]
+
+    /// A preview's or a proposal's changes as asked: the sliders, the stock and the crop.
+    struct Asked {
+        let changes: [AskedChange]
+        let stock: String?
+        let crop: AskedCrop?
+
+        init(_ args: JSONValue) throws {
+            changes = try ClaudePlan.parse(args)
+            stock = args["stock"]?.string
+            crop = try AskedCrop.parse(args["crop"])
+            if args["stock"].map({ $0 != .null }) == true, stock == nil { throw MCPToolError("stock is a film stock's name from list_stocks") }
+            if changes.isEmpty, stock == nil, crop == nil {
+                throw MCPToolError("Give changes (at least one {name, value or by}), a stock or a crop")
+            }
+        }
+
+        /// "3 sliders, a film stock and a crop": for the owner's question and log.
+        var summary: String {
+            var parts = changes.isEmpty ? [] : [ClaudeTools.sliders(changes.count)]
+            if stock != nil { parts.append("a film stock") }
+            if crop != nil { parts.append("a crop") }
+            return parts.count < 2 ? parts.joined() : parts.dropLast().joined(separator: ", ") + " and " + parts.last!
+        }
+    }
 
     static let labelPeopleSchema: JSONValue = [
         "type": "boolean", "default": false,
@@ -223,9 +277,65 @@ enum ClaudeTools {
     ]
 
     /// The asked changes as a plan on the photo read (`ClaudePlan.resolve`).
-    static func resolved(_ asked: [AskedChange], _ s: MacEditorModel.ToolSnapshot) throws -> ClaudePlan {
-        try ClaudePlan.resolve(asked, settings: s.settings, masks: s.masks, masksFinding: s.masksPending, faces: s.faces,
-                               source: s.engine.source)
+    static func resolved(_ asked: Asked, _ s: MacEditorModel.ToolSnapshot) throws -> ClaudePlan {
+        try ClaudePlan.resolve(asked.changes, stock: asked.stock, crop: asked.crop, stocks: s.stocks, settings: s.settings,
+                               masks: s.masks, masksFinding: s.masksPending, faces: s.faces, source: s.engine.source)
+    }
+
+    /// How much of the finished picture (`settings`, the plan made) each mask and person the plan
+    /// changes covers, from the editor's overlay for it made alone. One covering none is refused:
+    /// its change would show nothing. Left out when it can't be measured.
+    static func reach(_ plan: ClaudePlan, _ s: MacEditorModel.ToolSnapshot, settings: EditSettings) async throws -> [(card: ProposalCard, coverage: Double)] {
+        var out: [(card: ProposalCard, coverage: Double)] = []
+        let engine = s.engine, masks = s.masks
+        for card in plan.cards {
+            let target: ScopeTarget
+            switch card {
+            case .layer(let id): target = ScopeTarget(.mask(id.uuidString))
+            case .region(let r): target = ScopeTarget(.mask(r.title))
+            case .portraitAll: target = ScopeTarget(.person(.all, skinOnly: false))
+            case .person(let n, _): target = ScopeTarget(.person(.number(n), skinOnly: false))
+            case .section, .stock, .crop: continue
+            }
+            // Resolved as the plan was: an error here is the plan's own.
+            let made = try target.resolve(settings: settings, masks: masks, masksFinding: s.masksPending, faces: s.faces)
+            guard let mask = made.mask else { continue }
+            let person = made.person
+            let coverage = await Background.editor {
+                overlay(engine, settings: settings, masks: masks, mask: mask, person: person).flatMap { WeightedScopes.coverage($0) }
+            }
+            guard let coverage else { continue }
+            // None at all: a distant person is a few hundredths of a percent, and counts.
+            if coverage < 1e-6 {
+                let title = card.title(in: settings)
+                if card.face != nil {
+                    throw MCPToolError("\(title) covers none of the picture (their share of the people is empty, or cropped out), so a change to them would show nothing. Nothing was changed. Try All, or a mask over them.")
+                } else if card == .portraitAll {
+                    throw MCPToolError("The people cover none of the picture, so a change to All would show nothing. Nothing was changed.")
+                }
+                throw MCPToolError("The \(title) mask covers none of the picture, so a change to it would show nothing. Nothing was changed.")
+            }
+            out.append((card, coverage))
+        }
+        return out
+    }
+
+    /// The editor's overlay for `mask` (and `person`'s share of it) on `settings`, made aside: the
+    /// weight Claude's measures read. On the editor's queue.
+    static func overlay(_ engine: PhotoEngine, settings: EditSettings, masks: EditMasks?, mask: Mask, person: Int?) -> CGImage? {
+        var request = PhotoEngine.RenderRequest(settings: settings, masks: masks, overlay: .coverage(of: mask, person: person),
+                                                interactive: false)
+        request.keepsOverlay = false
+        return engine.renderOverlay(request)
+    }
+
+    /// " Reach: Sky 31 % of the picture, Person 3 2.1 %."
+    static func reachNote(_ covered: [(card: ProposalCard, coverage: Double)], on settings: EditSettings) -> String {
+        guard !covered.isEmpty else { return "" }
+        let parts = covered.enumerated().map { i, c in
+            String(format: "%@ %.1f%%%@", c.card.title(in: settings), c.coverage * 100, i == 0 ? " of the picture" : "")
+        }
+        return " Reach: " + parts.joined(separator: ", ") + "."
     }
 
     /// The people's numbers and faces to draw on Claude's copy, when it asked (`label_people`).
@@ -281,24 +391,68 @@ enum ClaudeTools {
         }
     }
 
+    // MARK: list_stocks, neutral_white_balance
+
+    static func listStocks(_ snapshot: @escaping Snapshot) -> MCPTool {
+        MCPTool(name: "list_stocks", title: "Film stocks",
+                description: "The film stocks this Lightsmith can choose for the photo, by name, each with what it is, and which is the photo's now. Give one as stock in preview_changes or propose_plan.",
+                readOnly: true) { _ in
+            let s = try await snapshot("Film stocks")
+            return .json(ClaudeStocks.describe(s.stocks, settings: s.settings))
+        }
+    }
+
+    static func neutralWhiteBalance(_ snapshot: @escaping Snapshot) -> MCPTool {
+        MCPTool(name: "neutral_white_balance", title: "White balance from a neutral point",
+                description: "The Temperature and Tint (as list_controls gives them) that make one point of the photo neutral grey, as Lightsmith's white balance dropper does: give a point on something that should be grey or white in the photo's light (a grey sweater, a white wall), well inside it, not in a highlight or a deep shadow. x and y are 0-1 from the top left of the picture as render shows it. Nothing changes: use the values in preview_changes or propose_plan.",
+                inputSchema: [
+                    "type": "object",
+                    "properties": ["x": ["type": "number"], "y": ["type": "number"]],
+                    "required": ["x", "y"],
+                ],
+                readOnly: true) { args in
+            guard let x = args["x"]?.double, let y = args["y"]?.double, (0...1).contains(x), (0...1).contains(y) else {
+                throw MCPToolError("x and y are each 0-1, from the top left of the picture")
+            }
+            let s = try await snapshot("White balance from one point")
+            let source = s.engine.source, current = s.settings
+            let point = EditRenderer.decodedPoint(CGPoint(x: x, y: y), settings: current, size: source.size, cropShown: true)
+            guard let wb = await Background.editorRAW({ EditRenderer.neutralWhiteBalance(source, at: point, settings: current) }) else {
+                throw MCPToolError("Too dark or too bright there to set white balance from: pick a light grey or white point, out of the highlights.")
+            }
+            var made = current
+            (made.temperature, made.tint) = (wb.temperature, wb.tint)
+            let temperature = EditControls.temperature(source), tint = EditControls.tint(source)
+            return .json([
+                "temperature": .int(Int(temperature.get(made).rounded())),
+                "tint": .rounded(tint.get(made)),
+                "now": ["temperature": .int(Int(temperature.get(current).rounded())), "tint": .rounded(tint.get(current))],
+                "note": "Set these as Temperature and Tint to make that point neutral. A point lit by other light (shade, a lamp) gives that light's balance.",
+            ])
+        }
+    }
+
     // MARK: propose_plan
 
     static func proposePlan(_ snapshot: @escaping Snapshot, editor: MacEditorModel) -> MCPTool {
         MCPTool(name: "propose_plan", title: "Propose slider changes",
-                description: "Shows a set of changes to the owner in Lightsmith: the photo shows them, marked as your proposal, and the panel lists each slider's from → to under your reason, by section, mask and person. The owner can leave out any section, mask or person, then applies the rest (one step they can undo) or dismisses them; nothing changes until they apply. A new proposal replaces an open one. Before it's shown, a person's value equal to All's is set to follow All instead, and a change that changes nothing is dropped; the result reads back what's shown. This returns once it's shown: get_photo's lastProposal says later whether it's open, applied, partly applied (and what was left out), dismissed or closed (they went to another photo). Changes are as preview_changes takes them.",
+                description: "Shows a set of changes to the owner in Lightsmith: the photo shows them, marked as your proposal, and the panel lists each slider's from → to under your reason, by section (the film stock and the crop each their own), mask and person. The owner can leave out any section, mask or person, then applies the rest (one step they can undo) or dismisses them; nothing changes until they apply. A new proposal replaces an open one. Before it's shown, a person's value equal to All's is set to follow All instead, and a change that changes nothing is dropped; a change that would show nothing on this photo is refused. The result reads back what's shown, every slider a stock moves too. This returns once it's shown: get_photo's lastProposal says later whether it's open, applied, partly applied (and what was left out), dismissed or closed (they went to another photo). Changes, stock and crop are as preview_changes takes them.",
                 inputSchema: [
                     "type": "object",
                     "properties": [
                         "changes": changesSchema,
+                        "stock": stockSchema,
+                        "crop": cropSchema,
                         "reason": ["type": "string", "description": "Why, in a sentence or two the owner reads over the changes"],
                     ],
-                    "required": ["changes", "reason"],
+                    "required": ["reason"],
                 ],
                 readOnly: false) { args in
-            let asked = try ClaudePlan.parse(args)
+            let asked = try Asked(args)
             let reason = args["reason"]?.string?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-            let s = try await snapshot("Proposal with \(sliders(asked.count)) to change")
+            let s = try await snapshot("Proposal with \(asked.summary) to change")
             let plan = try resolved(asked, s)
+            _ = try await reach(plan, s, settings: plan.apply(to: s.settings).settings)
             let listed = try await MainActor.run { () throws -> String in
                 let rows = plan.apply(to: editor.settings).rows
                 guard !rows.isEmpty else {
@@ -320,8 +474,13 @@ enum ClaudeTools {
     static func moved(_ rows: [ClaudePlan.Row], on settings: EditSettings) -> String {
         guard !rows.isEmpty else { return "nothing changes" }
         return rows.map { r in
-            let c = r.change
+            let c: EditControls.Change
+            switch r.value {
+            case .choice(let from, let to): return "\(r.label(in: settings)) \(from) → \(to)"
+            case .slider(let change): c = change
+            }
             var text = "\(r.label(in: settings)) \(number(c.from)) → \(number(c.to))"
+            if r.withStock { return text + " (the stock's own: set it in changes to keep yours)" }
             if r.followsAll { text += " (follows All again: equal to All's value)" } else if r.isOwn { text += " (their own)" }
             if r.addsMask { text += " (adds the mask)" }
             if c.clamped, !r.followsAll { text += " (asked \(number(c.asked)), kept to its range)" }
@@ -379,8 +538,7 @@ enum ClaudeTools {
             let measure = await Background.editor { () -> WeightedScopes.Measurement? in
                 var weight: CGImage?
                 if let mask {
-                    weight = engine.renderOverlay(PhotoEngine.RenderRequest(settings: settings, masks: masks,
-                                                                            overlay: .coverage(of: mask, person: person), interactive: false))
+                    weight = overlay(engine, settings: settings, masks: masks, mask: mask, person: person)
                     guard weight != nil else { return nil }
                 }
                 return WeightedScopes.measure(shown, weight: weight, region: region)
@@ -435,13 +593,6 @@ enum ClaudeTools {
     }
 
     static func parseRegion(_ value: JSONValue?) throws -> CGRect? {
-        guard let value, value != .null else { return nil }
-        guard let x = value["x"]?.double, let y = value["y"]?.double, let w = value["width"]?.double, let h = value["height"]?.double
-        else { throw MCPToolError("region needs x, y, width and height, each 0-1") }
-        let r = CGRect(x: x, y: y, width: w, height: h).intersection(PhotoEngine.wholePicture)
-        guard !r.isNull, r.width >= 0.01, r.height >= 0.01 else {
-            throw MCPToolError("region must lie within 0-1 and be at least 0.01 wide and high")
-        }
-        return r
+        try MCPRegion.parse(value, name: "region", minimum: 0.01)
     }
 }

@@ -1241,6 +1241,8 @@ final class MacEditorModel: ObservableObject {
         let shown: CGImage?
         /// What became of Claude's last proposal on this photo.
         let proposal: ClaudeProposal.Outcome?
+        /// The stocks Claude can choose (`stockChoices`).
+        let stocks: [StockChoice]
     }
 
     var toolSnapshot: ToolSnapshot? {
@@ -1250,7 +1252,7 @@ final class MacEditorModel: ObservableObject {
                             analysis: analysis, masks: masks.masks, masksFinding: masks.isFinding && settings.needsMasks,
                             masksPending: masks.isFinding, hasPeople: photoHasPeople, faces: portraitFaces, readOnly: readOnly, previewLongEdge: previewLongEdge,
                             shown: shown?.image,
-                            proposal: proposalOutcome(on: photo.key))
+                            proposal: proposalOutcome(on: photo.key), stocks: stockChoices)
     }
 
     init(session: LibrarySession) {
@@ -1776,6 +1778,13 @@ final class MacEditorModel: ObservableObject {
         return !customLooks.contains(ref)
     }
 
+    /// Every stock this Mac can choose, as the Stock tab lists them: the film stocks, refined
+    /// stocks, then imported looks.
+    var stockChoices: [StockChoice] {
+        StockLibrary.all.map { StockChoice.stock($0.id) } + refinedStocks.map { StockChoice.refined($0.version) }
+            + customLooks.map { StockChoice.custom($0) }
+    }
+
     private var thumbnailsFor: EditSettings?
     private var thumbnailTask: Task<Void, Never>?
 
@@ -1787,8 +1796,7 @@ final class MacEditorModel: ObservableObject {
         (shared.stock, shared.look) = (StockLibrary.standardID, nil)
         let key = shared
         guard key != thumbnailsFor else { return }
-        let choices = StockLibrary.all.map { StockChoice.stock($0.id) } + refinedStocks.map { StockChoice.refined($0.version) }
-            + customLooks.map { StockChoice.custom($0) }
+        let choices = stockChoices
         let settle = stockThumbnails.isEmpty ? nil : Duration.milliseconds(300)
         thumbnailTask?.cancel()
         thumbnailTask = Task { [weak self] in
@@ -2726,6 +2734,10 @@ final class MacEditorModel: ObservableObject {
         if showsProposal, let proposal { s = proposal.plan.apply(to: s, excluding: proposalExcluded).settings }
         return s
     }
+
+    /// The strip's faces where the picture shows them now: on Claude's proposal (which may crop
+    /// or straighten it) while it's shown. Their crops on the proposal's cards.
+    var shownFaces: [PortraitFace] { portraitFaces(on: shownSettings) }
 
     private func renderJob() -> RenderLoop<(PhotoEngine.RenderResult?, PhotoEngine.RenderRequest, Int)>.Job? {
         guard let engine else { return nil }

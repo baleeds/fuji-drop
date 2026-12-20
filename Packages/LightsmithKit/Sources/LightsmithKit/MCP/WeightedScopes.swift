@@ -75,7 +75,7 @@ public struct ScopeTarget: Hashable, Sendable {
             }
             let face = try ClaudePeople.face(n, in: faces, masksFinding: masksFinding)
             try found(region, otherwise: noOne)
-            guard masks?.split != nil else {
+            guard masks?.peopleSplit != nil else {
                 throw MCPToolError(masksFinding
                     ? "The photo's people are still being told apart. Try again in a moment."
                     : "Person \(n) can't be measured on their own on this photo: use person \"all\".")
@@ -154,6 +154,16 @@ public enum WeightedScopes {
         return Measurement(histogram: Scopes.Histogram(red: red, green: green, blue: blue, luma: luma),
                            coverage: total / (255 * Double(width * height)),
                            meanLinearY: sumY / n, meanCb: sumCb / n, meanCr: sumCr / n, meanChroma: sumChroma / n)
+    }
+
+    /// How much of the picture `weight` covers (its mean alpha, 0…1), measured at `longEdge`.
+    public static func coverage(_ weight: CGImage, longEdge: Int = 128) -> Double? {
+        let scale = min(1, Double(longEdge) / Double(max(weight.width, weight.height)))
+        let width = max(1, Int((Double(weight.width) * scale).rounded()))
+        let height = max(1, Int((Double(weight.height) * scale).rounded()))
+        guard let pixels = rgba(weight, width: width, height: height) else { return nil }
+        let total = stride(from: 3, to: pixels.count, by: 4).reduce(0) { $0 + Int(pixels[$1]) }
+        return Double(total) / (255 * Double(width * height))
     }
 
     /// Hue in degrees counter-clockwise from +Cb, as the vectorscope draws it (0…360).
