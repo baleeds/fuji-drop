@@ -1,0 +1,97 @@
+:root {
+  --bg: #fbfaf8;
+  --fg: #1d1d1f;
+  --muted: #6e6e73;
+  --line: #e5e3df;
+  --accent: #c8642a;
+  --card: #ffffff;
+  color-scheme: light dark;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #111112;
+    --fg: #f2f2f2;
+    --muted: #a1a1a6;
+    --line: #2a2a2c;
+    --accent: #f08a4b;
+    --card: #1a1a1c;
+  }
+}
+* { box-sizing: border-box; }
+body {
+  margin: 0;
+  font: 17px/1.55 -apple-system, BlinkMacSystemFont, "SF Pro Text", "Helvetica Neue", Arial, sans-serif;
+  background: var(--bg);
+  color: var(--fg);
+  -webkit-font-smoothing: antialiased;
+}
+a { color: var(--accent); }
+.wrap { max-width: 980px; margin: 0 auto; padding: 0 24px; }
+.narrow { max-width: 720px; }
+
+header.site {
+  display: flex; align-items: center; justify-content: space-between;
+  padding: 18px 0;
+}
+header.site .brand { display: flex; align-items: center; gap: 10px; font-weight: 600; color: var(--fg); text-decoration: none; }
+header.site .brand img { width: 32px; height: 32px; border-radius: 8px; }
+header.site nav a { color: var(--muted); text-decoration: none; margin-left: 20px; font-size: 15px; }
+header.site nav a:hover { color: var(--fg); }
+
+.hero { text-align: center; padding: 56px 0 40px; }
+.hero img.icon { width: 112px; height: 112px; border-radius: 26px; box-shadow: 0 8px 30px rgba(0,0,0,.15); }
+.hero h1 { font-size: clamp(36px, 6vw, 60px); line-height: 1.05; letter-spacing: -0.02em; margin: 28px 0 16px; }
+.hero p.lede { font-size: 21px; color: var(--muted); max-width: 640px; margin: 0 auto; }
+.badge {
+  display: inline-block; margin-top: 28px; padding: 12px 22px; border-radius: 999px;
+  background: var(--fg); color: var(--bg); text-decoration: none; font-weight: 600; font-size: 15px;
+}
+
+section { padding: 48px 0; border-top: 1px solid var(--line); }
+section h2 { font-size: 32px; letter-spacing: -0.01em; margin: 0 0 12px; }
+section p.sub { color: var(--muted); margin: 0 0 28px; max-width: 680px; }
+
+.problem { display: grid; grid-template-columns: 1fr 1fr; gap: 20px; }
+.problem div { background: var(--card); border: 1px solid var(--line); border-radius: 16px; padding: 22px; }
+.problem h3 { margin: 0 0 6px; font-size: 18px; }
+.problem p { margin: 0; color: var(--muted); }
+
+/* Before / after slider */
+.compare { position: relative; overflow: hidden; border-radius: 14px; margin: 0 0 10px; user-select: none; background: #000; }
+.compare img { display: block; width: 100%; height: auto; }
+.compare .after { position: absolute; inset: 0; clip-path: inset(0 0 0 50%); }
+.compare .after img { width: 100%; height: 100%; object-fit: cover; }
+.compare .bar { position: absolute; top: 0; bottom: 0; left: 50%; width: 2px; background: #fff; box-shadow: 0 0 8px rgba(0,0,0,.4); pointer-events: none; }
+.compare .bar::after {
+  content: "‹ ›"; position: absolute; top: 50%; left: 50%; transform: translate(-50%, -50%);
+  width: 38px; height: 38px; border-radius: 50%; background: #fff; color: #333;
+  display: grid; place-items: center; font-size: 16px; font-weight: 700;
+}
+.compare input[type=range] {
+  position: absolute; inset: 0; width: 100%; height: 100%; margin: 0; opacity: 0; cursor: ew-resize;
+}
+.compare .tag {
+  position: absolute; top: 12px; padding: 4px 10px; border-radius: 999px; font-size: 13px;
+  background: rgba(0,0,0,.55); color: #fff; pointer-events: none;
+}
+.compare .tag.l { left: 12px; }
+.compare .tag.r { right: 12px; }
+.caption { color: var(--muted); font-size: 14px; margin: 0 0 32px; }
+
+.features { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 20px; }
+.features div { background: var(--card); border: 1px solid var(--line); border-radius: 16px; padding: 22px; }
+.features h3 { margin: 0 0 6px; font-size: 18px; }
+.features p { margin: 0; color: var(--muted); font-size: 15px; }
+
+.doc h1 { font-size: 40px; letter-spacing: -0.02em; margin: 40px 0 4px; }
+.doc .updated { color: var(--muted); margin: 0 0 32px; }
+.doc h2 { font-size: 22px; margin: 36px 0 8px; }
+.doc li { margin-bottom: 6px; }
+
+footer.site { border-top: 1px solid var(--line); padding: 28px 0 48px; color: var(--muted); font-size: 14px; }
+footer.site a { color: var(--muted); margin-right: 18px; }
+
+@media (max-width: 640px) {
+  .problem { grid-template-columns: 1fr; }
+  header.site nav a { margin-left: 14px; }
+}
