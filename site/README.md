@@ -11,9 +11,10 @@ Static pages for the App Store listing:
 Plain HTML and CSS, no build step. Preview with `python3 -m http.server -d site` and open
 http://localhost:8000.
 
-Cloudflare Pages deploys this folder to https://getlightsmith.app on every push to `main` that
-touches `site/` (Git integration: output directory `site`, no build command, build watch path
-`site/*`).
+Cloudflare Workers Builds deploys this folder to https://getlightsmith.app on every push to
+`main` that touches `site/` (`wrangler.jsonc` at the repo root serves `site/` as static assets;
+deploy command `npx wrangler deploy`, build watch paths `site/*` and `wrangler.jsonc`).
+`.assetsignore` keeps this README off the site.
 
 Before/after images: `LIGHTSMITH_SAMPLES=1 LIGHTSMITH_ONLY=DSCF2063,DSCF0176 tools/kit-tests.sh
 WebsiteSheetTests` renders the camera JPEG, Auto and the owner's edit at 1600 px into

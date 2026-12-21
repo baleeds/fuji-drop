@@ -1,0 +1,6 @@
+// Cloudflare Workers Builds: serves site/ as a static site at getlightsmith.app (see site/README.md).
+{
+  "name": "lightsmith",
+  "compatibility_date": "2026-12-01",
+  "assets": { "directory": "./site" }
+}
