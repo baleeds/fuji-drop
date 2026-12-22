@@ -810,7 +810,7 @@ private struct StockControls: View {
                 card(stock.displayName, choice: .refined(stock.version), selected: onStock(choice, stock.id))
                     .contextMenu {
                         Button("Edit in Refinery") { model.editInRefinery(stock.id) }.disabled(stock.isReadOnly)
-                        Button("Rename…") { model.renameStock(stock) }.disabled(stock.isReadOnly)
+                        Button("Rename…") { model.renamingStock = stock }.disabled(stock.isReadOnly)
                         Divider()
                         Button("Delete…", role: .destructive) { model.deleteStock(stock) }
                     }
@@ -839,6 +839,9 @@ private struct StockControls: View {
                 }
             }
             .buttonStyle(.plain)
+        }
+        .renameAlert({ "Rename \($0.displayName)" }, item: $model.renamingStock, name: \.name) { stock, name in
+            model.renameStock(stock, to: name)
         }
         Note(caption(choice))
         if let update = model.lastStockUpdate {
@@ -1361,9 +1364,7 @@ private struct PanelListRow<Title: View>: View {
 /// for People, Face.
 private struct MaskControls: View {
     @ObservedObject var model: MacEditorModel
-    @State private var renaming: UUID?
-    @State private var newName = ""
-    @FocusState private var nameFocused: Bool
+    @State private var renaming: MaskItem?
 
     var body: some View {
         let items = model.settings.listedMaskItems
@@ -1398,6 +1399,8 @@ private struct MaskControls: View {
             PanelList(items: items, selection: Binding(get: { selected?.id }, set: { id in if let id { model.selectedMask = id } }),
                       row: row)
                 .disabled(model.readOnly)
+                .renameAlert({ _ in "Rename Mask" }, item: $renaming, name: { $0.main.name ?? "" },
+                             message: MaskItem.renameNote) { item, name in model.renameMask(item, to: name) }
         }
         if let note = note(selected) {
             Text(note).font(.caption).foregroundStyle(.secondary).lineLimit(2)
@@ -1414,35 +1417,18 @@ private struct MaskControls: View {
 
     private func row(_ item: MaskItem) -> some View {
         PanelListRow(systemImage: item.systemImage, share: coverage(item)) {
-            if renaming == item.id {
-                TextField(item.main.region.title, text: $newName)
-                    .textFieldStyle(.plain)
-                    .focused($nameFocused)
-                    .onSubmit { finishRenaming(item) }
-                    .onExitCommand { renaming = nil }
-            } else {
-                Text(item.title).lineLimit(1)
-                if model.isAdjusted(.mask(item.id)) {
-                    Circle().fill(Color.accentColor).frame(width: 5, height: 5)
-                }
+            Text(item.title).lineLimit(1)
+            if model.isAdjusted(.mask(item.id)) {
+                Circle().fill(Color.accentColor).frame(width: 5, height: 5)
             }
         }
         .contextMenu {
-            Button("Rename…") {
-                newName = item.main.name ?? ""
-                renaming = item.id
-                nameFocused = true
-            }
+            Button("Rename…") { renaming = item }
             Button(item.main.inverted ? "Don't Invert" : "Invert") { model.invertMask(item) }
             Button("Duplicate") { model.duplicateMask(item) }
             Divider()
             Button("Delete") { model.deleteMask(item) }
         }
-    }
-
-    private func finishRenaming(_ item: MaskItem) {
-        model.renameMask(item, to: newName)
-        renaming = nil
     }
 
     private func coverage(_ item: MaskItem) -> String {

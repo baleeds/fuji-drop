@@ -67,16 +67,20 @@ struct EditorToolbarButton: View {
     let kind: Kind
     @ObservedObject var editor: MacEditorModel
 
+    private static let undo = KeyboardShortcut("z", modifiers: .command)
+    private static let redo = KeyboardShortcut("z", modifiers: [.command, .shift])
+
     var body: some View {
         switch kind {
         case .undo:
-            Button("Undo", systemImage: "arrow.uturn.backward") { editor.undo() }
-                .keyboardShortcut("z", modifiers: .command)
+            // ⌘Z while a name is typed: the field's undo, not the edit's.
+            Button("Undo", systemImage: "arrow.uturn.backward") { if !TextKeys.handled(Self.undo) { editor.undo() } }
+                .keyboardShortcut(Self.undo)
                 .disabled(!editor.canUndo)
                 .help("Undo (⌘Z)")
         case .redo:
-            Button("Redo", systemImage: "arrow.uturn.forward") { editor.redo() }
-                .keyboardShortcut("z", modifiers: [.command, .shift])
+            Button("Redo", systemImage: "arrow.uturn.forward") { if !TextKeys.handled(Self.redo) { editor.redo() } }
+                .keyboardShortcut(Self.redo)
                 .disabled(!editor.canRedo)
                 .help("Redo (⇧⌘Z)")
         case .frame(let tool):

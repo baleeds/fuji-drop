@@ -37,10 +37,14 @@ struct PhotoActionButton: View {
     let perform: () -> Void
 
     var body: some View {
-        Button(role: action.isDestructive ? .destructive : nil, action: perform) {
+        let shortcut = action.shortcut.map(KeyboardShortcut.init)
+        Button(role: action.isDestructive ? .destructive : nil) {
+            // ⌘C, ⌘V, ⌘⌫ while a name is typed: the field's, not the photos'.
+            if !TextKeys.handled(shortcut) { perform() }
+        } label: {
             Label(action.title(state), systemImage: action.symbol(state))
         }
-        .keyboardShortcut(action.shortcut.map(KeyboardShortcut.init))
+        .keyboardShortcut(shortcut)
         .disabled(!action.isEnabled(state))
         .help(action.hint(state).map { Text(verbatim: $0) } ?? Text(verbatim: ""))
     }

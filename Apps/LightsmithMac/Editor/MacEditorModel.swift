@@ -805,8 +805,12 @@ final class MacEditorModel: ObservableObject {
         scheduleThumbnails()
     }
 
-    func renameStock(_ stock: RefinedStock) {
-        guard let name = Self.askName("Rename \(stock.displayName)", initial: stock.name), let library = session.library else { return }
+    /// Rename…'s alert is up for it (`renameAlert`, under the stock grid).
+    @Published var renamingStock: RefinedStock?
+
+    func renameStock(_ stock: RefinedStock, to name: String) {
+        let name = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !name.isEmpty, name != stock.name, let library = session.library else { return }
         Task {
             do { try await library.renameRefinedStock(stock.id, to: name) } catch {
                 say("Couldn't rename: \(error.localizedDescription)", error: true)
@@ -829,20 +833,6 @@ final class MacEditorModel: ObservableObject {
             }
             await refreshRefinedStocks()
         }
-    }
-
-    private static func askName(_ title: String, initial: String) -> String? {
-        let alert = NSAlert()
-        alert.messageText = title
-        let field = NSTextField(string: initial)
-        field.frame = NSRect(x: 0, y: 0, width: 240, height: 24)
-        alert.accessoryView = field
-        alert.addButton(withTitle: "Rename")
-        alert.addButton(withTitle: "Cancel")
-        alert.window.initialFirstResponder = field
-        guard alert.runModal() == .alertFirstButtonReturn else { return nil }
-        let name = field.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
-        return name.isEmpty ? nil : name
     }
 
     /// The Refinery page's Reset: its values back to none.

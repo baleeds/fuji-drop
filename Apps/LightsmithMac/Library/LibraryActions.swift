@@ -305,14 +305,6 @@ extension View {
     }
 }
 
-extension NSApplication {
-    /// A text field (the Refinery's stock name, a mask's name…) is being typed in: the keys are
-    /// its own, not the Library's or the editor's shortcuts. SwiftUI hands a key to an
-    /// ancestor's `onKeyPress` even while a text field inside it has focus, so each handler
-    /// over one asks this first.
-    var isTyping: Bool { keyWindow?.firstResponder is NSText }
-}
-
 private struct LibraryKeys: ViewModifier {
     let actions: LibraryActions
 
@@ -389,7 +381,6 @@ extension View {
 
 private struct LibraryActionsHost: ViewModifier {
     @ObservedObject var actions: LibraryActions
-    @State private var newName = ""
 
     func body(content: Content) -> some View {
         let model = actions.model
@@ -399,13 +390,9 @@ private struct LibraryActionsHost: ViewModifier {
             .sheet(item: Binding(get: { actions.exporting.map(ExportRequest.init) }, set: { if $0 == nil { actions.exporting = nil } })) { request in
                 ExportSheet(targets: request.targets, queue: actions.exports, model: model)
             }
-            .alert("Rename Variant", isPresented: Binding(get: { actions.renaming != nil }, set: { if !$0 { actions.renaming = nil } }),
-                   presenting: actions.renaming) { rename in
-                TextField("Name", text: $newName)
-                Button("Rename") { model.renameVariant(rename.ref.id, of: rename.ref.key, to: newName) }
-                Button("Cancel", role: .cancel) {}
+            .renameAlert({ _ in "Rename Variant" }, item: $actions.renaming, name: \.name) { rename, name in
+                model.renameVariant(rename.ref.id, of: rename.ref.key, to: name)
             }
-            .onChange(of: actions.renaming?.id) { newName = actions.renaming?.name ?? "" }
             .confirmationDialog(deleteTitle, isPresented: Binding(get: { actions.confirmDelete != nil }, set: { if !$0 { actions.confirmDelete = nil } }),
                                 presenting: actions.confirmDelete) { request in
                 Button("Delete", role: .destructive) { actions.confirmed(request) }

@@ -251,7 +251,6 @@ private struct PhoneActionsHost: ViewModifier {
     @ObservedObject var presets: PresetsModel
     let inEditor: Bool
     /// The Rename alert's field.
-    @State private var newName = ""
     private var active: Bool { inEditor || actions.editing == nil }
 
     func body(content: Content) -> some View {
@@ -277,12 +276,9 @@ private struct PhoneActionsHost: ViewModifier {
                     LibraryPhotoInfoSheet(libraryPhoto: info.libraryPhoto, variant: info.variant).presentationDetents([.medium, .large])
                 }
             }
-            .alert("Rename Variant", isPresented: flag(actions.renaming != nil) { actions.renaming = nil }, presenting: actions.renaming) { v in
-                TextField("Name", text: $newName)
-                Button("Cancel", role: .cancel) {}
-                Button("Rename") { actions.rename(v, to: newName) }
+            .renameAlert({ _ in "Rename Variant" }, item: $actions.renaming, name: \.name) { v, name in
+                actions.rename(v, to: name)
             }
-            .onChange(of: actions.renaming?.id) { newName = actions.renaming?.name ?? "" }
             .confirmationDialog(deleteTitle, isPresented: flag(actions.confirmDelete != nil) { actions.confirmDelete = nil },
                                 titleVisibility: .hidden, presenting: actions.confirmDelete) { request in
                 Button(deleteButton(request), role: .destructive) { actions.confirmed(request) }

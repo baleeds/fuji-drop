@@ -1830,7 +1830,6 @@ private struct EffectsControls: View {
 private struct MaskControls: View {
     @ObservedObject var model: EditorModel
     @State private var renaming: MaskItem?
-    @State private var newName = ""
 
     var body: some View {
         let items = model.settings.listedMaskItems
@@ -1856,13 +1855,8 @@ private struct MaskControls: View {
             .chipStyle(selected: false)
             .disabled(model.readOnly)
         }
-        .alert("Rename Mask", isPresented: Binding(get: { renaming != nil }, set: { if !$0 { renaming = nil } })) {
-            TextField("Name", text: $newName)
-            Button("Rename") { if let item = renaming { model.renameMask(item, to: newName) } }
-            Button("Cancel", role: .cancel) {}
-        } message: {
-            Text("Leave it empty for the mask's own name.")
-        }
+        .renameAlert({ _ in "Rename Mask" }, item: $renaming, name: { $0.main.name ?? "" },
+                     message: MaskItem.renameNote) { item, name in model.renameMask(item, to: name) }
         // Said only when there's no mask to show, or something's wrong with it; the spinner
         // while masks are found or regenerated.
         let note = note(selected), working = model.masks.isFinding || model.regeneratingMasks || model.measuringRemovalMasks
@@ -1927,10 +1921,7 @@ private struct MaskControls: View {
 
     /// The selected mask's actions, from its chip.
     @ViewBuilder private func actions(_ item: MaskItem) -> some View {
-        Button("Rename…", systemImage: "pencil") {
-            newName = item.main.name ?? ""
-            renaming = item
-        }
+        Button("Rename…", systemImage: "pencil") { renaming = item }
         Button(item.main.inverted ? "Don't Invert" : "Invert", systemImage: "circle.lefthalf.filled") { model.invertMask(item) }
         Button("Duplicate", systemImage: "plus.square.on.square") { model.duplicateMask(item) }
         // Regenerate is on its found parts (`SelectionStrip`).
