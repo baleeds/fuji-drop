@@ -796,6 +796,7 @@ struct Note: View {
 /// Intensity, then the stock's effects.
 private struct StockControls: View {
     @ObservedObject var model: MacEditorModel
+    @State private var renaming: RefinedStock?
 
     private let columns = [GridItem(.adaptive(minimum: 78), spacing: 8)]
 
@@ -810,7 +811,7 @@ private struct StockControls: View {
                 card(stock.displayName, choice: .refined(stock.version), selected: onStock(choice, stock.id))
                     .contextMenu {
                         Button("Edit in Refinery") { model.editInRefinery(stock.id) }.disabled(stock.isReadOnly)
-                        Button("Rename…") { model.renamingStock = stock }.disabled(stock.isReadOnly)
+                        Button("Rename…") { renaming = stock }.disabled(stock.isReadOnly)
                         Divider()
                         Button("Delete…", role: .destructive) { model.deleteStock(stock) }
                     }
@@ -840,9 +841,7 @@ private struct StockControls: View {
             }
             .buttonStyle(.plain)
         }
-        .renameAlert({ "Rename \($0.displayName)" }, item: $model.renamingStock, name: \.name) { stock, name in
-            model.renameStock(stock, to: name)
-        }
+        .renameAlert("Rename Stock", item: $renaming, name: \.name) { model.renameStock($0, to: $1) }
         Note(caption(choice))
         if let update = model.lastStockUpdate {
             Button("Undo Update to the New \(update.name)") { model.undoStockUpdate() }
@@ -1399,8 +1398,7 @@ private struct MaskControls: View {
             PanelList(items: items, selection: Binding(get: { selected?.id }, set: { id in if let id { model.selectedMask = id } }),
                       row: row)
                 .disabled(model.readOnly)
-                .renameAlert({ _ in "Rename Mask" }, item: $renaming, name: { $0.main.name ?? "" },
-                             message: MaskItem.renameNote) { item, name in model.renameMask(item, to: name) }
+                .renameMaskAlert($renaming) { model.renameMask($0, to: $1) }
         }
         if let note = note(selected) {
             Text(note).font(.caption).foregroundStyle(.secondary).lineLimit(2)

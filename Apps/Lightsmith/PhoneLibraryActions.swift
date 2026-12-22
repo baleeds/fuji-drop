@@ -250,7 +250,6 @@ private struct PhoneActionsHost: ViewModifier {
     @ObservedObject var paste: PasteModel
     @ObservedObject var presets: PresetsModel
     let inEditor: Bool
-    /// The Rename alert's field.
     private var active: Bool { inEditor || actions.editing == nil }
 
     func body(content: Content) -> some View {
@@ -276,7 +275,7 @@ private struct PhoneActionsHost: ViewModifier {
                     LibraryPhotoInfoSheet(libraryPhoto: info.libraryPhoto, variant: info.variant).presentationDetents([.medium, .large])
                 }
             }
-            .renameAlert({ _ in "Rename Variant" }, item: $actions.renaming, name: \.name) { v, name in
+            .renameAlert("Rename Variant", item: shown(\.renaming), name: \.name) { v, name in
                 actions.rename(v, to: name)
             }
             .confirmationDialog(deleteTitle, isPresented: flag(actions.confirmDelete != nil) { actions.confirmDelete = nil },

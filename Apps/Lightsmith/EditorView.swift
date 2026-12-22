@@ -1855,8 +1855,7 @@ private struct MaskControls: View {
             .chipStyle(selected: false)
             .disabled(model.readOnly)
         }
-        .renameAlert({ _ in "Rename Mask" }, item: $renaming, name: { $0.main.name ?? "" },
-                     message: MaskItem.renameNote) { item, name in model.renameMask(item, to: name) }
+        .renameMaskAlert($renaming) { model.renameMask($0, to: $1) }
         // Said only when there's no mask to show, or something's wrong with it; the spinner
         // while masks are found or regenerated.
         let note = note(selected), working = model.masks.isFinding || model.regeneratingMasks || model.measuringRemovalMasks

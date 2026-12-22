@@ -11,15 +11,21 @@ extension View {
     /// the iPhone): `title` over a Name field that starts on `name`, Rename and Cancel. Up while
     /// `item` is set; Rename hands the field's text to `rename` as typed (each caller decides
     /// what an empty name means).
-    func renameAlert<Item: Identifiable>(_ title: @escaping (Item) -> String, item: Binding<Item?>,
-                                         name: @escaping (Item) -> String, message: String? = nil,
+    func renameAlert<Item: Identifiable>(_ title: String, item: Binding<Item?>, name: @escaping (Item) -> String,
+                                         message: String? = nil,
                                          rename: @escaping (Item, String) -> Void) -> some View {
         modifier(RenameAlert(title: title, item: item, name: name, message: message, rename: rename))
+    }
+
+    /// Rename Mask: an empty name puts back the mask's own.
+    func renameMaskAlert(_ item: Binding<MaskItem?>, rename: @escaping (MaskItem, String) -> Void) -> some View {
+        renameAlert("Rename Mask", item: item, name: { $0.main.name ?? "" },
+                    message: "Leave it empty for the mask's own name.", rename: rename)
     }
 }
 
 private struct RenameAlert<Item: Identifiable>: ViewModifier {
-    let title: (Item) -> String
+    let title: String
     @Binding var item: Item?
     let name: (Item) -> String
     let message: String?
@@ -28,7 +34,7 @@ private struct RenameAlert<Item: Identifiable>: ViewModifier {
 
     func body(content: Content) -> some View {
         content
-            .alert(item.map(title) ?? "", isPresented: Binding(get: { item != nil }, set: { if !$0 { item = nil } }),
+            .alert(title, isPresented: Binding(get: { item != nil }, set: { if !$0 { item = nil } }),
                    presenting: item) { item in
                 TextField("Name", text: $text)
                 Button("Rename") { rename(item, text) }
@@ -40,18 +46,31 @@ private struct RenameAlert<Item: Identifiable>: ViewModifier {
     }
 }
 
-extension MaskItem {
-    /// Under Rename Mask's field.
-    static let renameNote = "Leave it empty for the mask's own name."
-}
-
 #if os(macOS)
 extension NSApplication {
     /// A text field (the Refinery's stock name, Settings' fields…) is being typed in: its keys
-    /// are its own, not the Library's or the editor's. SwiftUI hands a key to an ancestor's
-    /// `onKeyPress` even while a text field inside it has focus, so each handler over one asks
-    /// this first.
+    /// are its own, not the Library's or the editor's.
     var isTyping: Bool { keyWindow?.firstResponder is NSText }
+}
+
+extension View {
+    // `onKeyPress` for a view with text fields inside: SwiftUI hands a key to an ancestor's
+    // handler even while a field inside it has focus, so these leave every key to the field
+    // while it's typed in. Use them for every key handler over the Library and the editor.
+
+    func onKeyPressUnlessTyping(_ key: KeyEquivalent, action: @escaping () -> KeyPress.Result) -> some View {
+        onKeyPress(key) { NSApp.isTyping ? .ignored : action() }
+    }
+
+    func onKeyPressUnlessTyping(_ key: KeyEquivalent, phases: KeyPress.Phases,
+                                action: @escaping (KeyPress) -> KeyPress.Result) -> some View {
+        onKeyPress(key, phases: phases) { NSApp.isTyping ? .ignored : action($0) }
+    }
+
+    func onKeyPressUnlessTyping(characters: CharacterSet, phases: KeyPress.Phases,
+                                action: @escaping (KeyPress) -> KeyPress.Result) -> some View {
+        onKeyPress(characters: characters, phases: phases) { NSApp.isTyping ? .ignored : action($0) }
+    }
 }
 #endif
 

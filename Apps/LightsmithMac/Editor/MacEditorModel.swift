@@ -805,9 +805,6 @@ final class MacEditorModel: ObservableObject {
         scheduleThumbnails()
     }
 
-    /// Rename…'s alert is up for it (`renameAlert`, under the stock grid).
-    @Published var renamingStock: RefinedStock?
-
     func renameStock(_ stock: RefinedStock, to name: String) {
         let name = name.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !name.isEmpty, name != stock.name, let library = session.library else { return }
