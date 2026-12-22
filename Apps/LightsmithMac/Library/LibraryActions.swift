@@ -299,10 +299,18 @@ extension View {
     /// The keys the grid and the gallery share (the editor too, where its own don't take them):
     /// ← → page, ↵ the gallery, Esc the grid (or out of the editor), E Edit or Done, ⌘A select
     /// all, ⌘C copy, ⌘V and ⇧⌘V paste, ⌘Z undo the last paste (not in the editor: it has its
-    /// own), ⌘⌫ delete. ⌘E is Export…'s own. A text field takes its own keys first.
+    /// own), ⌘⌫ delete. ⌘E is Export…'s own. None while a text field is typed in (`isTyping`).
     func libraryKeys(_ actions: LibraryActions) -> some View {
         modifier(LibraryKeys(actions: actions))
     }
+}
+
+extension NSApplication {
+    /// A text field (the Refinery's stock name, a mask's name…) is being typed in: the keys are
+    /// its own, not the Library's or the editor's shortcuts. SwiftUI hands a key to an
+    /// ancestor's `onKeyPress` even while a text field inside it has focus, so each handler
+    /// over one asks this first.
+    var isTyping: Bool { keyWindow?.firstResponder is NSText }
 }
 
 private struct LibraryKeys: ViewModifier {
@@ -312,14 +320,24 @@ private struct LibraryKeys: ViewModifier {
         let model = actions.model
         content
             // Not while the editor's Crop or Remove is on (nor E, below): Done or Cancel first.
-            .onKeyPress(.leftArrow) { if !actions.editor.coversTabs { model.page(-1) }; return .handled }
-            .onKeyPress(.rightArrow) { if !actions.editor.coversTabs { model.page(1) }; return .handled }
+            .onKeyPress(.leftArrow) {
+                guard !NSApp.isTyping else { return .ignored }
+                if !actions.editor.coversTabs { model.page(-1) }
+                return .handled
+            }
+            .onKeyPress(.rightArrow) {
+                guard !NSApp.isTyping else { return .ignored }
+                if !actions.editor.coversTabs { model.page(1) }
+                return .handled
+            }
             .onKeyPress(.return) {
+                guard !NSApp.isTyping else { return .ignored }
                 guard model.layout == .grid, !model.selection.isEmpty || model.current != nil else { return .ignored }
                 model.showGallery()
                 return .handled
             }
             .onKeyPress(.escape) {
+                guard !NSApp.isTyping else { return .ignored }
                 if model.editing {
                     if !actions.editor.cancelMode() { model.editing = false }
                 } else if model.layout == .gallery {
@@ -330,13 +348,13 @@ private struct LibraryKeys: ViewModifier {
                 return .handled
             }
             .onKeyPress(.delete, phases: .down) { press in
-                guard press.modifiers == .command else { return .ignored }
+                guard press.modifiers == .command, !NSApp.isTyping else { return .ignored }
                 actions.delete(model.actionKeys())
                 return .handled
             }
             .onKeyPress(characters: .init(charactersIn: "eEaAcCvVzZ"), phases: .down) { press in
                 let command = press.modifiers.contains(.command), shift = press.modifiers.contains(.shift)
-                guard press.modifiers.isDisjoint(with: [.control, .option]) else { return .ignored }
+                guard press.modifiers.isDisjoint(with: [.control, .option]), !NSApp.isTyping else { return .ignored }
                 let keys = model.actionKeys()
                 switch (press.characters.lowercased(), command) {
                 case ("e", false):

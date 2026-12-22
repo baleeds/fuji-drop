@@ -88,9 +88,9 @@ struct LibraryPhotoViewer: View {
         .onChange(of: model.scope) { focused = true }
         // The editor's own keys first; then the grid's and the gallery's (`libraryKeys`).
         // ↵: the open mode's Done (Claude's proposal's Apply, Crop's Done…).
-        .onKeyPress(.return) { editing && editor.confirmMode() ? .handled : .ignored }
+        .onKeyPress(.return) { editing && !NSApp.isTyping && editor.confirmMode() ? .handled : .ignored }
         .onKeyPress(characters: .init(charactersIn: "\\aAcCrRyY"), phases: .down) { press in
-            guard editing, press.modifiers.isDisjoint(with: [.command, .control, .option]) else { return .ignored }
+            guard editing, !NSApp.isTyping, press.modifiers.isDisjoint(with: [.command, .control, .option]) else { return .ignored }
             switch press.characters.lowercased() {
             case "\\": if editor.phase == .ready { editor.showingOriginal.toggle() }
             case "c": editor.startTool(.crop)
@@ -105,7 +105,7 @@ struct LibraryPhotoViewer: View {
         // Hold Space: the photo without this edit, until it's let go; with Claude's proposal open,
         // the edit as it is without the proposal.
         .onKeyPress(.space, phases: .all) { press in
-            guard editing, press.modifiers.isDisjoint(with: [.command, .control, .option]) else { return .ignored }
+            guard editing, !NSApp.isTyping, press.modifiers.isDisjoint(with: [.command, .control, .option]) else { return .ignored }
             let shown = editor.proposal != nil ? \MacEditorModel.showingCurrent : \MacEditorModel.showingOriginal
             switch press.phase {
             case .down where beforeUnderSpace == nil && editor.phase == .ready:
@@ -120,7 +120,7 @@ struct LibraryPhotoViewer: View {
             return .handled
         }
         .onKeyPress(characters: .init(charactersIn: "[]{}"), phases: [.down, .repeat]) { press in
-            guard editing, press.modifiers.isDisjoint(with: [.command, .control, .option]) else { return .ignored }
+            guard editing, !NSApp.isTyping, press.modifiers.isDisjoint(with: [.command, .control, .option]) else { return .ignored }
             let c = press.characters
             return editor.stepBrush(larger: c == "]" || c == "}", feather: c == "{" || c == "}") ? .handled : .ignored
         }
