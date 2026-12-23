@@ -193,6 +193,7 @@ final class MacEditorModel: ObservableObject {
             if tool == .stock { scheduleThumbnails(); Task { await refreshRefinedStocks() } }
             if tool != .masks { selectionOpen = false; showMask = false }
             if tool != .detail { showBlurMap = false }
+            if tool != .light { toneMap = nil }
             if tool != .portrait { showPortrait = false }
             if tool != .detail, tool != .masks { showSharpening = false }
             if tool != .light { pickingNeutral = false }
@@ -1134,6 +1135,16 @@ final class MacEditorModel: ObservableObject {
             overlayChanged()
         }
     }
+    /// The Light tool's Tones eye: Show Tone Map, what Shadows and Highlights do drawn over the
+    /// picture (`ToneMapView`), following the sliders. Nil: hidden.
+    @Published var toneMap: ToneMapView? {
+        didSet {
+            guard toneMap != oldValue else { return }
+            // The Subject and people, where deepening holds back.
+            if toneMap != nil { findMasks() }
+            overlayChanged()
+        }
+    }
     /// The Selection strip under the list of masks is open (docs/MASKS-PLAN.md, Masks panel):
     /// its parts and their edges show, and the mask with them. Brush painting and selecting an
     /// object happen only while it's open; closing it ends selecting.
@@ -1646,6 +1657,68 @@ final class MacEditorModel: ObservableObject {
 
     // MARK: Auto
 
+    // MARK: Mark Auto Miss
+
+    /// The sheet's request while it's up (the ⋯ menu, `AutoMissSheet`).
+    @Published var autoMissRequest: AutoMissRequest?
+
+    /// Auto ran on this edit and something moved since.
+    var canMarkAutoMiss: Bool {
+        phase == .ready && !readOnly && conflict == nil && photo != nil && autoBaseline.map { $0 != settings } == true
+    }
+
+    /// Opens the sheet on the edit as it is now.
+    func askAutoMiss() {
+        guard canMarkAutoMiss, let auto = autoBaseline, let photo, let library = session.library else { return }
+        let fixed = settings, source = source
+        Task {
+            if let request = await AutoMissRequest.make(photo, auto: auto, fixed: fixed, source: source, library: library) {
+                autoMissRequest = request
+            } else {
+                say("Nothing has changed since Auto")
+            }
+        }
+    }
+
+    /// Writes the sheet's answer (nil `counted`: removes the mark).
+    func writeAutoMiss(_ request: AutoMissRequest, counted: [String]?, note: String) {
+        guard let library = session.library else { return }
+        Task {
+            do {
+                say(try await request.write(counted: counted, note: note, library: library))
+            } catch {
+                say("Couldn't mark it: \(error.localizedDescription)", error: true)
+            }
+        }
+    }
+
+    /// File › Export Auto Misses…: every marked edit in the library, and their originals (from Drive if need be)
+    /// to a folder the owner picks (`AutoMissExport`), for Auto's report.
+    static func exportAutoMisses(session: LibrarySession) {
+        guard let library = session.library else { return }
+        let panel = NSOpenPanel()
+        (panel.canChooseDirectories, panel.canChooseFiles, panel.canCreateDirectories) = (true, false, true)
+        panel.prompt = "Export"
+        panel.message = "Choose a folder for the marked Auto misses and their originals"
+        guard panel.runModal() == .OK, let folder = panel.url else { return }
+        Task {
+            let alert = NSAlert()
+            do {
+                // Originals in Google Drive come down, over cellular only as its setting allows.
+                let done = try await AutoMissExport.write(library, original: { try? await session.originalFile(for: $0, asked: false) },
+                                                          to: folder)
+                alert.messageText = done.misses == 1 ? "1 Auto miss exported" : "\(done.misses) Auto misses exported"
+                if done.withoutOriginal > 0 {
+                    alert.informativeText = "\(done.withoutOriginal) without its original: it couldn't be fetched to this Mac."
+                }
+            } catch {
+                alert.messageText = "Couldn't export the Auto misses"
+                alert.informativeText = error.localizedDescription
+            }
+            alert.runModal()
+        }
+    }
+
     /// Auto (`AutoAdjust`) from the edit as it is, or Undo Auto right after it (`canUndoAuto`:
     /// the edit is still what Auto made, its step undone). Its values become the edit and its
     /// baseline, one step; ⌘Z undoes it too, and redo puts it back.
@@ -1942,6 +2015,7 @@ final class MacEditorModel: ObservableObject {
             return marked.overlay
         }
         if tool == .detail { return showBlurMap ? .blurMap : nil }
+        if tool == .light { return !comparing && !showingOriginal ? toneMap.map { .toneMap($0) } : nil }
         if tool == .portrait { return showPortrait && !comparing && !showingOriginal ? .portrait(person: portraitPerson) : nil }
         // A stroke under way shows on its mask's tint, Show Mask on or not: the picture takes it
         // when the stroke ends.

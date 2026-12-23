@@ -449,25 +449,38 @@ public actor LightsmithLibrary {
         return "Edit \(n)"
     }
 
-    /// Changes a variant's recipe, Auto baseline or name (autosave). nil leaves each as it is;
-    /// `auto: .some(nil)` clears the baseline. Nothing is written if nothing changed.
+    /// Changes a variant's recipe, Auto baseline, Auto miss mark (`AutoMiss`) or name (autosave).
+    /// nil leaves each as it is; `auto: .some(nil)` clears the baseline, `autoMiss: .some(nil)`
+    /// the mark. Nothing is written if nothing changed.
     /// `flush` false: written here and queued for the store, but not waited for (call
     /// `flushOutbox` later), so a caller showing the change doesn't wait on the network.
     @discardableResult
     public func updateVariant(_ id: UUID, of key: String, name: String? = nil, settings: EditSettings? = nil,
-                              auto: EditSettings?? = nil, flush: Bool = true) async throws -> Variant {
+                              auto: EditSettings?? = nil, autoMiss: AutoMiss?? = nil, flush: Bool = true) async throws -> Variant {
         guard var variant = entries[key]?.variants[id], !variant.deleted else { throw LibraryError.unknownVariant(id) }
         guard !variant.isReadOnly else { throw LibraryError.readOnly }
         let newName = name ?? variant.name, newSettings = settings ?? variant.settings
-        let newAuto = auto ?? variant.auto
-        guard newName != variant.name || newSettings != variant.settings || newAuto != variant.auto else { return variant }
+        let newAuto = auto ?? variant.auto, newMiss = autoMiss ?? variant.autoMiss
+        guard newName != variant.name || newSettings != variant.settings || newAuto != variant.auto
+                || newMiss != variant.autoMiss else { return variant }
         variant.name = newName
         variant.settings = newSettings
         variant.auto = newAuto
+        variant.autoMiss = newMiss
         variant.modified = newStamp(replacing: variant.modified)
         try storeVariant(variant, key: key)
         if flush { await flushOutbox() }
         return variant
+    }
+
+    /// Every live variant marked an Auto miss, oldest mark first.
+    public func autoMisses() -> [(item: LibraryPhotoItem, variant: Variant, miss: AutoMiss)] {
+        entries.values.flatMap { entry in
+            entry.variants.values.compactMap { v in
+                v.deleted ? nil : v.autoMiss.map { (item: entry.item, variant: v, miss: $0) }
+            }
+        }
+        .sorted { ($0.miss.marked, $0.item.key) < ($1.miss.marked, $1.item.key) }
     }
 
     /// Deletes a variant, leaving a tombstone so a sync doesn't bring it back. The last live

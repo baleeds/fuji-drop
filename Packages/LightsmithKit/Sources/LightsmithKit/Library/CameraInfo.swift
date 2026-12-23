@@ -40,6 +40,21 @@ public struct CameraInfo: Codable, Hashable, Sendable {
 
     /// Reads a RAW, DNG or JPEG's metadata (and the make's maker note). Nil if the file
     /// can't be read or says nothing. Reads only the headers: fast, but blocking.
+    /// The lens's name: EXIF's, else the auxiliary dictionary's; trimmed, nil if empty. Also what
+    /// the lens corrections look up (`LensShading`, `LensDistortion`).
+    static func lens(exif: [CFString: Any], aux: [CFString: Any]) -> String? {
+        func string(_ d: [CFString: Any], _ k: CFString) -> String? {
+            (d[k] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines).nilIfEmpty
+        }
+        return string(exif, kCGImagePropertyExifLensModel) ?? string(aux, kCGImagePropertyExifAuxLensModel)
+    }
+
+    /// `lens(exif:aux:)` from an image's properties (`ImageLoading.properties`).
+    static func lens(in properties: [String: Any]) -> String? {
+        lens(exif: properties[kCGImagePropertyExifDictionary as String] as? [CFString: Any] ?? [:],
+             aux: properties[kCGImagePropertyExifAuxDictionary as String] as? [CFString: Any] ?? [:])
+    }
+
     public static func read(from url: URL) -> CameraInfo? {
         let p = ImageLoading.properties(at: url) as [CFString: Any]
         guard !p.isEmpty else { return nil }
@@ -54,7 +69,7 @@ public struct CameraInfo: Codable, Hashable, Sendable {
         var info = CameraInfo()
         info.make = string(tiff, kCGImagePropertyTIFFMake)
         info.model = string(tiff, kCGImagePropertyTIFFModel)
-        info.lens = string(exif, kCGImagePropertyExifLensModel) ?? string(aux, kCGImagePropertyExifAuxLensModel)
+        info.lens = lens(exif: exif, aux: aux)
         info.focalLength = double(exif, kCGImagePropertyExifFocalLength)
         info.aperture = double(exif, kCGImagePropertyExifFNumber)
         info.exposureTime = double(exif, kCGImagePropertyExifExposureTime)

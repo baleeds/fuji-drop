@@ -7,14 +7,27 @@ import XCTest
 /// you'd keep. Every photo is rendered as Auto opens it (its exposure, tone and regions) at the
 /// white balances its session needs; blind pairs, sides shuffled, with some shown again later
 /// swapped (`repeats`), go into `build/wb-pairs/index.html`, which records each choice (or "looks
-/// the same to me": can't tell, or can and doesn't mind) with how long it took, and saves the
+/// the same to me": can't tell, or can and doesn't mind; or "skip": don't judge by this one, an
+/// outlier, as the owner used "looks the same" on Dec 21) with how long it took, and saves the
 /// answers as JSON. Sessions (LIGHTSMITH_WB_SESSION):
 /// - `auto` (default): is Auto where the owner would keep it? Auto against Auto ±`mireds` and
 ///   ±`tint`, and Auto's skin tint halved (against Auto and against the camera).
 /// - `camera`: how steady the eye is and how often it leaves the camera's white balance. The
 ///   camera against Auto, ±`mireds`, ±`smallMireds` and ±`tint`.
+/// - `owner`: are the owner's edits good targets? Their own white balance (on Auto's edit
+///   otherwise) against Auto's, on their edited photos where the two differ. (Dec 20, against a
+///   prototype that moved skin warmth onto the Skin layer, nearly Auto: the owner's 18 to 6.)
 /// - `exposure`: is Auto's brightness where the owner would keep it? Auto against Auto ±`stops`
 ///   and ±`smallStops`, its Highlights, Shadows and the rest as Auto set them.
+/// - `iphone`: area tone (Dec 21): Auto against Auto with its Shadows at 0 and area tone's dark
+///   areas on (`IPhoneBrightness`), dark areas as deep as the iPhone's, the Subject and people
+///   held back 40 % (owner, Dec 21: dark clothes and hair lost detail). Then (Dec 21) its bright
+///   side against it, on the photos whose bright areas it moves (LIGHTSMITH_ONLY). Now: Auto
+///   (Smart Contrast) against Auto before it (`auto-old`).
+/// - `push`: the owner's technique (Dec 22): Auto against push and recover (`IPhoneBrightness`,
+///   `ContrastMode.pushRecover`).
+/// - `stretch`: Auto against recover, then stretch (Dec 22): Contrast giving back the spread
+///   Highlights and Shadows took, in proportion to their recovery (`ContrastMode.stretch`).
 ///
 /// Photos: `samples/` (RAF, NEF, DNG) and `samples/edits/`, each name once; LIGHTSMITH_ONLY (names,
 /// comma-separated) keeps only those. Needs LIGHTSMITH_SAMPLES=1:
@@ -35,7 +48,7 @@ final class WhiteBalancePairsTests: XCTestCase {
     static let autoMinMireds = 3.0, autoMinTint = 2.0
     /// Auto's tint at least this far from as shot (the skin rule's) is shown halved.
     static let halfTintMin = 4.0
-    static func repeats(_ session: String) -> Int { session == "exposure" ? 8 : 10 }
+    static func repeats(_ session: String) -> Int { ["exposure", "iphone", "push", "stretch"].contains(session) ? 8 : 10 }
 
     /// A white balance from as shot (mireds warmer, tint units), and exposure from Auto's (EV).
     struct Variant {
@@ -70,6 +83,14 @@ final class WhiteBalancePairsTests: XCTestCase {
                 Recipe(kind: "temperature-small", ref: "camera", others: ["warmer-small", "cooler-small"], count: 21),
                 Recipe(kind: "tint", ref: "camera", others: ["magenta", "green"], count: 8),
             ]
+        case "owner":
+            return [Recipe(kind: "owner", ref: "owner", others: ["auto"], count: 40, on: { $0["ownerDiffers"] as! Bool })]
+        case "iphone":
+            return [Recipe(kind: "smart-contrast", ref: "auto-old", others: ["auto"], count: 35)]
+        case "push":
+            return [Recipe(kind: "push", ref: "auto", others: ["push"], count: 35)]
+        case "stretch":
+            return [Recipe(kind: "stretch", ref: "auto", others: ["stretch"], count: 35)]
         case "exposure":
             return [
                 Recipe(kind: "exposure", ref: "auto", others: ["auto-brighter", "auto-darker"], count: 40),
@@ -143,13 +164,35 @@ final class WhiteBalancePairsTests: XCTestCase {
             let auto = try AutoAdjust.solve(source, settings: EditSettings.unedited(source)).withRegions(masks)
             let autoMireds = AutoReference.warmth(auto.settings.temperature, source: source)
             let autoTint = AutoReference.tintShift(auto.settings.tint, source: source)
+            // The `owner` session's own: the owner's white balance on Auto's edit.
+            var fixed: [String: EditSettings] = [:]
+            var info: [String: Any] = ["ownerDiffers": false]
+            if session == "owner", let owner = AutoReference.edit(for: url) {
+                var s = auto.settings
+                (s.temperature, s.tint) = (owner.temperature, owner.tint)
+                (s[.skin].temperature, s[.skin].tint) = (owner[.skin].temperature, owner[.skin].tint)
+                fixed["owner"] = s
+                info["ownerDiffers"] = abs(AutoReference.warmth(s.temperature, source: source) - autoMireds) >= Self.autoMinMireds
+                    || abs(AutoReference.tintShift(s.tint, source: source) - autoTint) >= Self.autoMinTint
+                    || abs(s[.skin].temperature - auto.settings[.skin].temperature) * EditRenderer.Source.temperatureSliderMireds >= Self.autoMinMireds
+                    || abs(s[.skin].tint - auto.settings[.skin].tint) * EditRenderer.Source.tintSliderUnits >= Self.autoMinTint
+            }
+            if ["iphone", "push", "stretch"].contains(session) {
+                let names = session == "iphone" ? ["auto", "auto-old"] : ["auto", session]
+                for v in try IPhoneBrightness.variants(source, masks: masks) where names.contains(v.name) {
+                    fixed[v.name] = v.settings
+                }
+                info["hasPeople"] = masks.people != nil
+            }
             var analyses: [EditAnalysis] = []
             let scale = source.scale(forLongEdge: Self.longEdge)
-            for v in Self.variants(auto: autoMireds, autoTint) where shown.contains(v.name) {
+            for v in Self.variants(auto: autoMireds, autoTint) + fixed.keys.map({ Variant(name: $0, mireds: 0, tint: 0) })
+                where shown.contains(v.name) {
                 var s = auto.settings
                 s.temperature = abs(v.mireds) < 0.01 ? nil : source.kelvin(miredOffset: v.mireds)
                 s.tint = abs(v.tint) < 0.01 ? nil : source.asShotTint + v.tint
                 s.exposure += v.stops
+                if let f = fixed[v.name] { s = f }
                 var analysis = analyses.first { $0.matches(s) }
                 if analysis == nil, EditAnalysis.isNeeded(for: s) {
                     let a = try EditAnalysis.analyze(source, settings: s)
@@ -163,7 +206,7 @@ final class WhiteBalancePairsTests: XCTestCase {
             }
             return ["sample": sample, "asShot": ["kelvin": source.asShotTemperature, "tint": source.asShotTint],
                     "auto": ["mireds": autoMireds, "tint": autoTint], "notes": auto.notes,
-                    "ownerEdited": AutoReference.edit(for: url) != nil]
+                    "ownerEdited": AutoReference.edit(for: url) != nil].merging(info) { a, _ in a }
         }
 
         let pairs = Self.pairs(photos, recipes: recipes, repeats: Self.repeats(session))
@@ -247,12 +290,13 @@ final class WhiteBalancePairsTests: XCTestCase {
           if (i >= data.pairs.length) return finish();
           const p = data.pairs[i];
           app.innerHTML = `<header><span>${i + 1} of ${data.pairs.length}</span>
-            <span class=hint>Pick the one you'd keep. ← left · → right · ↓ looks the same to me · ⌫ undo</span></header>
+            <span class=hint>Pick the one you'd keep. ← left · → right · ↓ looks the same to me · ↑ skip: don't judge by this one · ⌫ undo</span></header>
             <div id=pair><img id=L src="${p.sample}/${p.left}.jpg"><img id=R src="${p.sample}/${p.right}.jpg"></div>
-            <footer><button id=bl>Left</button><button id=bs>Looks the same to me</button><button id=br>Right</button></footer>`;
+            <footer><button id=bl>Left</button><button id=bs>Looks the same to me</button><button id=bk>Skip</button><button id=br>Right</button></footer>`;
           document.getElementById('L').onclick = document.getElementById('bl').onclick = () => answer('left');
           document.getElementById('R').onclick = document.getElementById('br').onclick = () => answer('right');
           document.getElementById('bs').onclick = () => answer('same');
+          document.getElementById('bk').onclick = () => answer('skip');
           const next = data.pairs[i + 1];
           if (next) for (const v of [next.left, next.right]) new Image().src = `${next.sample}/${v}.jpg`;
           shownAt = performance.now();
@@ -262,7 +306,7 @@ final class WhiteBalancePairsTests: XCTestCase {
           const p = data.pairs[answers.length];
           if (!p) return;
           const ms = Math.round(performance.now() - shownAt);
-          answers.push({ id: p.id, choice: side === 'same' ? 'same' : p[side], side, ms, speed: speed(ms),
+          answers.push({ id: p.id, choice: side === 'same' || side === 'skip' ? side : p[side], side, ms, speed: speed(ms),
                          at: new Date().toISOString() });
           save(); show();
         }
@@ -273,15 +317,17 @@ final class WhiteBalancePairsTests: XCTestCase {
           if (e.key === 'ArrowLeft') answer('left');
           else if (e.key === 'ArrowRight') answer('right');
           else if (e.key === 'ArrowDown') answer('same');
+          else if (e.key === 'ArrowUp') answer('skip');
           else if (e.key === 'Backspace') { e.preventDefault(); undo(); }
         });
 
-        const names = { camera: 'Camera', auto: 'Auto', 'auto-halftint': 'Auto, half tint',
+        const names = { camera: 'Camera', auto: 'Auto', owner: 'Your edit', 'auto-halftint': 'Auto, half tint',
           'auto-warmer': 'Auto warmer', 'auto-cooler': 'Auto cooler', 'auto-magenta': 'Auto more magenta', 'auto-green': 'Auto more green',
           warmer: 'Warmer', cooler: 'Cooler', 'warmer-small': 'A little warmer', 'cooler-small': 'A little cooler',
           magenta: 'More magenta', green: 'More green',
           'auto-brighter': 'Auto ⅓ EV brighter', 'auto-darker': 'Auto ⅓ EV darker',
-          'auto-brighter-small': 'Auto ⅙ EV brighter', 'auto-darker-small': 'Auto ⅙ EV darker' };
+          'auto-brighter-small': 'Auto ⅙ EV brighter', 'auto-darker-small': 'Auto ⅙ EV darker',
+          'auto-old': 'Auto before Smart Contrast', push: 'Push and recover', stretch: 'Recover, then stretch' };
         const qmt = c => `${c.quick + c.medium + c.thoughtful} <span class=hint>(${c.quick} / ${c.medium} / ${c.thoughtful})</span>`;
 
         function finish() {
@@ -291,7 +337,7 @@ final class WhiteBalancePairsTests: XCTestCase {
           for (const p of data.pairs.filter(p => p.repeatOf !== undefined)) {
             const a = byId[p.id], b = byId[p.repeatOf];
             if (!a || !b) continue;
-            if (a.choice === 'same' || b.choice === 'same') withSame++;
+            if (['same', 'skip'].includes(a.choice) || ['same', 'skip'].includes(b.choice)) withSame++;
             else if (a.choice === b.choice) agree++; else differ++;
           }
           // First showings only, by what was shown against what, each side's wins by speed.
@@ -300,17 +346,21 @@ final class WhiteBalancePairsTests: XCTestCase {
             const a = byId[p.id]; if (!a) continue;
             const t = tally[`${p.other}|${p.ref}`] ??= { other: p.other, ref: p.ref, same: 0,
               won: { quick: 0, medium: 0, thoughtful: 0 }, lost: { quick: 0, medium: 0, thoughtful: 0 } };
-            if (a.choice === 'same') t.same++; else (a.choice === p.ref ? t.lost : t.won)[a.speed]++;
+            if (a.choice === 'same' || a.choice === 'skip') t.same++; else (a.choice === p.ref ? t.lost : t.won)[a.speed]++;
           }
           const rows = Object.values(tally).map(t =>
             `<tr><td>${names[t.other]} vs ${names[t.ref]}</td><td>${qmt(t.won)}</td><td>${qmt(t.lost)}</td><td>${t.same}</td></tr>`).join('');
           const result = JSON.stringify({ created: data.created, session: data.session, finished: new Date().toISOString(), answers }, null, 1);
           app.innerHTML = `<div id=done><h2>Done: ${answers.length} answers</h2>
             <p>Repeated pairs: <b>${agree}</b> the same both times, <b>${differ}</b> the other way, ${withSame} with a "looks the same".</p>
-            <table><tr><th>Pair</th><th>First preferred</th><th>Second preferred</th><th>Looks the same</th></tr>${rows}</table>
+            <table><tr><th>Pair</th><th>First preferred</th><th>Second preferred</th><th>Looks the same / skipped</th></tr>${rows}</table>
             <p class=hint>In brackets: quick (under 3 s) / medium / thoughtful (over 7 s).</p>
             <p><button id=dl>Save answers</button> <button id=redo>Undo last</button></p>
             <p class=hint>Saves wb-answers.json to Downloads. Or copy:</p><textarea readonly>${result}</textarea></div>`;
+          // Served by tools/pairs-server.py (on the phone): the answers saved beside the page.
+          if (location.protocol.startsWith('http')) fetch('answers', { method: 'POST', body: result })
+            .then(r => { if (r.ok) document.getElementById('dl').insertAdjacentHTML('afterend', ' <span class=hint>Saved on the Mac.</span>'); })
+            .catch(() => {});
           document.getElementById('dl').onclick = () => {
             const a = document.createElement('a');
             a.href = URL.createObjectURL(new Blob([result], { type: 'application/json' }));

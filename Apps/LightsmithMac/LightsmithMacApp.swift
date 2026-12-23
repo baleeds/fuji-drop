@@ -51,6 +51,9 @@ struct LightsmithMacApp: App {
         .commands {
             // The editor's render timings (`MacRenderLog`), kept in the app's own container, which
             // nothing else may read: saved where the owner picks.
+            CommandGroup(after: .importExport) {
+                Button("Export Auto Misses…") { MacEditorModel.exportAutoMisses(session: .shared) }
+            }
             CommandGroup(after: .help) {
                 KeyboardShortcutsButton()
                 Button("Save Render Log…") { MacRenderLog.save() }

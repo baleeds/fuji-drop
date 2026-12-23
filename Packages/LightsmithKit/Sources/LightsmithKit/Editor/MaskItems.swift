@@ -298,6 +298,9 @@ public struct MaskOverlay: Equatable, Sendable {
     /// Show Blur Map (the Detail tool's Lens Blur): what's out of focus, not a mask
     /// (`LensBlur.blurMapTint`).
     public var showsBlurMap = false
+    /// Show Tone Map (the Light tool): what Shadows and Highlights do, not a mask
+    /// (`ToneMapView`; drawn by `PhotoEngine.renderOverlay`, which has the edit).
+    public var toneMap: ToneMapView?
 
     /// Portrait's one person (a face's index): only their share of what's shown (`PeopleSplit`).
     public var person: Int?
@@ -326,6 +329,13 @@ public struct MaskOverlay: Equatable, Sendable {
 
     /// The blur already there, as Lens Blur reads it.
     public static let blurMap: MaskOverlay = { var o = MaskOverlay(layers: [], faces: false); o.showsBlurMap = true; return o }()
+
+    /// Show Tone Map's `view`.
+    public static func toneMap(_ view: ToneMapView) -> MaskOverlay {
+        var o = MaskOverlay(layers: [], faces: false)
+        o.toneMap = view
+        return o
+    }
 
     private init(layers: [Mask], faces: Bool) {
         (self.layers, self.faces) = (layers, faces)

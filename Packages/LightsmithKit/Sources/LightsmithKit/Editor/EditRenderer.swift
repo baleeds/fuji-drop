@@ -75,6 +75,13 @@ public enum EditRenderer {
         /// The lens's 35 mm-equivalent focal length (EXIF), for Vertical and Horizontal
         /// (`EditSettings.focal35`); 0 if the file doesn't say.
         public let focal35: Double
+        /// The lens's shading correction (`LensShading`, the Detail tool's Vignetting), from its
+        /// EXIF lens, focal length and aperture; nil for a lens without a profile, and for a DNG
+        /// we didn't write (`LensShading.corrects`). Kept with an edit (`EditSettings.shadingProfile`).
+        public let shadingProfile: LensShading.Correction?
+        /// The lens's distortion (`LensDistortion`, the Detail tool's Distortion) at its focal
+        /// length; nil as `lensShading`. Kept with an edit (`EditSettings.distortionProfile`).
+        public let distortionProfile: LensDistortion.Profile?
         /// The camera that made it (`Cameras`): its starting exposure and noise tuning.
         public let camera: CameraProfile
         /// Core Image's own noise reduction and sharpening for this file, for a camera with no
@@ -95,10 +102,21 @@ public enum EditRenderer {
             let exif = Exposure(properties: properties)
             iso = exif?.iso
             let tiff = properties[kCGImagePropertyTIFFDictionary as String] as? [String: Any]
-            mergedLight = DNGWriter.mergedLight(software: tiff?[kCGImagePropertyTIFFSoftware as String] as? String)
+            let software = tiff?[kCGImagePropertyTIFFSoftware as String] as? String
+            mergedLight = DNGWriter.mergedLight(software: software)
             exposureCompensation = exif?.bias ?? 0
             let exifDictionary = properties[kCGImagePropertyExifDictionary as String] as? [String: Any]
             focal35 = Exposure.number(exifDictionary?[kCGImagePropertyExifFocalLenIn35mmFilm as String]).map { max($0, 0) } ?? 0
+            // The lens corrections, by the lens's Lensfun profiles (0 focal35: unknown).
+            if LensShading.corrects(url, software: software) {
+                let lens = CameraInfo.lens(in: properties), make = tiff?[kCGImagePropertyTIFFMake as String] as? String
+                let focal = Exposure.number(exifDictionary?[kCGImagePropertyExifFocalLength as String])
+                distortionProfile = LensDistortion.profile(lens: lens, maker: make, focal: focal, focal35: focal35)
+                shadingProfile = LensShading.correction(lens: lens, maker: make, focal: focal, focal35: focal35,
+                                                     aperture: Exposure.number(exifDictionary?[kCGImagePropertyExifFNumber as String]))
+            } else {
+                (distortionProfile, shadingProfile) = (nil, nil)
+            }
             camera = Cameras.profile(of: url, properties: properties)
             exposurePushStops = camera.makerNotes(of: url)?.exposurePushStops ?? 0
             appleNoise = EditSettings.Noise(luminance: Double(f.luminanceNoiseReductionAmount),
@@ -216,6 +234,8 @@ extension EditRenderer {
             f.neutralTint = Float(tint)
         }
         if let n = settings.noise { f.apply(n) }
+        // Ours in place of Core Image's own (a DNG's opcodes, a camera's maker data): never both.
+        if settings.usesLensProfiles, f.isLensCorrectionSupported { f.isLensCorrectionEnabled = false }
         if backing == nil, LibRawBacking.uses(source.url) {
             // Our noise reduction and sharpening stand in for Core Image's (`decodeLinear`): its
             // own are off on the RAF's decode before the backing is made, so the controls mean
@@ -273,6 +293,7 @@ extension EditRenderer {
     static func developed(_ light: DecodedLight, source: Source, settings: EditSettings) -> CIImage {
         let gain = decoderGain(settings)
         var image = light.image
+        if settings.usesLensShading, let shading = settings.shadingProfile { image = shading.apply(image, amount: settings.lensShading) }
         if LibRawBacking.uses(source.url) {
             image = LibRawBacking.detail(image, noise: settings.noise ?? source.tunedNoise, scale: light.scale, gain: gain)
         }
@@ -284,7 +305,7 @@ extension EditRenderer {
     static func sameLight(_ a: EditSettings, _ b: EditSettings, source: Source) -> Bool {
         min(a.baseExposure + a.exposure, maxDecoderExposure) == min(b.baseExposure + b.exposure, maxDecoderExposure)
             && a.temperature == b.temperature && a.tint == b.tint
-            && (LibRawBacking.uses(source.url) || a.noise == b.noise)
+            && (LibRawBacking.uses(source.url) || a.noise == b.noise) && a.usesLensProfiles == b.usesLensProfiles
     }
 
     /// Exposure (stops) applied to the decoded light rather than asked of the decoder.
@@ -307,6 +328,11 @@ extension EditRenderer {
         let newT = source.temperature(of: new), newTint = source.tint(of: new)
         if abs(oldT - newT) > 1 || abs(oldTint - newTint) > 0.1 {
             image = whiteBalance(image, from: (oldT, oldTint), to: (newT, newTint))
+        }
+        // Vignetting moved (or put in or taken out): the gain to the new amount from the old.
+        let shading = (old: old.usesLensShading ? old.lensShading : 0, new: new.usesLensShading ? new.lensShading : 0)
+        if abs(shading.new - shading.old) > 0.001, let profile = new.shadingProfile ?? old.shadingProfile {
+            image = profile.apply(image, amount: shading.new - shading.old)
         }
         return image
     }
@@ -352,6 +378,53 @@ extension EditRenderer {
     /// before Exposure and Dehaze: the edge tests (`upsample`'s luma sigma, `GuidedMask.eps`) are
     /// absolute contrasts, so a guide that followed those sliders would move the masks' edges as
     /// they're dragged. Kept as an intermediate when used.
+    /// How `filmFinish` calls `s`'s stock, for Smart Contrast to judge depth through
+    /// (`AreaTone.Picture`); `stock` and `refined` as it found them.
+    static func areaPicture(_ s: EditSettings, stock: FilmStock, refined: StockVersion?) -> AreaTone.Picture {
+        AreaTone.Picture(stock: stock, standard: StockLibrary.standard, amount: (refined?.baseAmount ?? 1) * s.stockAmount,
+                         exposure: s.baseExposure + s.exposure, contrast: s.contrast,
+                         tone: (refined?.film ?? FilmTone()).faded(s.stockAmount))
+    }
+
+    /// `areaPicture` for `s`'s own stock; nil without the bundled stocks.
+    static func areaPicture(_ s: EditSettings) -> AreaTone.Picture? {
+        let refined = refinedStock(s)
+        guard let stock = refined?.baseStock ?? StockLibrary.stock(s.stock) ?? StockLibrary.standard else { return nil }
+        return areaPicture(s, stock: stock, refined: refined)
+    }
+
+    /// Shadows and Highlights as `filmFinish` makes them: their regional share on the frame's
+    /// areas (new edits, `areaTone`: the area grid, `AreaTone`), then the tone curve with the rest.
+    /// `area` and `curve`: which of the two (Show Tone Map's parts). `resolver`: the photo's masks,
+    /// for the Subject and people deepening holds back on.
+    static func shadowsHighlights(_ light: CIImage, settings s: EditSettings, analysis: EditAnalysis?, base: CIImage?,
+                                  stock: FilmStock, refined: StockVersion?, area: Bool = true, curve: Bool = true,
+                                  resolver: () -> MaskResolver) -> CIImage {
+        var light = light
+        let middleGrey = stock.header.input.middleGrey
+        if area, s.usesAreaTone {
+            let shift = analysis.map { (s.baseExposure + s.exposure) - ($0.decodedWith.baseExposure + $0.decodedWith.exposure) } ?? 0
+            // The Subject and people: the larger of their masks, where deepening holds back.
+            let held: CIImage?
+            if s.shadows < -0.001 {
+                let r = resolver()
+                held = [r.mask(.subject), r.mask(.person)].compactMap { $0 }
+                    .reduce(nil as CIImage?) { a, m in a.map { m.applyingFilter("CIMaximumCompositing", parameters: [kCIInputBackgroundImageKey: $0]) } ?? m }
+            } else {
+                held = nil
+            }
+            let black = min((analysis?.blackStops ?? FilmTuning.blackCap) + shift + log2(0.18 / middleGrey), FilmTuning.blackCap)
+            light = AreaTone.apply(light, shadows: s.shadows * s.effectiveShadowsLocal, highlights: s.highlights * s.effectiveHighlightsLocal,
+                                   picture: areaPicture(s, stock: stock, refined: refined), levels: analysis?.areaLevels,
+                                   guide: base, shift: shift, hold: held, black: black)
+        }
+        if curve, abs(s.highlights) > 0.001 || abs(s.shadows) > 0.001 {
+            light = FilmLight.shadowsHighlights(light, settings: s, middleGrey: middleGrey, base: base, analysis: analysis,
+                                                neighbourhood: !s.areaTone)
+        }
+        return light
+    }
+
     static func filmFinish(_ decoded: CIImage, settings s: EditSettings, analysis: EditAnalysis?,
                            masks: EditMasks?, noise: FrameNoise? = nil, keepGuide: Bool = false) -> (picture: CIImage, guide: CIImage) {
         var light = decoded
@@ -400,7 +473,9 @@ extension EditRenderer {
         let needsBase = localTone || s.usesMaskBase
         let base = needsBase ? analysis.map { heldUpsample($0.base, guide: guide, precise: true) } : nil
         if localTone {
-            light = FilmLight.shadowsHighlights(light, settings: s, middleGrey: middleGrey, base: base, analysis: analysis)
+            light = shadowsHighlights(light, settings: s, analysis: analysis, base: base, stock: stock, refined: refined) {
+                layers ?? MaskResolver(masks: masks, guide: guide)
+            }
         }
         if let layers {
             // Each layer's own white balance, then its haze removed, then its tone.
@@ -1222,10 +1297,14 @@ extension EditRenderer {
         ]).premultiplyingAlpha()
     }
 
-    /// Straighten, Vertical and Horizontal (`Upright`), crop, then mirror and quarter turns.
+    /// The lens's distortion undone (`LensDistortion`), Straighten, Vertical and Horizontal
+    /// (`Upright`), crop, then mirror and quarter turns.
     public static func geometry(_ image: CIImage, settings s: EditSettings) -> CIImage {
         var image = image
         let extent = image.extent
+        if let warp = LensDistortion.Warp(settings: s, extent: extent) {
+            image = warp.apply(image)
+        }
         if let upright = Upright(extent: extent, settings: s) {
             image = upright.apply(to: image).cropped(to: extent)
         }
@@ -1245,8 +1324,8 @@ extension EditRenderer {
     }
 
     /// The point in the decoded picture (normalized, top-left origin) that shows at `point` in
-    /// the finished one: undoes the quarter turns and mirror, the crop (when `cropShown`) and the
-    /// straighten, Vertical and Horizontal.
+    /// the finished one: undoes the quarter turns and mirror, the crop (when `cropShown`), the
+    /// straighten, Vertical and Horizontal, and the lens's distortion.
     public static func decodedPoint(_ point: CGPoint, settings s: EditSettings, size: CGSize,
                                     cropShown: Bool) -> CGPoint {
         var p = s.unorientedPoint(point)
@@ -1254,9 +1333,11 @@ extension EditRenderer {
             let c = s.crop.clamped
             p = CGPoint(x: c.x + p.x * c.width, y: c.y + p.y * c.height)
         }
-        guard size.width > 0, size.height > 0,
-              let upright = Upright(extent: CGRect(origin: .zero, size: size), settings: s) else { return p }
-        let back = upright.unapply(CGPoint(x: p.x * size.width, y: (1 - p.y) * size.height))
+        guard size.width > 0, size.height > 0 else { return p }
+        let frame = CGRect(origin: .zero, size: size)
+        var back = CGPoint(x: p.x * size.width, y: (1 - p.y) * size.height)
+        if let upright = Upright(extent: frame, settings: s) { back = upright.unapply(back) }
+        if let warp = LensDistortion.Warp(settings: s, extent: frame) { back = warp.source(back) }
         return CGPoint(x: back.x / size.width, y: 1 - back.y / size.height)
     }
 
@@ -1270,12 +1351,17 @@ extension EditRenderer {
 
     /// `shownPoint` for several points, the straightening worked out once.
     public static func shownPoints(_ points: [CGPoint], settings s: EditSettings, size: CGSize, cropShown: Bool) -> [CGPoint] {
-        let upright = size.width > 0 && size.height > 0 ? Upright(extent: CGRect(origin: .zero, size: size), settings: s) : nil
+        let frame = CGRect(origin: .zero, size: size)
+        let sized = size.width > 0 && size.height > 0
+        let upright = sized ? Upright(extent: frame, settings: s) : nil
+        let warp = sized ? LensDistortion.Warp(settings: s, extent: frame) : nil
         let c = s.crop.clamped
         return points.map { point in
             var p = point
-            if let upright {
-                let q = upright.apply(CGPoint(x: p.x * size.width, y: (1 - p.y) * size.height))
+            if sized {
+                var q = CGPoint(x: p.x * size.width, y: (1 - p.y) * size.height)
+                if let warp { q = warp.output(q) }
+                if let upright { q = upright.apply(q) }
                 p = CGPoint(x: q.x / size.width, y: 1 - q.y / size.height)
             }
             if cropShown {

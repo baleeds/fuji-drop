@@ -1371,6 +1371,43 @@ final class EditorModel: ObservableObject {
         Haptics.success()
     }
 
+    // MARK: Mark Auto Miss
+
+    /// The sheet's request while it's up (⋯ menu, `AutoMissSheet`).
+    @Published var autoMissRequest: AutoMissRequest?
+
+    /// Auto ran on this edit and something moved since.
+    var canMarkAutoMiss: Bool {
+        !readOnly && conflict == nil && libraryVariant != nil && autoBaseline.map { $0 != settings } == true
+    }
+
+    /// Opens the sheet on the edit as it is now.
+    func askAutoMiss() {
+        guard canMarkAutoMiss, let auto = autoBaseline, let id = libraryVariant,
+              let library = AppLibrary.shared.library else { return }
+        let ref = VariantRef(key: target.key, id: id), fixed = settings, source = source
+        Task {
+            if let request = await AutoMissRequest.make(ref, auto: auto, fixed: fixed, source: source, library: library) {
+                autoMissRequest = request
+            } else {
+                say("Nothing has changed since Auto")
+            }
+        }
+    }
+
+    /// Writes the sheet's answer (nil `counted`: removes the mark).
+    func writeAutoMiss(_ request: AutoMissRequest, counted: [String]?, note: String) {
+        guard let library = AppLibrary.shared.library else { return }
+        Task {
+            do {
+                say(try await request.write(counted: counted, note: note, library: library))
+                Haptics.success()
+            } catch {
+                say("Couldn't mark it: \(error.localizedDescription)", .error)
+            }
+        }
+    }
+
     /// Developer: the masks plan's baseline timings on this photo (`RenderTimings`,
     /// docs/MASKS-PLAN.md, P0): a few minutes, best left untouched meanwhile. Each line goes to
     /// `RenderLog` as it's measured ("render timings: …"); the report is shown when done.

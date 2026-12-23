@@ -21,7 +21,8 @@ public final class PhotoReading: @unchecked Sendable {
     }
 
     public let source: EditRenderer.Source
-    /// What's decoded: `EditSettings()` with the base exposure and noise reduction.
+    /// What's decoded: `EditSettings.measuring` (lens vignetting corrected) with the base
+    /// exposure and noise reduction.
     public let settings: EditSettings
 
     /// At the reference settings, when `settings` decode otherwise: the models' pieces come from it.
@@ -33,7 +34,7 @@ public final class PhotoReading: @unchecked Sendable {
     public init(_ source: EditRenderer.Source, baseExposure: Double, noise: EditSettings.Noise?? = nil,
                 removals: [Removal] = []) {
         self.source = source
-        var s = EditSettings()
+        var s = EditSettings.measuring(source)
         s.baseExposure = baseExposure
         s.noise = noise ?? source.tunedNoise
         s.removals = removals

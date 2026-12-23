@@ -15,7 +15,7 @@ final class MeterDataTests: XCTestCase {
         for url in urls {
             let source = try EditRenderer.Source(url: url)
             let owner = try XCTUnwrap(AutoReference.edit(for: url))
-            let base = AutoAdjust.Scene.decodeSettings(for: owner)
+            let base = AutoAdjust.Scene.decodeSettings(for: owner, on: source)
             let decoded = try EditRenderer.decode(source, settings: base, scale: source.scale(forLongEdge: EditAnalysis.decodeLongEdge))
             let e = decoded.extent.integral
             let grid = AutoAdjust.Meter.Grid(decoded)

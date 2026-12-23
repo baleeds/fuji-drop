@@ -20,7 +20,7 @@ final class AppleAutoTests: XCTestCase {
             let source = try EditRenderer.Source(url: url)
             let owner = try XCTUnwrap(AutoReference.edit(for: url))
             let sample = url.deletingPathExtension().lastPathComponent
-            let base = AutoAdjust.Scene.decodeSettings(for: owner)
+            let base = AutoAdjust.Scene.decodeSettings(for: owner, on: source)
             let full = try EditRenderer.decode(source, settings: base, scale: source.scale(forLongEdge: EditAnalysis.decodeLongEdge))
             let analysis = EditAnalysis.analyze(decoded: full, settings: base)
             let small = AutoAdjust.Scene.held(full.applyingFilter("CILanczosScaleTransform", parameters: [

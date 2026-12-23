@@ -27,6 +27,8 @@ public struct EditAnalysis: @unchecked Sendable {
     /// The photo's own black: the base layer's 1st percentile, in stops from 0.18 (film edits'
     /// black protection, `FilmLight`).
     public let blackStops: Double
+    /// The decode's luminance at about 256 px, for Smart Contrast's grid (`AreaTone.Levels`).
+    let areaLevels: AreaTone.Levels
     /// The settings it was measured with: valid for any settings with the same decode.
     let decodedWith: EditSettings
     /// Measured from a decode our noise reduction and RAW Sharpening don't reach
@@ -102,7 +104,8 @@ public struct EditAnalysis: @unchecked Sendable {
 
         return EditAnalysis(airlight: airlight, darkChannel: hazeMap,
                             base: EditRenderer.lumaImage(baseLum, width: w, height: h),
-                            blackStops: blackStops, decodedWith: s, skipsDetail: skipsDetail)
+                            blackStops: blackStops, areaLevels: AreaTone.Levels(luma: lum, width: w, height: h),
+                            decodedWith: s, skipsDetail: skipsDetail)
     }
 
     /// The haze map: per pixel, the min over channels of colour / airlight, opened (eroded,

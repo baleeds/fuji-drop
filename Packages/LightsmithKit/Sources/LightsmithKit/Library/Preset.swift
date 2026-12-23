@@ -141,7 +141,7 @@ public struct Preset: Codable, Equatable, Sendable, Identifiable, StampedRecord 
         let stored = try c.decode(EditSettings.self, forKey: .settings)
         let settings = EditSettings.opened(stored)
         if settings == nil { isReadOnly = true }
-        let auto = try c.decodeIfPresent(EditSettings.self, forKey: .auto).map { EditSettings.opened($0) ?? $0 }
+        let auto = try c.decodeIfPresent(EditSettings.self, forKey: .auto)?.openedOrStored
         edit = CopiedEdit(settings: settings ?? stored, auto: auto,
                           asShot: try c.decodeIfPresent(EditSettings.Balance.self, forKey: .asShot),
                           size: try c.decodeIfPresent(CGSize.self, forKey: .size),
@@ -159,7 +159,7 @@ public struct Preset: Codable, Equatable, Sendable, Identifiable, StampedRecord 
         try c.encode(created, forKey: .created)
         try c.encode(choices, forKey: .choices)
         try c.encode(edit.settings.forStorage, forKey: .settings)
-        try c.encodeIfPresent(edit.auto.map { $0.isFromNewerApp ? $0 : $0.forStorage }, forKey: .auto)
+        try c.encodeIfPresent(edit.auto?.storedKeepingNewer, forKey: .auto)
         try c.encodeIfPresent(edit.asShot, forKey: .asShot)
         try c.encodeIfPresent(edit.size, forKey: .size)
         try c.encodeIfPresent(edit.camera, forKey: .camera)

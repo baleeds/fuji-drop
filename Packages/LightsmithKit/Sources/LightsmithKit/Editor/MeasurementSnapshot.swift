@@ -11,10 +11,11 @@ import Foundation
 public struct MeasurementKey: Codable, Equatable, Sendable {
     /// 1: the first. 2: the masks keep the scene classes (`EditMasks.classes`). 3: and the people
     /// split between the faces (`EditMasks.split`). 4: the split's shares saved whole (3's were 0.299 of
-    /// themselves, the guided filter's red read as luma, Dec 18). Bump whenever
+    /// themselves, the guided filter's red read as luma, Dec 18). 5: measured on the lens-corrected decode
+    /// (`EditSettings.measuring`, Dec 21). Bump whenever
     /// what's measured changes (the analysis, masks, faces, the scene, Auto's solve), so older
     /// saved measurements are measured again.
-    public static let currentVersion = 4
+    public static let currentVersion = 5
 
     public var version: Int
     public var system: String
@@ -29,6 +30,9 @@ public struct MeasurementKey: Codable, Equatable, Sendable {
     /// The fills of the removals the decode had (`EditSettings.renderedRemovals`); nil for none,
     /// so keys saved before removals still match.
     public var removals: [String]?
+    /// Vignetting's amount when the decode had it (`EditSettings.usesLensShading`); nil without,
+    /// so keys saved before it still match.
+    public var lensShading: Double?
 
     /// The key for measurements of a decode with `settings`, now.
     public init(decodedWith settings: EditSettings) {
@@ -41,6 +45,7 @@ public struct MeasurementKey: Codable, Equatable, Sendable {
         noise = settings.noise
         let removed = settings.renderedPatches.map(\.hash)
         removals = removed.isEmpty ? nil : removed
+        lensShading = settings.usesLensShading ? settings.lensShading : nil
     }
 
     /// Whether a measurement saved under this key does for `settings` now.
@@ -132,21 +137,28 @@ extension EditAnalysis {
         public var darkChannel: MaskPlane
         public var base: MaskPlane
         public var blackStops: Double
+        /// Smart Contrast's (`EditAnalysis.areaLevels`).
+        public var areaLevels: MaskPlane
         var decodedWith: EditSettings
     }
 
     public var snapshot: Snapshot? {
         guard let dark = MaskPlane(darkChannel, depth: .float32), let base = MaskPlane(base, depth: .float32) else { return nil }
+        // Its values as they are (rows top first), not an image.
+        let levels = MaskPlane(x: 0, y: 0, width: areaLevels.width, height: areaLevels.height, depth: .float32,
+                               data: areaLevels.luma.withUnsafeBufferPointer { Data(buffer: $0) })
         return Snapshot(key: MeasurementKey(decodedWith: decodedWith), airlight: [airlight.x, airlight.y, airlight.z],
-                        darkChannel: dark, base: base, blackStops: blackStops, decodedWith: decodedWith)
+                        darkChannel: dark, base: base, blackStops: blackStops, areaLevels: levels, decodedWith: decodedWith)
     }
 
     /// A saved analysis, if it's still good (`MeasurementKey.matches` its own decode).
     public init?(_ snapshot: Snapshot) {
-        guard snapshot.key.matches(snapshot.decodedWith), snapshot.airlight.count == 3 else { return nil }
+        guard snapshot.key.matches(snapshot.decodedWith), snapshot.airlight.count == 3,
+              snapshot.areaLevels.data.count == snapshot.areaLevels.width * snapshot.areaLevels.height * 4 else { return nil }
         self.init(airlight: SIMD3(snapshot.airlight[0], snapshot.airlight[1], snapshot.airlight[2]),
                   darkChannel: snapshot.darkChannel.image, base: snapshot.base.image,
-                  blackStops: snapshot.blackStops, decodedWith: snapshot.decodedWith,
+                  blackStops: snapshot.blackStops, areaLevels: AreaTone.Levels(luma: snapshot.areaLevels.data.withUnsafeBytes { Array($0.bindMemory(to: Float.self)) },
+                                              width: snapshot.areaLevels.width, height: snapshot.areaLevels.height), decodedWith: snapshot.decodedWith,
                   // Not saved (the stored format stays): a noise change measures again, once.
                   skipsDetail: false)
     }

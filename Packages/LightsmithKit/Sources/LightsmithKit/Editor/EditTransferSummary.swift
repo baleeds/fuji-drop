@@ -76,7 +76,7 @@ extension CopiedEdit {
             parts = layerParts(group) + (custom == 0 ? [] : [custom == 1 ? "1 gradient" : "\(custom) gradients"])
             return parts.joined(separator: " · ").nonEmpty ?? "nothing to paste"
         case .detail:
-            for c in [EditControl.texture, .clarity, .sharpening, .lensBlur] { add(c) }
+            for c in [EditControl.texture, .clarity, .sharpening, .lensBlur] { add(c) }  // not Vignetting: the target keeps its own
         case .geometry:
             if mode == .auto { return "each photo's own Auto upright" }
             let c = s.crop.clamped

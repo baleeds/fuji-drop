@@ -113,6 +113,17 @@ extension EditControl {
                                             field: \.shadows)
     public static let whites = EditControl("Whites", .light, "Where white sits: brighter (positive) or held lower", field: \.whites)
     public static let blacks = EditControl("Blacks", .light, "Where black sits: deeper (negative) or lifted", field: \.blacks)
+    /// Shadows' and Highlights' share acting on the frame's areas rather than as a tone curve
+    /// (`EditSettings.areaTone`; on edits from before it, on each pixel's neighbourhood). Until
+    /// moved it follows the slider's strength (`FilmTuning.shadowsLocal(for:)`).
+    public static let shadowsArea = EditControl("Shadows Area", title: "Shadows · Area", .light, range: SliderRange.unit, readout: .percent,
+                                                "How much of Shadows moves whole dark areas (lifting or deepening them as one) rather than bending the tone curve",
+                                                defaultValue: { FilmTuning.shadowsLocal(for: $0.shadows) },
+                                                get: { $0.effectiveShadowsLocal }, set: { $0.shadowsLocal = $1 })
+    public static let highlightsArea = EditControl("Highlights Area", title: "Highlights · Area", .light, range: SliderRange.unit, readout: .percent,
+                                                   "How much of Highlights moves whole bright areas (raising them or bringing them under white) rather than bending the tone curve",
+                                                   defaultValue: { FilmTuning.highlightsLocal(for: $0.highlights) },
+                                                   get: { $0.effectiveHighlightsLocal }, set: { $0.highlightsLocal = $1 })
     public static let dehaze = EditControl("Dehaze", .light, track: .reversed, "Haze removed (positive) or added", field: \.dehaze)
     public static let vibrance = EditControl("Vibrance", .colour, track: .saturation,
                                              "Muted colours made more colourful, strong ones and skin less so", field: \.vibrance)
@@ -142,6 +153,16 @@ extension EditControl {
                                             field: \.clarity)
     public static let sharpening = EditControl("Sharpening", .detail, "Edges at about a pixel: crisper (positive) or softer",
                                                field: \.sharpening)
+    /// The lens's shading taken out (`LensShading`): only for a lens with a profile
+    /// (`EditRenderer.Source.lensShading`); the panels hide it otherwise.
+    public static let lensShading = EditControl("Vignetting Correction", title: "Vignetting", .detail, range: SliderRange.unit,
+                                                "The lens's own darkening toward the corners taken out, by its Lensfun profile (1 all of it)",
+                                                defaultValue: EditSettings.defaultLensShading, field: \.lensShading)
+    /// The lens's distortion undone (`LensDistortion`): only for a lens with a profile
+    /// (`EditSettings.distortionProfile`); the panels hide it otherwise.
+    public static let lensDistortion = EditControl("Distortion Correction", title: "Distortion", .detail, range: SliderRange.unit,
+                                                   "The lens's own barrel or pincushion bending of straight lines undone, by its Lensfun profile (1 all of it); the picture enlarged just enough to fill the frame",
+                                                   defaultValue: EditSettings.defaultLensDistortion, field: \.lensDistortion)
     public static let lensBlur = EditControl("Lens Blur", .detail, range: SliderRange.unit, "The background blurred by its measured depth",
                                              field: \.lensBlur)
     public static let straighten = EditControl("Straighten", .geometry, range: SliderRange.straighten, readout: .value(decimals: 1, unit: "°"),
@@ -190,12 +211,23 @@ public enum EditControls {
                     set: { s, v in s.tint = source.storedTint(source.tint(atSlider: v)) })
     }
 
+    /// Whether an edit has `control`: Vignetting and Distortion only for a lens with a profile of
+    /// each (`EditSettings.shadingProfile`, `distortionProfile`; the panels hide them otherwise);
+    /// every other control always.
+    public static func isAvailable(_ control: EditControl, settings: EditSettings) -> Bool {
+        switch control.name {
+        case EditControl.lensShading.name: return settings.shadingProfile != nil
+        case EditControl.lensDistortion.name: return settings.distortionProfile != nil
+        default: return true
+        }
+    }
+
     /// The whole-frame sliders, in the panels' order within each section.
     public static let wholeFrame: [EditControl] = [
-        .exposure, .contrast, .highlights, .shadows, .whites, .blacks, .dehaze,
+        .exposure, .contrast, .highlights, .highlightsArea, .shadows, .shadowsArea, .whites, .blacks, .dehaze,
         .vibrance, .saturation, .density, .soften,
         .stockIntensity, .halation, .vignette, .grain, .grainSize,
-        .texture, .clarity, .sharpening, .lensBlur,
+        .texture, .clarity, .sharpening, .lensShading, .lensDistortion, .lensBlur,
         .straighten, .vertical, .horizontal,
     ]
 

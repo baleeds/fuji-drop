@@ -301,7 +301,7 @@ public final class PhotoEngine: @unchecked Sendable {
             let s = request.settings
             guard let (decoded, decodedWith) = self.previewDecode(for: s, allowDecode: request.allowDecode) else { return nil }
             let key = OverlayKey(overlay: overlay, decode: ObjectIdentifier(decoded), hasMasks: request.masks != nil,
-                                 geometry: OverlayKey.Geometry(s))
+                                 geometry: OverlayKey.Geometry(s), tone: overlay.toneMap == nil ? nil : s)
             if let kept = self.overlayKept, kept.key == key { return kept.image }
             // The guide as the picture's finish makes it (at the decode's own Exposure: an overlay
             // during an Exposure drag shows the decode held, as the masks follow it).
@@ -310,7 +310,15 @@ public final class PhotoEngine: @unchecked Sendable {
             let guide = EditRenderer.maskGuide(fixed).insertingIntermediate(cache: false)
             let maps = self.held.first { $0.image === decoded }?.maps
             let tint = EditRenderer.$quality.withValue(request.quality) {
-                EditRenderer.$heldMaps.withValue(maps) { overlay.tint(request.masks ?? .unmeasured, guide: guide) }
+                EditRenderer.$heldMaps.withValue(maps) {
+                    // Show Tone Map follows the edit (its key holds the settings), from the decode's analysis.
+                    if let view = overlay.toneMap {
+                        return EditRenderer.toneMap(view, decoded: decoded, decodedWith: decodedWith, settings: s,
+                                                    analysis: self.analysisLocked(forDecode: decodedWith),
+                                                    masks: request.masks ?? .unmeasured, guide: guide, source: self.source)
+                    }
+                    return overlay.tint(request.masks ?? .unmeasured, guide: guide)
+                }
             }
             // The picture's place: its geometry over the decode's extent.
             let placed = EditRenderer.geometry(CIImage.clear.cropped(to: guide.extent), settings: s).extent
@@ -324,17 +332,21 @@ public final class PhotoEngine: @unchecked Sendable {
     }
 
     /// What an overlay depends on: the overlay (its masks' parts as they are), the decode it's
-    /// laid over, and the picture's geometry. Not the rest of the edit.
+    /// laid over, and the picture's geometry. Not the rest of the edit, but for Show Tone Map.
     private struct OverlayKey: Equatable {
         struct Geometry: Equatable {
             let crop: EditSettings.Crop, straighten: Double, vertical: Double, horizontal: Double, focal35: Double
             let rotation: Int, mirrored: Bool
+            let lensDistortion: Double, distortionProfile: LensDistortion.Profile?
             init(_ s: EditSettings) {
                 (crop, straighten, vertical, horizontal, focal35) = (s.crop, s.straighten, s.vertical, s.horizontal, s.focal35)
                 (rotation, mirrored) = (s.rotation, s.mirrored)
+                (lensDistortion, distortionProfile) = (s.lensDistortion, s.distortionProfile)
             }
         }
         let overlay: MaskOverlay, decode: ObjectIdentifier, hasMasks: Bool, geometry: Geometry
+        /// Show Tone Map's: the whole edit (it shows what the tone sliders do).
+        let tone: EditSettings?
     }
     /// The last overlay made (a slider dragged under Show Mask doesn't make it again).
     private var overlayKept: (key: OverlayKey, image: CGImage)?

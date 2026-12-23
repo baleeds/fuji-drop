@@ -53,6 +53,14 @@ public enum DNGWriter {
     /// Merges written before the app was renamed say "Photos (merge, …".
     private static let mergePrefixes = [mergePrefix, "Keepers (merge, "]
 
+    /// Whether a DNG's Software tag says we wrote it (a merge or a single save, before or after
+    /// the rename).
+    public static func isOurs(software: String?) -> Bool {
+        guard let software else { return false }
+        // The merges' prefixes start with these too.
+        return ["Lightsmith", "Keepers"].contains(where: software.hasPrefix)
+    }
+
     /// A merge's light in frames from its Software tag (1 for anything else).
     public static func mergedLight(software: String?) -> Double {
         guard let software, let prefix = mergePrefixes.first(where: software.hasPrefix),

@@ -30,6 +30,7 @@ struct EditorStage: View {
             ClaudeProposalMark(model: editor)
             if let claude { ClaudeEditorOverlay(connection: claude, access: claude.access, photoKey: libraryPhoto.id) }
         }
+        .autoMissSheet($editor.autoMissRequest) { editor.writeAutoMiss($0, counted: $1, note: $2) }
         .onAppear {
             library.session.editorOpened()
             let library = self.library, editor = self.editor
@@ -119,6 +120,9 @@ struct EditorMenuItems: View {
         Button("Reset to Original") { editor.resetAll() }
             .disabled(!editable)
         Divider()
+        Button("Mark Auto Miss…") { editor.askAutoMiss() }
+            .disabled(!editor.canMarkAutoMiss)
+            .help("Auto missed this one: mark your fix so far, for Auto's report")
         Button(editor.regeneratingMasks ? "Regenerating Masks…" : "Regenerate All Masks") { editor.regenerateMasks() }
             .disabled(!editor.canRegenerateMasks)
             .help("Find this photo's masks again, for every variant")

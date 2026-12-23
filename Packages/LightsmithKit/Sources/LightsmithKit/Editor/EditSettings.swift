@@ -142,8 +142,21 @@ import Foundation
 ///   light a darkening showed only near the full end. Edits from 34 and earlier keep blending in
 ///   light (`drawnLightBlend`), so they render as they did. Only edits with such a mask's tone
 ///   blended in stops are saved as 35.
+/// - 36: Vignetting and Distortion (`lensShading`, `lensDistortion`, the Detail tool's;
+///   `LensShading`, `LensDistortion`): the lens's shading taken out before anything else, and its
+///   distortion first in the frame's geometry, by its Lensfun profiles (the distortion's kept with
+///   the edit, `distortionProfile`). New edits start at all of both; earlier edits open at none,
+///   so render as they did. Only edits that use either are saved as 36, so older apps, which
+///   would drop them, leave those alone.
+/// - 37: Shadows' and Highlights' regional share on the frame's areas (`areaTone`, `AreaTone`),
+///   with its own slider each (Area: `shadowsLocal`, `highlightsLocal`). New edits; earlier
+///   edits keep the neighbourhood. Only edits that use it are saved as 37.
 public struct EditSettings: Codable, Equatable, Sendable {
-    public static let currentVersion = 35
+    public static let currentVersion = 37
+    /// The first version with Shadows and Highlights on the areas; edits without it save as an earlier one.
+    static let areaToneVersion = 37
+    /// The first version with Vignetting and Distortion; edits without them save as an earlier one.
+    static let lensShadingVersion = 36
     /// The first version with hand-made masks' tone blended in stops; edits without them save as an earlier one.
     static let drawnStopsVersion = 35
     /// The first version with each person's own Portrait values; edits without them save as an earlier one.
@@ -483,6 +496,37 @@ public struct EditSettings: Codable, Equatable, Sendable {
     /// Lens Blur over the whole frame, 0…1 (`LensBlur`): the bokeh already there smoothed, as a
     /// faster lens would have left it; what's in focus stays as it is. Each mask's adds to it.
     public var lensBlur: Double = 0
+    /// Vignetting, 0…1 (`LensShading`): how much of the lens's shading is taken out (the gain to
+    /// this power), for a lens with a profile. None in `EditSettings()` and earlier edits; new
+    /// edits start at `defaultLensShading`.
+    public var lensShading: Double = 0
+    /// Where a new edit's Vignetting starts: all of it, as Lightroom and Capture One do.
+    public static let defaultLensShading = 1.0
+    /// Distortion, 0…1 (`LensDistortion`): how much of the lens's distortion is undone, with the
+    /// picture enlarged just enough that no edge is empty. None in `EditSettings()` and earlier
+    /// edits; new edits start at `defaultLensDistortion`.
+    public var lensDistortion: Double = 0
+    /// Shadows' and Highlights' regional share (`shadowsLocal`, `highlightsLocal`) acts on the
+    /// frame's areas (`AreaTone`'s grid: dark areas lifted or deepened as wholes, bright areas
+    /// raised or brought under white) rather than on each pixel's neighbourhood (the analysis'
+    /// base layer, about 2 % of the long edge). New edits; earlier ones keep the neighbourhood.
+    public var areaTone = false
+    /// Whether Shadows or Highlights act on the areas (`areaTone`) with any strength.
+    var usesAreaTone: Bool {
+        areaTone && (abs(shadows * effectiveShadowsLocal) > 0.001 || abs(highlights * effectiveHighlightsLocal) > 0.001)
+    }
+    public static let defaultLensDistortion = 1.0
+    /// The photo's lens's distortion as it was first opened (`EditRenderer.Source.distortionProfile`):
+    /// kept with the edit, so it renders without the photo (the geometry, exports) and the same
+    /// always (a newer database changes nothing). Nil for a lens without a profile.
+    public var distortionProfile: LensDistortion.Profile?
+    /// The photo's lens's shading as it was first opened (`EditRenderer.Source.shadingProfile`):
+    /// kept with the edit, as `distortionProfile`. Nil for a lens without a profile.
+    public var shadingProfile: LensShading.Correction?
+    /// Whether Vignetting and Distortion do anything: an amount and a profile.
+    var usesLensShading: Bool { lensShading > 0.001 && shadingProfile != nil }
+    var usesLensDistortion: Bool { lensDistortion > 0.001 && distortionProfile != nil }
+    var usesLensProfiles: Bool { usesLensShading || usesLensDistortion }
     /// The three as one set of detail sliders.
     var detail: MaskAdjustments {
         get { MaskAdjustments(clarity: clarity, texture: texture, sharpening: sharpening) }
@@ -804,32 +848,52 @@ public struct EditSettings: Codable, Equatable, Sendable {
         s.baseExposure = source.filmBaseExposure
         s.noise = source.tunedNoise
         s.focal35 = source.focal35
+        (s.distortionProfile, s.shadingProfile) = (source.distortionProfile, source.shadingProfile)
+        return s
+    }
+
+    /// What Auto, the masks and the analysis measure `source` on: `EditSettings()` with all of the
+    /// lens's vignetting corrected when there's a profile of it (`LensShading`), so they judge the
+    /// light the picture shows, not corners the correction then brightens (Dec 21). Distortion
+    /// isn't in it: it only moves pixels, after the measuring (`EditRenderer.geometry`).
+    static func measuring(_ source: EditRenderer.Source) -> EditSettings {
+        var s = EditSettings()
+        s.shadingProfile = source.shadingProfile
+        s.lensShading = source.shadingProfile == nil ? 0 : defaultLensShading
         return s
     }
 
     /// No edits, on the default stock (as a new edit opens), keeping this edit's base exposure
     /// and lens (Reset).
     public var cleared: EditSettings {
-        var s = EditSettings().withNewEditDefaults
-        (s.baseExposure, s.focal35) = (baseExposure, focal35)
-        return s
+        var s = EditSettings()
+        (s.baseExposure, s.focal35, s.distortionProfile, s.shadingProfile) = (baseExposure, focal35, distortionProfile, shadingProfile)
+        return s.withNewEditDefaults  // after the profiles: Vignetting and Distortion start by them
     }
 
-    /// These settings with a new edit's defaults: the default stock and Intensity, and Soften.
+    /// These settings with a new edit's defaults: the default stock and Intensity, Soften,
+    /// Vignetting and Distortion, and Shadows and Highlights on the areas (`areaTone`).
     /// (`EditSettings()` stays on Standard with no Soften: it is what an edit saved without them
     /// means, and what Auto and the masks measure on.)
     var withNewEditDefaults: EditSettings {
         var s = self
         (s.stock, s.stockAmount) = (StockLibrary.defaultID, StockLibrary.defaultAmount)
         s.soften = Self.defaultSoften
+        // Vignetting and Distortion: all of each the photo's lens has a profile of, none otherwise
+        // (so an edit doesn't claim to use them and save as 36 for nothing).
+        s.lensShading = s.shadingProfile == nil ? 0 : Self.defaultLensShading
+        s.lensDistortion = s.distortionProfile == nil ? 0 : Self.defaultLensDistortion
+        s.areaTone = true
         return s
     }
 
     /// What Before (press and hold) shows: no edits (`cleared`) but the crop, straighten,
-    /// rotation and mirror, so only the look and light change.
+    /// rotation and mirror, and the lens's Distortion (part of the frame too), so only the look
+    /// and light change.
     public var before: EditSettings {
         var s = cleared
         s.copy(.geometry, from: self)
+        (s.lensDistortion, s.lensShading) = (lensDistortion, lensShading)
         return s
     }
 
@@ -851,6 +915,7 @@ public struct EditSettings: Codable, Equatable, Sendable {
             (temperature, tint) = (o.temperature, o.tint)
             (exposure, contrast, highlights, shadows) = (o.exposure, o.contrast, o.highlights, o.shadows)
             (whites, blacks, dehaze) = (o.whites, o.blacks, o.dehaze)
+            areaTone = o.areaTone
         case .color:
             (vibrance, saturation, soften) = (o.vibrance, o.saturation, o.soften)
             (grading, studio) = (o.grading, o.studio)
@@ -862,7 +927,7 @@ public struct EditSettings: Codable, Equatable, Sendable {
             portraitPeople = o.portraitPeople
         case .detail:
             (texture, clarity, sharpening, noise) = (o.texture, o.clarity, o.sharpening, o.noise)
-            lensBlur = o.lensBlur
+            (lensBlur, lensShading, lensDistortion) = (o.lensBlur, o.lensShading, o.lensDistortion)
         case .removals:
             removals = o.removals
         case .geometry:
@@ -892,7 +957,8 @@ public struct EditSettings: Codable, Equatable, Sendable {
     public func sameDecode(as other: EditSettings) -> Bool {
         baseExposure + exposure == other.baseExposure + other.exposure
             && temperature == other.temperature && tint == other.tint
-            && noise == other.noise
+            && noise == other.noise && lensShading == other.lensShading && shadingProfile == other.shadingProfile
+            && usesLensProfiles == other.usesLensProfiles
             && renderedPatches == other.renderedPatches
     }
 
@@ -907,7 +973,8 @@ public struct EditSettings: Codable, Equatable, Sendable {
         case layers, removals
         case noise, faceSkin, faceBlemishes, faceTeeth, faceLips, faceBrowShadow, faceUnderEyes
         case faceEyeWhites = "faceEyes", faceIris, faceHairDefinition = "faceHair", faceHairColor
-        case texture, clarity, sharpening, lensBlur
+        case texture, clarity, sharpening, lensBlur, lensShading, lensDistortion, distortionProfile, shadingProfile
+        case areaTone
         case people = "portraitPeople"
         case stock, stockAmount
         case grading, studio
@@ -992,6 +1059,11 @@ public struct EditSettings: Codable, Equatable, Sendable {
         clarity = try c.decodeIfPresent(Double.self, forKey: .clarity) ?? 0
         sharpening = try c.decodeIfPresent(Double.self, forKey: .sharpening) ?? 0
         lensBlur = try c.decodeIfPresent(Double.self, forKey: .lensBlur) ?? 0
+        lensShading = try c.decodeIfPresent(Double.self, forKey: .lensShading) ?? 0
+        lensDistortion = try c.decodeIfPresent(Double.self, forKey: .lensDistortion) ?? 0
+        areaTone = try c.decodeIfPresent(Bool.self, forKey: .areaTone) ?? false
+        distortionProfile = try? c.decodeIfPresent(LensDistortion.Profile.self, forKey: .distortionProfile)
+        shadingProfile = try? c.decodeIfPresent(LensShading.Correction.self, forKey: .shadingProfile)
         stock = try c.decodeIfPresent(String.self, forKey: .stock) ?? StockLibrary.standardID
         stockAmount = try c.decodeIfPresent(Double.self, forKey: .stockAmount) ?? 1
         colorGrading = try c.decodeIfPresent(ColorGrading.self, forKey: .grading) ?? ColorGrading()
@@ -1041,7 +1113,7 @@ public struct EditSettings: Codable, Equatable, Sendable {
     var forStorage: EditSettings {
         var s = self
         // The newest feature it uses, else the oldest version this format is still read as.
-        let uses = [(Self.drawnStopsVersion, !drawnLightBlend && activeLayers.contains { $0.hasDrawnParts && $0.adjustments.usesTone }), (Self.portraitPeopleVersion, !portraitPeople.isEmpty), (Self.blemishesVersion, faceBlemishes > 0.001), (Self.portraitVersion, usesPortraitFormat), (Self.eyeShadowsVersion, usesEyeShadows), (Self.studioVersion, studio != nil || refinedVersion != nil), (Self.sharpenerVersion, noise?.usesSharpenerControls == true), (Self.softenVersion, soften > 0.001), (Self.skinUniformityVersion, activeLayers.contains { $0.adjustments.usesUniformity }),
+        let uses = [(Self.areaToneVersion, usesAreaTone), (Self.lensShadingVersion, usesLensProfiles), (Self.drawnStopsVersion, !drawnLightBlend && activeLayers.contains { $0.hasDrawnParts && $0.adjustments.usesTone }), (Self.portraitPeopleVersion, !portraitPeople.isEmpty), (Self.blemishesVersion, faceBlemishes > 0.001), (Self.portraitVersion, usesPortraitFormat), (Self.eyeShadowsVersion, usesEyeShadows), (Self.studioVersion, studio != nil || refinedVersion != nil), (Self.sharpenerVersion, noise?.usesSharpenerControls == true), (Self.softenVersion, soften > 0.001), (Self.skinUniformityVersion, activeLayers.contains { $0.adjustments.usesUniformity }),
                     (Self.maskColorToolsVersion, activeLayers.contains { $0.adjustments.usesColorTools }),
                     (Self.drawnHighlightsVersion, activeLayers.contains { $0.region.isDrawn && $0.adjustments.usesHighlights }),
                     (Self.lensBlurVersion, abs(lensBlur) > 0.001 || activeLayers.contains { $0.adjustments.usesLensBlur }), (Self.removalsVersion, !removals.isEmpty), (Self.uprightVersion, usesUpright), (Self.maskSelectionsVersion, layers.contains { $0.isCombined || $0.isDrawn }),
@@ -1096,6 +1168,12 @@ public struct EditSettings: Codable, Equatable, Sendable {
         return RefinedStocks.shared.version(id)?.isReadable ?? true
     }
 
+    /// Brought up to this app's version when it can be, else as stored (a newer app's kept, so
+    /// it isn't lost): for an edit kept alongside a recipe (an Auto baseline, an Auto miss).
+    var openedOrStored: EditSettings { Self.opened(self) ?? self }
+    /// For storage, a newer app's kept as it is (`openedOrStored`'s other half).
+    var storedKeepingNewer: EditSettings { isFromNewerApp ? self : forStorage }
+
     /// `decode` for an edit already decoded (as a library variant's recipe is, inside its file).
     static func opened(_ decoded: EditSettings) -> EditSettings? {
         guard !decoded.isFromNewerApp else { return nil }
@@ -1136,6 +1214,8 @@ extension EditSettings {
     public mutating func prepareForEditing(on source: EditRenderer.Source) -> [OpeningChange] {
         var changes: [OpeningChange] = []
         if focal35 == 0 { focal35 = source.focal35 }
+        if distortionProfile == nil { distortionProfile = source.distortionProfile }
+        if shadingProfile == nil { shadingProfile = source.shadingProfile }
         if needsBaseExposure {
             baseExposure = source.filmBaseExposure
             needsBaseExposure = false

@@ -47,6 +47,9 @@ let package = Package(
                 .copy("Resources/EFFICIENTVIT_LICENSE.txt"),
                 .copy("Resources/LAMA_LICENSE.txt"),
                 .copy("Resources/DEPTH_ANYTHING_LICENSE.txt"),
+                // Lensfun's vignetting (tools/lensfun-export.py; CC BY-SA 3.0, licence alongside).
+                .copy("Resources/LensShading.json"),
+                .copy("Resources/LENSFUN_LICENSE.txt"),
             ]
         ),
         .testTarget(

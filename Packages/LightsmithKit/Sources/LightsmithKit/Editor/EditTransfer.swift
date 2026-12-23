@@ -298,10 +298,12 @@ private struct Paste {
         case .regions:
             if gradients { copyCustomLayers() }
         case .detail:
-            // Noise reduction stays the target's: it's set for each photo's ISO.
-            let noise = result.noise
+            // Noise reduction stays the target's: it's set for each photo's ISO. So do Vignetting
+            // and Distortion: they're for the target's own lens (an older edit's none would turn
+            // them off).
+            let (noise, lensShading, lensDistortion) = (result.noise, result.lensShading, result.lensDistortion)
             result.copy(.detail, from: source)
-            result.noise = noise
+            (result.noise, result.lensShading, result.lensDistortion) = (noise, lensShading, lensDistortion)
         case .geometry:
             if auto {
                 // The target's own upright, with its own crop.

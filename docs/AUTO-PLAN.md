@@ -148,6 +148,20 @@ What changes in the plan:
    solve for, at most 12 (`AutoTuning.skinGreenShare`, `skinGreenCap`); the chroma rule left
    as it is. On the 33 edits: tint error 2.20 → 2.01, temperature 6.5 mireds unchanged, skin
    edge 2.1° → 2.2° (DSCF4840: tint −18 → −12, owner −8).
+   Dec 20, the skin split (a prototype, removed): the global white balance followed the light
+   only, and pale skin's warmth, or a cast the frame's neutral pixels disputed, went on Skin's
+   Temperature and Tint. Blind pairs (`WhiteBalancePairsTests`): Auto as it was beat it 12 to 4
+   (3 of 4 repeats the same); the owner's own white balance beat it (Auto, on most of those
+   photos) 18 to 6, 6 "looks the same", every repeat with a choice the same. Where Auto beat the
+   owner: DSCF6313 (+44), 6405, 4489, 4431, 1945, 3646. The session is now `owner`, the owner's
+   white balance against Auto's.
+   Dec 20, skin yellow of the band: temperature and tint together, by the least visible move
+   that puts the edge on the line (15 mireds weighing as 6 tint, the pairs' threshold), cooler
+   and more magenta only, magenta at most 12 (`AutoTuning.skinMagentaCap`), where it was
+   temperature alone. On the 33 edits: temperature error 6.6 → 5.6 mireds (with skin 8.3 →
+   6.7, indoor 9.5 → 5.2), tint 1.96 → 1.60, skin edge 2.1° → 2.2°. DSCF3339 had no move
+   (owner tint +12): now −6 mireds, +12. Tried first: holding the skin's chroma as the red side
+   does (tint up to +29, DSCF0831 and 3657 warmed); without the magenta cap (DSCF3339 −32, +29).
 4. **Keep the mood for natural low light and fire**: golden, dusk and fire skip or soften the
    skin solve. **Indoor goes 70 % of the way** (owner, Dec 1: "I might have overdone it a bit;
    tone back my correction by 30 % so we keep some of that tungsten tonality"): Auto makes 70 %
@@ -289,6 +303,237 @@ The unedited start (stock constant + DR stops) already matches the camera JPEG's
   (how much of the frame is near black or near white, and how much of the mid-tones is
   empty). Low-key and high-key frames get a shifted target and a smaller cap.
 - **Cap**: ±2.5 EV from the start (±1 for low/high-key): the owner went to +1.80.
+- **Measured on the lens-corrected decode** (Dec 21, `EditSettings.measuring`): Auto, the
+  masks and the analysis decode with the lens's vignetting corrected when Lensfun has a profile
+  (Detail › Lens, at its default), `ReferenceDecode.version` 2, `MeasurementKey` 5. Auto sheet
+  (`AutoSheetTests`), 65 samples, uncorrected → corrected: Auto exposure lower on almost all,
+  median −0.06, mean −0.09, most −0.42 (DSCF8243), −0.37 (DSCF1660), −0.28 (DSCF4489). On the
+  33 edits: exposure error 0.30 → 0.34; owner minus Auto mean +0.12 → +0.21, median +0.04 →
+  +0.22; error with the mean bias taken out 0.30 → 0.31; Auto more than 0.15 darker than the
+  owner on 13 → 17. Temperature 7.01 → 6.63 mireds, tint 1.60 → 1.58, highlights 10.35 →
+  10.22, shadows 9.43 → 9.39. The owner's edits were made on uncorrected renders (Vignetting
+  didn't exist), so their Exposure includes some lift for dark corners.
+- **The iPhone's brightness as the reference** (Dec 21, owner's pick). `AppleLookProbeTests`
+  (Auto's variants in `IPhoneBrightness`), medians of output luma p50 / face p95, iPhone 46
+  photos against Auto on 65 samples (different scenes): all 49.0 / 68.8 against Auto 46.7 /
+  72.9; shade 45.8 / 72.8 against 39.5 / 72.9; sun 57.2 / 61.5 against 54.3 / 71.8; indoor
+  46.8 / 65.4 against 49.0 / 72.8. Exposure offsets by light (sun +0.20, shade +0.40, indoor
+  −0.15, in `sceneRules`) took all to 49.8, sun 56.2, indoor 47.5, shade 39.4: 12 of Auto's 16
+  shade photos are portraits held by the skin cap (faces 72–75), and the iPhone's shade
+  portraits keep faces there too (72.8) with the frame 10 luma brighter (47.2 against 36.8).
+  Shade Shadows +0.20: 40.4; skin cap 80: 41.4 (faces 77.3). Shadows' local part reads a base
+  layer smoothed over 2 % of the long edge, knee 2 stops under mid-grey: it can't lift an area
+  whole. The background pull (`AutoBackground`) is off for now (owner, Dec 21).
+- **The iPhone's tone on the still life** (`IPhoneGainMapProbeTests`, `tools/gain-map.py`; the
+  iPhone's picture registered onto the X-T1's linear light, strong edges left out). One global
+  curve explains 82 % of the iPhone's output (sd 2.54 stops; left sd 1.08), Auto's 100 % (left
+  0.04: its Shadows +0.24 and Highlights −0.28 did almost nothing local here). What's left of
+  the iPhone's, by scale: 48 % under 0.5 % of the long edge (registration, sharpening), 33 %
+  0.5–5 %, 5 % over 5 % (sd 0.13 stops at 5–10 %, 0.09 at 10–20 %); smoothed at 5 %, p5 −0.61,
+  p95 +0.12 stops. Whole objects move: the dark monitor lifted, the dark bookcase and the low
+  left wall darker. Its curve against Auto's (each at its own exposure, stops from mid-grey):
+  scene −3 → −3.4 / −2.6, −1 → −0.45 / −0.10, 0 → +0.68 / +0.94, +1 → +1.94 / +1.71: steeper
+  through the mid-tones, whites higher, deep shadows held up (−4.7 at most, Auto −6.2). An
+  evenly lit room: it doesn't test shade portraits.
+  As a bilateral grid (`tools/gain-grid.py`: a gain per tile × bin of scene brightness,
+  trilinear, held smooth; scored on held-out 48 px blocks; pixels off their neighbourhood by
+  0.4 stops or the curve by 2 left out, the screens and parallax: 1 % had been past ±4 stops,
+  the wall's own spread 0.03). Left after the curve: sd 0.42 stops, 0.30 at object scale (1 %).
+  Object scale explained, plain smooth map (1 bin) against 4 bins: 4 tiles 22 → 58 %, 8 tiles
+  35 → 66 %, 16 tiles 57 → 76 %, 32 tiles 75 → 82 % (best; 8 and 16 bins no better). The gain's
+  slope with scene brightness p5 −0.38, p50 +0.02, p95 +0.43 stops per stop; over the frame p5
+  −0.76, p95 +0.26 stops: here mostly dark things taken darker as wholes (the desk's underside,
+  the bookcase, the photo's frame), the wall's right side a little lighter. Part of what the
+  bins take may be colour rendering (an object's luma differing between the two pipelines).
+- **Area statistics** (`tools/area-stats.py` on `AppleLookProbeTests`' pictures, saved with
+  LIGHTSMITH_LOOK_SAVE=1): each picture's area map (8 tiles × 4 bins of its own brightness),
+  stops from mid-grey, medians. All: iPhone (46) area p5 / p50 / p95 −3.80 / +0.20 / +1.48,
+  range 5.20, detail sd 0.55, face over frame +1.15; Auto (69) −2.90 / +0.10 / +1.52, range
+  4.22, detail 0.50, face +1.52; owner (33) −4.17 / +0.23 / +1.59, range 5.33, detail 0.51,
+  face +1.42. Shade: iPhone −4.08 / +0.00 / +1.30, range 5.18, face +1.40; Auto −3.07 / −0.41
+  / +1.48, range 4.20, face +2.14; owner −4.17 / −0.20 / +1.54, range 5.41, face +2.13. Sun
+  range 4.84 / 3.71 / 4.23, indoor 5.62 / 5.16 / 6.13 (iPhone / Auto / owner). The owner
+  against Auto on the same 33 photos: dark areas (p5) −0.65 (lower on 73 %), p50 −0.13, p95
+  +0.11, range +0.72 (wider on 88 %), detail +0.03, face over frame +0.18 (19).
+  What lifts Auto's dark areas: Shadows at 0, all p5 −2.81 → −3.40, range 4.22 → 4.64 (shade
+  4.20 → 4.67, sun 3.71 → 4.18, indoor 5.15 → 5.72); without the region recipes −2.78, 4.17.
+- **Area tone, a prototype** (`AreaTone`, `EditSettings.areaDarks`, not saved, not in the
+  editor): a bilateral grid (8 tiles × 4 bins) of the light, each pixel's bin picked by the
+  analysis' base layer, cells under the middle area by more than 1 stop taken down by a slope
+  solved per photo so the dark areas (area p5) reach `targetDepth` under the middle as the
+  stock shows them (its curve with the edit's black offset, Intensity and Contrast). Tried:
+  a fixed slope 0.4 (all p5 −3.76, shade −3.65, indoor −5.30 past both references); the
+  target judged in light (indoor −6.33: the stock's toe and black offset deepen dark areas);
+  through the stock at 4.0 (all range 5.61, indoor 6.61: the stage reads its 256 px light
+  0.4–1.1 stops shallower than the picture shows). At 3.4, with Auto's Shadows at 0, area
+  range all 5.27 (iPhone 5.20, owner 5.33), shade 5.46 (5.18, 5.41), sun 4.61 (4.84, 4.23),
+  indoor 5.84 (5.62, 6.13); all p5 −3.88 (−3.80, −4.17); detail 0.49 (Auto 0.50); sun's
+  area p50 +0.77 → +0.50. Pairs: `WhiteBalancePairsTests` session `iphone`.
+  Blind pairs, desktop (answers kept in `build/auto-data/pairs-answers/`). Round 1, area tone
+  against Auto: 25 to 18 (p 0.36), 2 the owner marked as outliers; dark areas moved ¼–1.2
+  stops 19–8, over 1.2 stops 4–5 (Auto kept on DSCF1168, 0659, 2828, 3099, 2440); repeats 6
+  of 8. Owner: the contrast coming back is good, but on the Subject, people above all, dark
+  clothes (a dark green sweater) went too dark to see detail and a brunette's hair lost its
+  definition. Round 2, the Subject and people held back 75 % (`areaHold`) with Auto's Shadows
+  on them (`areaSubjectShadows`): against Auto 24 to 9 (p 0.014), 2 skipped; against round 1's
+  area tone on photos with people 5 to 10 (p 0.30); repeats 5 of 8 (3 of the 4 held-against-
+  area the same twice). Owner after round 2: hold 40 %, no Shadows on the held area.
+- **Bright areas** (Dec 21, finished pictures, medians, stops; iPhone / Auto / owner): bright
+  areas over the middle area (area p95 − p50) 1.25 / 1.25 / 1.38; pixel whites over the bright
+  areas (p99 − area p95) 0.84 / 0.69 / 0.72 (shade 1.03 / 0.72 / 0.73); detail inside bright
+  areas (sd of pixel − area where the area is a stop over the middle) 0.34 / 0.31 / 0.36;
+  p99.5 +2.39 / +2.26 / +2.46; mean share of the frame within 0.03 stop of white 0.34 % /
+  2.02 % / 1.93 %.
+- **Area tone's bright side** (Dec 21, `AreaTone.whites`): in bright areas each pixel's rise
+  over its own area (the guide) stretched, one-sided. With the dark side at the 40 % hold
+  (`auto-area`, whites 0.69, near white 1.99 %): stretch 0.35, whites 0.70 (near white 2.06 %);
+  and Auto's Highlights halved, 0.71 (2.45 %); stretch 1.2, 0.74 (2.26 %), shade 0.75. The
+  stock's shoulder takes the lift: the iPhone's whites sit higher with fewer pixels at white.
+  The top of the picture (pixel p90 / p95 / p98 / p99 / p99.5 / p99.9, medians): iPhone
+  +1.83 / +2.03 / +2.23 / +2.32 / +2.39 / +2.46, `auto-area` +1.69 / +1.93 / +2.09 / +2.17 /
+  +2.26 / +2.45, owner +1.90 / +2.12 / +2.29 / +2.40 / +2.46 / +2.47. Over each picture's
+  middle area instead (p95 / p99 / p99.5; the middle area itself from mid-grey): iPhone +1.74 /
+  +2.07 / +2.14 (+0.20), `auto-area` +1.87 / +2.16 / +2.19 (+0.11), Highlights halved +1.90 /
+  +2.15 / +2.19 (+0.16), owner +1.95 / +2.12 / +2.16 (+0.23): the gap above is the middle's
+  level (exposure), not the top's. Pictures with over 2 % of the frame at white: iPhone 1 of
+  46, `auto-area` 13 of 69 (Highlights halved 18), owner 7 of 33.
+- **Area tone's bright side, as a ceiling** (Dec 21, replaces the stretch; `AreaTone.headroom`):
+  in the dark side's zones, areas over a stop above the middle area that the picture shows
+  within `headroom` of white come down as wholes to it, never under a stop over the middle.
+  Auto's 13 pictures over 2 % at white: about 8 with bright areas far over the middle (1.3–2.8
+  stops), 5 bright throughout (middle +0.9 to +1.7, bright areas 0.4–0.9 over it), left as
+  Exposure's. With the dark side (`auto-contrast` against `auto-area`): headroom 0.6, pictures
+  over 2 % at white 5 (mean 0.89 %), bright areas over the middle 1.17, range 5.10, detail in
+  bright areas 0.30, p99 over the middle +2.07, 35 photos' bright areas moved; headroom 0.35:
+  6 (0.96 %), 1.24, 5.19, 0.31, +2.10, 29 moved. Left over 2 %: DSC_0089, DSCF0267, 0203,
+  2440, 2428 and one more (mostly bright throughout).
+  Blind pairs, desktop, headroom 0.35, on the 29 photos whose bright areas it moved (answers in
+  `build/auto-data/pairs-answers/iphone-bright-*`): both sides against the dark side alone 15
+  to 12 (p 0.70), 2 skipped; repeats 5 of 8 (dark side alone twice on DSCF3099, 4431, 0272;
+  both sides twice on DSCF0575, 9228767335). On the 13 photos over 2 % at white: both sides on
+  DSCF7376, 3213, 2828, 2440, 2428, DSC_0089; the dark side alone on DSCF3099, 9535 (the two
+  whose bright areas came down most, 0.40), 0003, 2065, 4431. By Auto's scene light (every
+  answer, repeats included): shade, the dark side alone 10 to 4 (1 the same); overcast 2 to 0;
+  sun 3 to 1 for both sides, golden 5 to 1, indoor 5 to 2, dusk 1 to 0. Owner: on DSCF3099 the
+  sky came in grey; on DSCF9535 (sun, snow) perhaps the snow went dull.
+- **Smart Contrast in the app** (Dec 21, owner: both sliders, Auto by the light): Darks
+  (`smartDarks`) and Lights (`smartLights`) in Light (edit version 37), the hold fixed at 40 %
+  on Darks only (`AreaTone.holdShare`), the grid measured from the analysis' decode
+  (`EditAnalysis.areaLevels`). Auto: Darks 1 with Shadows 0; Lights 1 less 1 × the shade and
+  overcast confidence (`Offsets.smartLights`). Finished pictures (`IPhoneBrightness`; iPhone /
+  Auto before (`auto-old`) / Auto / owner, medians): area p5 −3.80 / −2.81 / −3.79 / −4.17,
+  range 5.20 / 4.22 / 5.19 / 5.33 (shade 5.18 / 4.20 / 5.29 / 5.41, sun 4.84 / 3.71 / 4.48 /
+  4.23, indoor 5.62 / 5.15 / 5.90 / 6.13), middle area +0.20 / +0.22 / +0.09 / +0.23 (shade
+  0.00 / −0.32 / −0.53 / −0.20, sun +0.77 / +0.77 / +0.49 / +1.22); pictures over 2 % at white
+  1 of 46 / 13 of 69 / 7 of 69 / 7 of 33 (Darks alone 13, Lights in every light 6), bright
+  areas over the middle 1.25 / 1.25 / 1.25 / 1.38, p99 over the middle +2.07 / +2.07 / +2.15 /
+  +2.12. Still over 2 % with Auto: DSC_0089 (golden), DSCF0267 and 0203 (sun, bright
+  throughout), DSCF3099 and 4431 (shade), DSCF2440 and 2428 (indoor).
+- **Detail inside dark areas** (Dec 21; sd of pixel − its area, stops, where the area is over
+  a stop under the middle; medians, iPhone / Auto before / Auto with Darks / owner): 0.62 /
+  0.44 / 0.46 / 0.51; within a stop of the middle 0.41 / 0.39 / 0.39 / 0.40. Darks gives a
+  dark area one gain, so its texture keeps its ratios in light, and the stock's toe narrows
+  it in the picture as the area goes down.
+- **Shadows and Highlights on the areas** (Dec 21, owner: Darks and Lights folded into them,
+  with a slider for the share): on new edits (`EditSettings.areaTone`, version 37) their
+  regional share (`shadowsLocal`, `highlightsLocal`, shown as Shadows · Area and Highlights ·
+  Area, following the strength ramp until moved) acts on the area grid (`AreaTone`) instead of
+  the 2 % base layer; the tone curve keeps the rest. Shadows on the areas: negative deepens
+  (Darks; the Subject and people held 40 %), positive lifts dark areas as wholes (0.75 per stop
+  past the knee at full, at most 2.5 stops, fading out toward the photo's black by the pixel's
+  own light). Highlights on the areas: negative brings bright areas under white (Lights),
+  positive raises areas over a stop above the middle (0.5 per stop at full, never past 0.35
+  stop under white). Auto on new edits: Shadows −(`autoDarks`), all on the areas; Highlights
+  its fit, the share by the ramp. Darks and Lights (smartDarks, smartLights) removed.
+- **Show Tone Map** (Dec 21, Mac, Light › Tones eye): Change (how far each pixel moves, blue
+  darker, orange brighter; both parts, the area grid's, or the tone curve's) and Areas (each
+  pixel at its area's shown brightness, the dark and bright zones tinted). At full Shadows −
+  the middle area moves about 0.09 stop (the soft knee's tail).
+- **What Contrast could do** (Dec 21, `AreaToneProbeTests.testSpreadByContrast`,
+  build/auto-data/contrast-probe.json; the samples at Auto's exposure, Shadows and Highlights
+  0, Contrast −1…1 through the stock's curve). The probe's spread (area p95 − p5 shown)
+  matches the rendered pictures' (old Auto): correlation 0.90, 0.11 stop wider.
+  - Spread, quantiles 10/25/50/75/90: the samples' light 1.81 / 2.68 / 3.56 / 4.52 / 5.85;
+    their pictures at Contrast 0 2.14 / 3.25 / 4.40 / 5.10 / 6.76; old Auto 2.24 / 3.17 / 4.22
+    / 5.49 / 6.87; iPhone 3.36 / 4.36 / 5.20 / 6.33 / 7.24; owner 2.24 / 3.42 / 5.33 / 6.84 /
+    8.52.
+  - Where the spread sits (medians, picture stops from the middle area): iPhone dark −3.90,
+    bright +1.25; old Auto −2.76, +1.25. The iPhone's wider spread is all on the dark side.
+  - The iPhone's spread against the samples' light, by quantile: 0.99 × light + 1.66.
+    Contrast solved per photo to that: median 0.44 (quartiles 0.26, 0.77), 15 of 69 past 1,
+    8 under 0. At it the dark side goes −2.53 → −2.86, the bright +1.60 → +2.02: the stock's
+    toe takes most of what Contrast adds below the middle, its upper half little of it.
+  - Not pairs: the iPhone's scenes are assumed to spread as the samples' do.
+- **Our sliders fitted to the iPhone on the still life** (Dec 21, `StillLifeSliderFitTests`,
+  build/gain-map/fit-result.json and fit-*.png; target: the iPhone's output per ¼ stop of scene
+  light, medians away from edges, 33 bins, weighted by pixels; coordinate descent from Auto's
+  exposure). RMS from the iPhone's curve, stops: Auto 0.31; Exposure alone 0.29 (−0.10);
+  + Contrast 0.23 (+0.18); + Highlights 0.21 (Contrast +0.10, Highlights +1.00, at its end);
+  + Shadows 0.18 (Contrast −0.08, Highlights +0.90, Shadows −0.28); Exposure, Highlights,
+  Shadows, Whites, Blacks without Contrast 0.13 (−0.32, +0.45, −0.20, +0.48, +0.05); all six
+  0.14 (−0.27, Contrast +0.30, +0.73, +0.18, +0.20, +0.08); all six with Shadows and Highlights
+  on the areas 0.14 (Contrast +0.40). A superset scoring worse than its subset: the search
+  stops in different places on a flat surface, many settings about as near. Every fit with
+  Highlights has it positive (+0.45 to +1.00; Auto's −0.28). What the best leaves, per bin:
+  ±0.1–0.2 from −4.5 to +1.35 scene stops, alternating bin to bin (single objects); the
+  mid-tones (−0.9 to +0.1) 0.13–0.21 too bright; the deepest (under −5.4, 4 % of the pixels)
+  held up 0.3–0.5 where the iPhone goes on down to −7.6 from mid-grey (the floor about −7.0).
+- **Push and recover** (Dec 22, the owner's technique: Contrast until the ends start to crush,
+  then lift blacks and recover highlights; their 32 training edits are on Neutral with Contrast
+  left out on purpose, so they don't show it). `Targets.pushRecover`, `AutoTuning.pushCap` etc.,
+  trials at 512 px on the edit's stock; crushed = within 2 luma of the stock's own black or
+  white. Tried on the 69 samples (`AreaToneProbeTests.testPushNotes`):
+  - Both ends to 1 % crushed, then each back to 0.2 %: at Contrast 0 many frames already have
+    1–25 % there (night 84 %), so Contrast went to the cap where one end was far over and
+    Shadows +0.60 / Highlights −0.70 (the ends of Auto's ranges) on most.
+  - Either end 1 % more than at Contrast 0; blacks back to where they were, whites to where
+    they were or 1 %: Shadows at its end on 16 (it barely moves the deepest blacks), Highlights
+    on 20 (blown skies).
+  - With 0.3 % slack and, out of reach, as little as gets within it of the most the slider can:
+    Contrast q10/25/50/75/90 +0.06 / +0.10 / +0.23 / +0.43 / +0.63 (4 at the 0.8 cap), Shadows
+    0 / 0 / +0.07 / +0.19 / +0.27 (none at the end), Highlights −0.61 / −0.37 / −0.22 / 0 / 0
+    (1). Blind pairs against Auto: `WhiteBalancePairsTests` session `push`.
+  - The push lifts faces after exposure's skin cap (exposure first): on the 45 samples with
+    faces, the lightest skin on the edit's stock moved median +0.6 luma (q10 −2.8, q90 +2.9),
+    faces over 75 13 → 19; most where Contrast was high and nothing recovered (DSCF0659 85.6 →
+    90.6, DSCF5563 73.6 → 78.3, DSCF8111 81.6 → 85.5, DSCF7924 73.6 → 77.3).
+  - Each person held on their own instead (owner, Dec 22; `AutoPeople.swift`): with push and
+    recover, exposure no longer comes down for the lightest face; after the region recipe, each
+    face whose skin (95th) is over the cap gets its person's Person Exposure (−1.5 at full,
+    solved) to the cap, then Skin's Highlights the shine. A face no person mask places falls
+    back to the frame's exposure for it alone (none on the samples). Holds on 42 faces in 30
+    photos, −0.03 to −1.50 (DSCF3466 at full, face 100; 9228767335 −1.31, 97; DSCF4489 −1.34,
+    98).
+  - Blind pairs (Dec 22): the owner stopped at pair 6 of 43 (DSCF0659), today's Auto on the
+    right "so much better that it's not worth continuing". Pairs 1–6 had push and recover on
+    the left in 5. DSCF0659: Contrast +0.66, the lightest skin 92.6 → 98.9 before its person's
+    hold (−0.83), Shadows +0.27, Highlights −0.19.
+    What the owner saw: the exposure difference between the people and the scene, and the
+    contrast overcooked.
+  - Blind pairs, second run (Dec 22): per-person hold removed (the face cap as today), the push
+    unchanged. 35 photos, 43 answers: today's Auto 20, push 13, same 1, skip 1 (first answers).
+    8 repeats: 7 kept their answer, 1 went push → same. By the push's Contrast: up to +0.30,
+    Auto 9, push 6, same 1; +0.30 to +0.55, push 7, Auto 3, skip 1; over +0.55, Auto 9, push 1
+    (DSCF0240). With people Auto 16, push 11; without, Auto 4, push 2.
+  - Cap set to 0.5 (Dec 22): 15 of 69 samples came down to it; median Contrast stayed +0.23.
+- **Recover, then stretch** (Dec 22, the owner: on edits with Highlights and Shadows pulled way
+  back, a little Contrast to stretch the picture back; `Targets.stretch`):
+  - Still life (`StillLifeSliderFitTests`, `LIGHTSMITH_STRETCH=1`): Auto Highlights −0.28,
+    Shadows 0, p10–p90 spread 75.0 → 73.0 luma. Contrast giving back half of it +0.06, error
+    against the iPhone 0.264 stops; all of it +0.13, 0.239 (Auto 0.309). With all of it the
+    dark side from −4.5 to −2.5 stops is within ~0.1 of the iPhone; the iPhone stays 0.2–0.3
+    darker just under mid-grey, 0.2–0.25 brighter in the brights, and lifts the deepest blacks
+    (−7.4 against −7.75).
+  - Measured from the samples' p10–p90 spread it failed: on dark frames (DSCF2120, DSCF3478)
+    Contrast narrows p10–p90, on wide ones (DSCF4840) +0.5 gave back 3 luma. So Contrast is a
+    ramp on the sliders: share × (Highlights down + Shadows up), cap 0.5. Share 0.5: median
+    +0.12, quartiles +0.11/+0.15, max +0.27. Share 1.0 (in the pairs): about double.
+  - Blind pairs (Dec 22), share 1.0 against today's Auto: 35 photos, 43 answers. First answers
+    stretch 19, Auto 15, skip 1 (all answers 23–19). 8 repeats: 6 kept their answer, 2 flipped
+    (DSCF3099 stretch → Auto, DSCF3213 Auto → stretch). By Contrast: under +0.30, stretch 15,
+    Auto 10; +0.30 to +0.33, stretch 4, Auto 2 (+ DSCF2099 skipped at +0.50); +0.36 and over,
+    Auto 3 of 3 (DSCF0831, DSCF4840, DSCF2120). With people stretch 15, Auto 13; without 4–2.
+    Answers in `build/auto-data/pairs-answers/`.
 
 ### Highlights and shadows
 

@@ -18,7 +18,7 @@ final class EyeWhiteProbeTests: XCTestCase {
             let source = try EditRenderer.Source(url: url)
             let owner = try XCTUnwrap(AutoReference.edit(for: url))
             let sample = url.deletingPathExtension().lastPathComponent
-            let base = AutoAdjust.Scene.decodeSettings(for: owner)
+            let base = AutoAdjust.Scene.decodeSettings(for: owner, on: source)
             let scale = source.scale(forLongEdge: EditAnalysis.decodeLongEdge)
             let decoded = try EditRenderer.decode(source, settings: base, scale: scale)
             guard let cg = EditRenderer.context.createCGImage(decoded, from: decoded.extent, format: .RGBA8, colorSpace: SRGB.space),

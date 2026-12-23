@@ -190,6 +190,9 @@ public struct Variant: Codable, Equatable, Sendable {
     /// ran, or Reset cleared it. An older app drops it when it writes the variant back, which
     /// only means "based on Auto" isn't offered for it.
     public var auto: EditSettings?
+    /// The owner's Mark Auto Miss on this variant (`AutoMiss`), nil if never marked. An older app
+    /// drops it when it writes the variant back.
+    public var autoMiss: AutoMiss?
     /// A marker, so a sync doesn't bring a deleted variant back.
     public var deleted: Bool
     public var exports: [ExportRecord]
@@ -230,7 +233,7 @@ public struct Variant: Codable, Equatable, Sendable {
         return last.settingsHash == settingsHash ? .exported : .changedSinceExport
     }
 
-    private enum CodingKeys: String, CodingKey { case version, id, name, created, settings, auto, deleted, exports, modified }
+    private enum CodingKeys: String, CodingKey { case version, id, name, created, settings, auto, autoMiss, deleted, exports, modified }
 
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -251,7 +254,9 @@ public struct Variant: Codable, Equatable, Sendable {
             isReadOnly = true
         }
         // Kept as stored when this app can't open it (a newer app's), so it isn't lost.
-        auto = try c.decodeIfPresent(EditSettings.self, forKey: .auto).map { EditSettings.opened($0) ?? $0 }
+        auto = try c.decodeIfPresent(EditSettings.self, forKey: .auto)?.openedOrStored
+        // A miss that can't be read is dropped, not the variant.
+        autoMiss = (try? c.decodeIfPresent(AutoMiss.self, forKey: .autoMiss)) ?? nil
         if version > Self.currentVersion { isReadOnly = true }
     }
 
@@ -264,7 +269,8 @@ public struct Variant: Codable, Equatable, Sendable {
         try c.encode(name, forKey: .name)
         try c.encode(created, forKey: .created)
         try c.encode(settings.forStorage, forKey: .settings)
-        try c.encodeIfPresent(auto.map { $0.isFromNewerApp ? $0 : $0.forStorage }, forKey: .auto)
+        try c.encodeIfPresent(auto?.storedKeepingNewer, forKey: .auto)
+        try c.encodeIfPresent(autoMiss, forKey: .autoMiss)
         try c.encode(deleted, forKey: .deleted)
         try c.encode(exports, forKey: .exports)
         try c.encode(modified, forKey: .modified)

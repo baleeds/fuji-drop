@@ -40,6 +40,7 @@ struct EditorView: View {
         // library's background work carry on.
         .onDisappear { Task { [model] in await model.finish() } }
         .modifier(EditorLibraryActions(actions: actions, model: model))
+        .autoMissSheet($model.autoMissRequest) { model.writeAutoMiss($0, counted: $1, note: $2) }
         .sheet(isPresented: Binding(get: { model.timingReport != nil }, set: { if !$0 { model.timingReport = nil } })) {
             // A Done button: the scroll view, both ways, takes the swipe that would close it.
             NavigationStack {
@@ -191,6 +192,8 @@ struct EditorView: View {
                         EditPresetMenu(presets: actions.presets)
                     }
                     Divider()
+                    Button("Mark Auto Miss…", systemImage: "flag") { model.askAutoMiss() }
+                        .disabled(!model.canMarkAutoMiss)
                     Button("Report Black Frame", systemImage: "exclamationmark.bubble") { model.reportBlackFrame() }
                     Button(model.regeneratingMasks ? "Regenerating Masks…" : "Regenerate All Masks",
                            systemImage: "arrow.triangle.2.circlepath") { model.regenerateMasks() }
@@ -550,7 +553,9 @@ private struct ToolPanel: View {
                     // Their Local share follows their strength (FilmTuning.shadowsLocal(for:)).
                     SectionHeader("Tones")
                     EditSlider(.highlights, model: model)
+                    EditSlider(.highlightsArea, model: model)
                     EditSlider(.shadows, model: model)
+                    EditSlider(.shadowsArea, model: model)
                     EditSlider(.whites, model: model)
                     EditSlider(.blacks, model: model)
                     SectionHeader("Haze")
@@ -2659,6 +2664,10 @@ private struct DetailControls: View {
                 SharpeningEye(model: model)
             }
             SectionHeader("Lens")
+            // The lens's own shading and distortion taken out: each only for a lens with a profile of it.
+            ForEach([EditControl.lensShading, .lensDistortion], id: \.name) { control in
+                if EditControls.isAvailable(control, settings: model.settings) { EditSlider(control, model: model) }
+            }
             HStack(spacing: 8) {
                 EditSlider(.lensBlur, model: model)
                 IconButton(model.showBlurMap ? "eye.fill" : "eye", on: model.showBlurMap,

@@ -17,10 +17,12 @@ import Foundation
 /// - **The edge**: the Background's mask grown by `choke`: at −0.8 EV the Subject mask's reach
 ///   a pixel or two past the skin showed as a white rim (DSCF0267's arm); +0.15 drew a dark line.
 ///
-/// On (`enabled`) since the owner checked the sheet (`BackgroundMeterDataTests`), Dec 9.
+/// On (`enabled`) since the owner checked the sheet (`BackgroundMeterDataTests`), Dec 9. Off
+/// for now (owner, Dec 21): the iPhone's shade portraits lift the surroundings toward the faces
+/// instead, and the area tone work tries that (`docs/AUTO-PLAN.md`, Exposure).
 public enum AutoBackgroundTuning {
     /// Whether the editor pulls the background.
-    public static let enabled = true
+    public static let enabled = false
     /// The background's bright part over the Subject, stops, from which it's pulled in full; it
     /// eases in from `ramp` stops under. Of the 48 sample photos with a Subject, 8 at 2.5 or over
     /// (the owner's four edits at +2.75 to +2.97). From +2.0 the ramp reached DSCF0575 (−0.57,

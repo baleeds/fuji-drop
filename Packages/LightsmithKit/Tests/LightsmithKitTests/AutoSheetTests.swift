@@ -10,7 +10,10 @@ final class AutoAdjustTests: XCTestCase {
         var v = AutoAdjust.Values()
         (v.exposure, v.highlights, v.shadows, v.vibrance, v.temperature, v.tint) = (0.4, -0.3, 0.2, 0.1, 4800, 6)
         let applied = v.applied(to: s)
-        XCTAssertEqual(AutoAdjust.Values(applied), v)
+        // Contrast nil in `v` (left as the edit has it) reads back as the edit's.
+        var back = v
+        back.contrast = 0.3
+        XCTAssertEqual(AutoAdjust.Values(applied), back)
         // Everything Auto doesn't set is kept.
         XCTAssertEqual(applied.contrast, 0.3)
         XCTAssertEqual(applied.stock, "portra400")

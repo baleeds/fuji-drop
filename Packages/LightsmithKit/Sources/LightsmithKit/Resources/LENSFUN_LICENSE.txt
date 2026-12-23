@@ -1,0 +1,9 @@
+LensShading.json: lens vignetting calibrations from the Lensfun database
+(https://lensfun.github.io), exported by tools/lensfun-export.py from Lensfun 1.18.
+
+The Lensfun database is licensed under the Creative Commons Attribution-ShareAlike 3.0
+license (CC BY-SA 3.0): https://creativecommons.org/licenses/by-sa/3.0/
+
+Copyright the Lensfun contributors. The data in LensShading.json is an adaptation of the
+Lensfun database (only the vignetting calibrations, in another format) and is distributed
+under the same licence.

@@ -912,9 +912,33 @@ private struct LightControls: View {
         SectionHeader("Exposure")
         EditSlider(.exposure, model: model)
         EditSlider(.contrast, model: model)
-        SectionHeader("Tones")
+        HStack(spacing: 6) {
+            SectionHeader("Tones")
+            Button { model.toneMap = model.toneMap == nil ? .change(.both) : nil } label: {
+                Image(systemName: model.toneMap != nil ? "eye.fill" : "eye")
+                    .foregroundStyle(model.toneMap != nil ? Color.accentColor : .secondary)
+            }
+            .buttonStyle(.borderless)
+            .padding(.top, 12)
+            .help(model.toneMap != nil ? "Hide the tone map"
+                  : "Show the tone map: what Shadows and Highlights do, darkened blue and brightened orange")
+        }
+        if let shown = model.toneMap {
+            Picker("Tone map", selection: Binding(get: { shown }, set: { model.toneMap = $0 })) {
+                Text("Change").tag(ToneMapView.change(.both))
+                Text("Area").tag(ToneMapView.change(.area))
+                Text("Curve").tag(ToneMapView.change(.curve))
+                Text("Areas").tag(ToneMapView.areas)
+            }
+            .pickerStyle(.segmented)
+            .labelsHidden()
+            .help("Change: how far each pixel moves (Area: the area grid's part only; Curve: the tone curve's). "
+                  + "Areas: the areas the grid sees, at the brightness they'll get, the dark zone blue, the bright zone orange")
+        }
         EditSlider(.highlights, model: model)
+        EditSlider(.highlightsArea, model: model)
         EditSlider(.shadows, model: model)
+        EditSlider(.shadowsArea, model: model)
         EditSlider(.whites, model: model)
         EditSlider(.blacks, model: model)
         SectionHeader("Haze")
@@ -1255,6 +1279,10 @@ private struct DetailControls: View {
             SharpeningEye(model: model)
         }
         SectionHeader("Lens")
+        // The lens's own shading and distortion taken out: each only for a lens with a profile of it.
+        ForEach([EditControl.lensShading, .lensDistortion], id: \.name) { control in
+            if EditControls.isAvailable(control, settings: model.settings) { EditSlider(control, model: model) }
+        }
         HStack(spacing: 6) {
             EditSlider(.lensBlur, model: model)
             Button { model.showBlurMap.toggle() } label: {

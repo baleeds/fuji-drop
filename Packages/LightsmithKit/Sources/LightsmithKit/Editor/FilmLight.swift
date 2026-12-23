@@ -186,9 +186,12 @@ enum FilmLight {
     /// curve). `base`: the analysis' base layer laid over the picture (nil: each pixel's own
     /// luminance, so no local part).
     /// `black` (tests): protected black in stops from this stock's mid-grey, instead of the
-    /// photo's own capped at `FilmTuning.blackCap`.
+    /// photo's own capped at `FilmTuning.blackCap`. `neighbourhood` false: the regional share
+    /// isn't done here (new edits do it on the frame's areas, `AreaTone`); the tone curve keeps
+    /// the rest.
     static func shadowsHighlights(_ light: CIImage, settings s: EditSettings, middleGrey: Double,
-                                  base: CIImage?, analysis: EditAnalysis?, black: Double? = nil) -> CIImage {
+                                  base: CIImage?, analysis: EditAnalysis?, black: Double? = nil,
+                                  neighbourhood: Bool = true) -> CIImage {
         let t = FilmTuning.self
         // Not clamped: the sliders give −1…1, and the gate's calibration goes beyond.
         let shadows = s.shadows * t.toneReach, highlights = s.highlights * t.toneReach
@@ -198,10 +201,11 @@ enum FilmLight {
         // Stops vs this stock's mid-grey from stops vs 0.18.
         let black = black ?? min((analysis?.blackStops ?? t.blackCap) + shift + log2(0.18 / middleGrey), t.blackCap)
         let grey = CIVector(x: middleGrey, y: shift, z: black, w: 0)
+        let local = neighbourhood ? 1.0 : 0.0
         let sh = CIVector(x: 1 - shLocal, y: pow(2, t.shadowsGlobal.strength * shadows) - 1,
-                          z: middleGrey * pow(2, t.shadowsGlobal.knee), w: shLocal * t.shadowsLocalStrength * shadows)
+                          z: middleGrey * pow(2, t.shadowsGlobal.knee), w: local * shLocal * t.shadowsLocalStrength * shadows)
         let hi = CIVector(x: 1 - hiLocal, y: pow(2, -t.highlightsGlobal.strength * highlights) - 1,
-                          z: middleGrey * pow(2, t.highlightsGlobal.knee), w: hiLocal * t.highlightsLocalStrength * highlights)
+                          z: middleGrey * pow(2, t.highlightsGlobal.knee), w: local * hiLocal * t.highlightsLocalStrength * highlights)
         let region = base ?? EditRenderer.grey(light)
         return apply("filmShadowsHighlights", light, [region, grey, sh, hi])
     }

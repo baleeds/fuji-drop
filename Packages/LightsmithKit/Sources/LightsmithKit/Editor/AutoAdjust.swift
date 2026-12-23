@@ -9,6 +9,31 @@ public enum AutoTuning {
     public static let highlightsRange = -0.70...0
     public static let shadowsRange = 0...0.60
     public static let vibranceRange = -0.20...0.25
+    /// Push and recover (the owner's own technique, Dec 22, `docs/AUTO-PLAN.md`, Exposure;
+    /// `ContrastMode.pushRecover`): Contrast pushed until either end starts to crush, at most
+    /// `pushCap` (held back on fog by its confidence), then Shadows and Highlights bring back
+    /// what crushed. Crushed: a pixel of the trial picture (512 px, so a glint barely counts)
+    /// within `crushMargin` luma (0–100) of the stock's own black or white (its curve at the
+    /// ends, as the edit calls it). Starting to crush: `pushShare` more of the frame there than
+    /// before the push (on the samples 1–25 % already sits there at Contrast 0: night, deep
+    /// shade, skies). Brought back: blacks to where they were (a night or a low-key frame keeps
+    /// its black), whites to where they were or `whiteShare`, the less. The cap from blind pairs
+    /// (Dec 22): at 0.8 pushes over +0.55 lost 9 to 1, +0.30 to +0.55 won 7 to 3.
+    public static let pushCap = 0.5, pushShare = 0.01, whiteShare = 0.01, crushMargin = 2.0
+    /// What recovery leaves of the frame over its target: Shadows barely moves the deepest
+    /// blacks (the stock's toe, black protection), so to the tenth of a percent it went to its
+    /// end on 16 of 69 samples, undoing the push.
+    public static let recoverSlack = 0.003
+    /// Recover, then stretch (the owner, Dec 22: "where I pulled highlights and shadows way back,
+    /// I added a little contrast to stretch the image back"; `ContrastMode.stretch`): after Auto's
+    /// Highlights and Shadows, Contrast `stretchShare` of their recovery (Highlights down plus
+    /// Shadows up), at most `stretchCap` (the push's cap, from its blind pairs). Not measured from
+    /// the picture: p10–p90 spread narrows with Contrast on dark frames and barely moves on wide
+    /// ones. On the still life +0.13 for Highlights −0.28 put back all the spread it took (nearest
+    /// the iPhone there), a share of 0.5, but that gave +0.11–0.15 on most samples, too little to
+    /// see; 1.0 puts most in the +0.2–0.3 the push's pairs held. Starting values (Dec 22), for
+    /// blind pairs.
+    public static let stretchShare = 1.0, stretchCap = 0.5
     /// White balance: in mireds from as-shot, and tint units.
     public static let temperatureCapMireds = 150.0
     public static let tintCap = 30.0
@@ -52,6 +77,14 @@ public enum AutoTuning {
     /// 4840) half won 3 of 3, DSCF7376's −21 the exception.
     public static let skinGreenShare = 0.8
     public static let skinGreenCap = 12.0
+    /// Moves the owner's eye finds about as visible: 15 mireds and 6 tint (blind pairs, Dec 10:
+    /// each told from the camera's as often). Skin yellow of the band goes to the line by the
+    /// least visible move in these units (`leastVisibleEdgeSolve`, Dec 20): the owner corrects
+    /// it with magenta as well as cooling (DSCF3339 tint +12; DSCF3657 −13 mireds, +5).
+    /// Its magenta at most this, as the green (`skinGreenCap`); temperature does the rest.
+    public static let skinMagentaCap = 12.0
+    public static let visibleMireds = 15.0
+    public static let visibleTint = 6.0
     /// What counts as skin colour (`Scene.skinHue`): luma (0–100) away from black and clipping,
     /// and hues between red and yellow (past those it's lips, eyes or noise), degrees from +Cb.
     static let skinHueLuma = 15.0...90.0
@@ -94,11 +127,12 @@ public enum AutoTuning {
         // sun as shot or a nudge (+3 beats 0: the classifier spreads sun photos onto shade and
         // golden), shade +19 to +21 every time, golden and dusk warmer still. Shade has no lean
         // (owner, Dec 6): its portraits' warmth comes from the skin rules (`whiteBalance`).
-        .sun: .init(skinTop: 10, warmth: 3),
+        .sun: .init(exposure: 0.20, skinTop: 10, warmth: 3),
+        .shade: .init(exposure: 0.40),
         // The skin's move toward its edge held back (skinHeld): indoor 30 % (owner, Dec 1: keep
         // some tungsten), golden half, dusk and fire all of it (their mood).
         .golden: .init(warmth: 9, skinHeld: 0.5),
-        .indoor: .init(skinHeld: 0.3),
+        .indoor: .init(exposure: -0.15, skinHeld: 0.3),
         .beach: .init(skinTop: 10),
         // Overcast (Dec 2): flat light has little range, so less shadow lift; the owner lifted
         // less than Auto on all six (−4 to −20). The +0.25 EV it had came from two no-subject
@@ -132,6 +166,10 @@ public enum AutoAdjust {
         public var highlights: Double = 0
         public var shadows: Double = 0
         public var vibrance: Double = 0
+        /// Nil: as the edit has it.
+        public var contrast: Double?
+        /// Shadows' share on the frame's areas (`EditSettings.shadowsLocal`); nil: as it was.
+        public var shadowsArea: Double?
         /// Nil: as shot.
         public var temperature: Double?
         public var tint: Double?
@@ -143,6 +181,8 @@ public enum AutoAdjust {
             highlights = s.highlights
             shadows = s.shadows
             vibrance = s.vibrance
+            contrast = s.contrast
+            shadowsArea = s.shadowsLocal
             temperature = s.temperature
             tint = s.tint
         }
@@ -151,6 +191,8 @@ public enum AutoAdjust {
         public func applied(to s: EditSettings) -> EditSettings {
             var s = s
             (s.exposure, s.highlights, s.shadows, s.vibrance) = (exposure, highlights, shadows, vibrance)
+            if let shadowsArea { s.shadowsLocal = shadowsArea }
+            if let contrast { s.contrast = contrast }
             (s.temperature, s.tint) = (temperature, tint)
             return s
         }
@@ -161,8 +203,10 @@ public enum AutoAdjust {
             var v = self
             v.exposure = clamp(exposure, -t.exposureCap...t.exposureCap)
             v.highlights = clamp(highlights, t.highlightsRange)
-            v.shadows = clamp(shadows, t.shadowsRange)
+            // On the areas (`shadowsArea`), Shadows deepens: as far as Darks reaches.
+            v.shadows = shadowsArea == nil ? clamp(shadows, t.shadowsRange) : clamp(shadows, -1...t.shadowsRange.upperBound)
             v.vibrance = clamp(vibrance, t.vibranceRange)
+            v.contrast = contrast.map { clamp($0, -1...1) }
             if let k = temperature {
                 let asShot = 1e6 / asShotTemperature
                 let mireds = clamp(1e6 / k, (asShot - t.temperatureCapMireds)...(asShot + t.temperatureCapMireds))
@@ -251,7 +295,7 @@ public enum AutoAdjust {
         /// `skyPull`: whether a white sky is pulled until its detail is back after the recipe
         /// (`AutoSky`; on, `AutoSkyTuning.enabled`, since the owner checked it, Dec 8).
         /// `backgroundPull`: whether a bright background behind people is pulled back
-        /// (`AutoBackground`; off, `AutoBackgroundTuning.enabled`, until it's checked).
+        /// (`AutoBackground`; off, `AutoBackgroundTuning.enabled`, Dec 21).
         /// `upright`: whether the photo is straightened by its lines (`AutoUpright`).
         public func withRegions(_ masks: EditMasks, skyPull: Bool = AutoSkyTuning.enabled,
                                 backgroundPull: Bool = AutoBackgroundTuning.enabled,
@@ -276,6 +320,16 @@ public enum AutoAdjust {
 
     /// What Auto aims for (`docs/AUTO-PLAN.md`, A1), from the owner's Neutral edits. Luma is as
     /// the waveform shows it (Rec.709 of the picture, 0–100).
+    /// How Auto sets Contrast against Highlights and Shadows (`Targets.contrastMode`).
+    public enum ContrastMode: Sendable, Equatable {
+        /// Highlights and Shadows from their fit (and Shadows on the areas); Contrast left.
+        case fit
+        /// Contrast pushed to the crush point, Shadows and Highlights recovering (`AutoTuning.pushCap`).
+        case pushRecover
+        /// As `fit`, then Contrast in proportion to the recovery (`AutoTuning.stretchShare`).
+        case stretch
+    }
+
     public struct Targets: Sendable, Equatable {
         /// Highlights and Shadows from how dark the subject's shadows sit at Auto's exposure
         /// (`Meter.darkEnd`, stops from mid-grey): the deeper, the more of the range needs
@@ -296,6 +350,16 @@ public enum AutoAdjust {
         public var skinShare = 1.0
         /// The light's raise to Skin's Highlights' target (`Offsets.skinTop`), luma.
         public var skinTop = 0.0
+        /// Edits with Shadows on the frame's areas (`EditSettings.areaTone`, Dec 21): Shadows
+        /// deepens the dark areas, all of it on the areas, as far as takes them to the target depth
+        /// (`AreaTone.autoDarks`) times `areaDarks` (deepening against Auto 25–18, the Subject and
+        /// people held 24–9; `docs/AUTO-PLAN.md`, Exposure). 0: Auto's Shadows fit, as before.
+        public var areaDarks = 1.0
+        /// Skin yellow of the band to the line by temperature and tint (`leastVisibleEdgeSolve`,
+        /// Dec 20); false: temperature alone, as before, for comparing the two.
+        public var yellowSkinTint = true
+        /// How Contrast is set against Highlights and Shadows (`ContrastMode`).
+        public var contrastMode = ContrastMode.fit
         public init(highlights: ToneFit, shadows: ToneFit, skinCap: Double, meter: MeterFit, vibrance: Double) {
             (self.highlights, self.shadows, self.skinCap, self.meter) = (highlights, shadows, skinCap, meter)
             self.vibrance = vibrance
@@ -509,10 +573,11 @@ public enum AutoAdjust {
         /// (`SceneClassifier`); empty without the models.
         public let classes: [SceneClass: Double]
 
-        /// What Auto decodes for `settings`: Neutral with nothing applied, as shot (Auto's white
-        /// balance starts from the camera's), keeping the edit's base exposure and noise reduction.
-        static func decodeSettings(for settings: EditSettings) -> EditSettings {
-            var b = EditSettings()
+        /// What Auto decodes for `settings` of `source`: Neutral with nothing applied, as shot
+        /// (Auto's white balance starts from the camera's), the lens's vignetting corrected
+        /// (`EditSettings.measuring`), keeping the edit's base exposure and noise reduction.
+        static func decodeSettings(for settings: EditSettings, on source: EditRenderer.Source) -> EditSettings {
+            var b = EditSettings.measuring(source)
             b.baseExposure = settings.baseExposure
             b.noise = settings.noise
             return b
@@ -522,7 +587,7 @@ public enum AutoAdjust {
         /// nil to measure.
         public convenience init(_ source: EditRenderer.Source, settings: EditSettings, faces: FaceParts? = nil,
                                 subject: SubjectMask? = nil, progress: Progress? = nil) throws {
-            let b = Self.decodeSettings(for: settings)
+            let b = Self.decodeSettings(for: settings, on: source)
             try self.init(PhotoReading(source, baseExposure: b.baseExposure, noise: .some(b.noise)),
                           faces: faces, subject: subject, progress: progress)
         }
@@ -669,11 +734,13 @@ public enum AutoAdjust {
         }
 
         /// The faces' skin on the vectorscope in the picture with `v`; nil without enough skin.
-        public func skinHue(_ v: Values) -> SkinHue? {
+        /// `only`: those faces' skin alone (indices into `faces`).
+        public func skinHue(_ v: Values, only: [Int]? = nil) -> SkinHue? {
             guard !faces.isEmpty else { return nil }
             let px = render(v)
             var angles: [Double] = [], chromas: [Double] = []
-            for i in faceSkin.joined() where AutoTuning.skinHueLuma.contains(Double(Self.luma(px, i))) {
+            let skin = only.map { $0.flatMap { faceSkin[$0] } } ?? Array(faceSkin.joined())
+            for i in skin where AutoTuning.skinHueLuma.contains(Double(Self.luma(px, i))) {
                 let c = Scopes.ycbcr(Double(px[i * 4]) / 255, Double(px[i * 4 + 1]) / 255, Double(px[i * 4 + 2]) / 255)
                 let angle = atan2(c.cr, c.cb) * 180 / .pi
                 guard AutoTuning.skinHueAngles.contains(angle) else { continue }
@@ -743,8 +810,115 @@ public enum AutoAdjust {
             }
             notes.append(String(format: "highlights %+.2f, shadows %+.2f: %@ dark end %+.2f stops", v.highlights, v.shadows,
                                 meter.subject ? "subject's" : "frame's", meter.darkEnd + v.exposure))
+            if t.contrastMode == .pushRecover {
+                notes.append(pushAndRecover(&v, settings: settings))
+            }
+            // On the areas last: the trials above (skin, white balance) are without it, as tested.
+            // Shadows deepens as far as takes the dark areas to the target depth in the edit's picture.
+            if t.contrastMode != .pushRecover, settings.areaTone, t.areaDarks > 0.001 {
+                var edit = v.applied(to: settings)
+                edit.shadows = 0
+                let shift = (edit.baseExposure + edit.exposure) - (analysis.decodedWith.baseExposure + analysis.decodedWith.exposure)
+                let darks = t.areaDarks * (EditRenderer.areaPicture(edit).map { AreaTone.autoDarks(analysis.areaLevels, shift: shift, picture: $0) } ?? 0)
+                (v.shadows, v.shadowsArea) = (-darks, 1)
+                notes.append(String(format: "shadows %+.2f, all on the areas: dark areas to %.1f stops under the middle", v.shadows, AreaTone.targetDepth))
+            }
+            if t.contrastMode == .stretch { notes.append(stretched(&v)) }
             let limited = v.limited(asShotTemperature: source.asShotTemperature, asShotTint: source.asShotTint)
             return Result(values: limited, notes: notes, edit: settings, scene: self, skinCap: skinCap, skinTop: t.skinTop)
+        }
+
+        /// The share of the trial picture with `v` (on the edit's stock, Intensity and area tone)
+        /// crushed at each end (`AutoTuning.crushMargin` of the stock's black or white).
+        func crushed(_ v: Values, settings: EditSettings, black: Float, white: Float) -> (black: Double, white: Double) {
+            var b = base
+            (b.stock, b.stockAmount, b.areaTone) = (settings.stock, settings.stockAmount, settings.areaTone)
+            let px = render(v, base: b)
+            var (k, w) = (0, 0)
+            for i in 0..<(width * height) {
+                let l = Self.luma(px, i)
+                if l <= black { k += 1 } else if l >= white { w += 1 }
+            }
+            let n = Double(max(width * height, 1))
+            return (Double(k) / n, Double(w) / n)
+        }
+
+        /// Recover, then stretch (`ContrastMode.stretch`): Contrast `AutoTuning.stretchShare` of the
+        /// recovery (Highlights down plus Shadows up; on the areas Shadows deepens, so not counted).
+        func stretched(_ v: inout Values) -> String {
+            let recovery = max(-v.highlights, 0) + max(v.shadows, 0)
+            let contrast = min(AutoTuning.stretchShare * recovery, AutoTuning.stretchCap)
+            v.contrast = contrast
+            return String(format: "stretch: contrast %+.2f for the recovery %.2f (highlights %+.2f, shadows %+.2f)",
+                          contrast, recovery, v.highlights, v.shadows)
+        }
+
+        /// Push and recover (`ContrastMode.pushRecover`): Contrast until both ends start to crush, then
+        /// Shadows and Highlights (within Auto's ranges) as little as brings each end back.
+        func pushAndRecover(_ v: inout Values, settings: EditSettings) -> String {
+            let t = AutoTuning.self
+            (v.highlights, v.shadows, v.contrast, v.shadowsArea) = (0, 0, 0, nil)
+            var b = base
+            (b.stock, b.stockAmount, b.areaTone) = (settings.stock, settings.stockAmount, settings.areaTone)
+            func lightestSkin(_ u: Values) -> Double? {
+                guard !faceSkin.isEmpty else { return nil }
+                let px = render(u, base: b)
+                return faceSkin.map { Double(percentile($0.map { Self.luma(px, $0) }, 0.95)) }.max()
+            }
+            let skinBefore = lightestSkin(v)
+            // The stock's own black and white as the edit calls it (luma 0–100 of a grey).
+            var edit = v.applied(to: settings)
+            edit.contrast = 0
+            guard let picture = EditRenderer.areaPicture(edit) else { return "push and recover: no stock" }
+            func lumaOf(_ shown: Double) -> Float {
+                let lin = min(max(0.18 * pow(2, shown), 0), 1)
+                return Float(100 * (lin <= 0.0031308 ? 12.92 * lin : 1.055 * pow(lin, 1 / 2.4) - 0.055))
+            }
+            func ends(_ c: Double) -> (Float, Float) {
+                var p = picture
+                p.contrast = c
+                let out = AreaTone.outputCurve(p)
+                return (lumaOf(out(AreaTone.lo - 2)) + Float(t.crushMargin), lumaOf(out(AreaTone.hi + 2)) - Float(t.crushMargin))
+            }
+            func crush(_ u: Values) -> (black: Double, white: Double) {
+                let (k, w) = ends(u.contrast ?? 0)
+                return crushed(u, settings: settings, black: k, white: w)
+            }
+            // The push: for each end the least Contrast that starts it crushing (bisection), the
+            // first of the two, capped; fog holds it back.
+            let cap = t.pushCap * (1 - min(max(classes[.fog] ?? 0, 0), 1))
+            let before = crush(v)
+            func reaching(_ end: KeyPath<(black: Double, white: Double), Double>) -> Double {
+                let limit = before[keyPath: end] + t.pushShare
+                func share(_ c: Double) -> Double { var u = v; u.contrast = c; return crush(u)[keyPath: end] }
+                if share(cap) < limit { return cap }
+                var (a, b) = (0.0, cap)
+                for _ in 0..<6 { let m = (a + b) / 2; if share(m) >= limit { b = m } else { a = m } }
+                return a
+            }
+            let (darkEnd, brightEnd) = (reaching(\.black), reaching(\.white))
+            v.contrast = min(darkEnd, brightEnd)
+            let pushed = crush(v)
+            // The recovery: Shadows up until the black end is back, Highlights down until the white is.
+            func least(_ range: ClosedRange<Double>, _ set: (inout Values, Double) -> Void,
+                       _ end: KeyPath<(black: Double, white: Double), Double>, to target: Double) -> Double {
+                func share(_ x: Double) -> Double { var u = v; set(&u, x); return crush(u)[keyPath: end] }
+                let far = abs(range.lowerBound) > abs(range.upperBound) ? range.lowerBound : range.upperBound
+                // Out of reach (a blown sky, a night's black): as little as gets near the most it
+                // can (at the slider's end it greyed skies, DSCF3099).
+                let target = max(target, share(far)) + AutoTuning.recoverSlack
+                if share(0) <= target { return 0 }
+                var (a, b) = (0.0, far)
+                for _ in 0..<6 { let m = (a + b) / 2; if share(m) <= target { b = m } else { a = m } }
+                return b
+            }
+            v.shadows = least(t.shadowsRange, { $0.shadows = $1 }, \.black, to: before.black)
+            v.highlights = least(t.highlightsRange, { $0.highlights = $1 }, \.white, to: min(before.white, t.whiteShare))
+            let after = crush(v)
+            let skin = skinBefore.map { String(format: "; lightest skin %.1f → %.1f", $0, lightestSkin(v) ?? $0) } ?? ""
+            return String(format: "push and recover: contrast %+.2f (dark end crushes at %+.2f, bright at %+.2f, cap %.2f), crushed black %.1f%% → %.1f%%, white %.1f%% → %.1f%%; shadows %+.2f, highlights %+.2f leave %.1f%% / %.1f%%",
+                          v.contrast ?? 0, darkEnd, brightEnd, cap, 100 * before.black, 100 * pushed.black, 100 * before.white, 100 * pushed.white,
+                          v.shadows, v.highlights, 100 * after.black, 100 * after.white) + skin
         }
 
         /// Where the skin's edge, falling in x (set into `v` by `set`) near `x0` where it's
@@ -798,7 +972,8 @@ public enum AutoAdjust {
                 solved = temperatureAndTintSolve(u, from: start, targets: (edge, c))
                 aim = String(format: "skin's edge %.0f° → %.0f°, chroma %.1f → %.1f", hue.edge, edge, hue.chroma, c)
             } else if hue.edge > band.upperBound {
-                solved = temperatureSolve(u, from: start, target: line, cooler: true, \.edge).map { ($0.mireds, shotTint) }
+                solved = t.yellowSkinTint ? leastVisibleEdgeSolve(u, from: start, target: line)
+                    : temperatureSolve(u, from: start, target: line, cooler: true, \.edge).map { ($0.mireds, shotTint) }
                 aim = String(format: "skin's edge %.0f° → %.0f°", hue.edge, line)
             } else if !chroma.contains(hue.chroma) {
                 let c = clamp(hue.chroma, chroma)
@@ -897,6 +1072,44 @@ public enum AutoAdjust {
                 guard moved != x, let next = f(moved) else { break }
                 (x, fx) = (moved, next)
                 if miss(fx) < best.miss { best = (x, miss(fx)) }
+            }
+            return best.x == x0 ? nil : (best.x.x, best.x.y)
+        }
+
+        /// Temperature and tint (from `start`'s mireds, its skin measured there, and tint as shot)
+        /// that bring the skin's edge to `target` by the least visible move: the edge is one
+        /// constraint, and each step goes along it weighted by how visible each slider is
+        /// (`AutoTuning.visibleMireds` and `visibleTint` look alike). Only cooler and more magenta
+        /// (it's for skin yellow of the line); steps held to ±25 mireds and ±12 tint, the whole
+        /// within Auto's caps; the trial nearest wins; nil when nothing moves.
+        private func leastVisibleEdgeSolve(_ v: Values, from start: (mireds: Double, hue: SkinHue),
+                                           target: Double) -> (mireds: Double, tint: Double)? {
+            let asShot = asShotMireds, shotTint = source.asShotTint
+            let (mCap, tCap) = (AutoTuning.temperatureCapMireds, AutoTuning.tintCap)
+            let (wm, wt) = (AutoTuning.visibleMireds * AutoTuning.visibleMireds, AutoTuning.visibleTint * AutoTuning.visibleTint)
+            func f(_ x: SIMD2<Double>) -> Double? {
+                var u = with(v, mireds: x.x)
+                u.tint = x.y
+                return skinHue(u).map { $0.edge - target }
+            }
+            let x0 = SIMD2(start.mireds, shotTint)
+            var (x, fx) = (x0, start.hue.edge - target)
+            var best = (x: x, miss: abs(fx))
+            let (dm, dt) = (-5.0, 3.0)
+            for _ in 0..<5 {
+                if abs(fx) < 0.5 { break }
+                guard let fm = f(x + SIMD2(dm, 0)), let ft = f(x + SIMD2(0, dt)) else { break }
+                let g = SIMD2((fm - fx) / dm, (ft - fx) / dt)
+                let norm = wm * g.x * g.x + wt * g.y * g.y
+                guard norm > 1e-9 else { break }
+                var step = -fx / norm * SIMD2(wm * g.x, wt * g.y)
+                step = SIMD2(clamp(step.x, -25...25), clamp(step.y, -12...12))
+                // Yellow skin only ever goes cooler and more magenta: far off, the edge stops
+                // following the sliders and the step would run the other way (DSCF3339).
+                let moved = SIMD2(clamp(x.x + step.x, x0.x...max(x0.x, asShot + mCap)), clamp(x.y + step.y, shotTint...(shotTint + min(tCap, AutoTuning.skinMagentaCap))))
+                guard moved != x, let next = f(moved) else { break }
+                (x, fx) = (moved, next)
+                if abs(fx) < best.miss { best = (x, abs(fx)) }
             }
             return best.x == x0 ? nil : (best.x.x, best.x.y)
         }
