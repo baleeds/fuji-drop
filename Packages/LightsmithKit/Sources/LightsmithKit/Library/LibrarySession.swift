@@ -105,6 +105,9 @@ public final class LibrarySession: ObservableObject {
     }
     public private(set) var driveAuth: DriveAuth?
     private var driveStore: DriveStore?
+    /// The Google Drive store while the library is open on it, for owner-only tools (bringing a
+    /// Drive archive in place: `DriveAdoption`).
+    public var openDriveStore: DriveStore? { driveStore }
     private var syncing = false
     private var poller: Task<Void, Never>?
     /// Syncs that failed in a row. One failure isn't shown: right after unlocking or coming

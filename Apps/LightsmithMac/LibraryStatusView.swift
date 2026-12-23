@@ -62,6 +62,9 @@ struct LibraryStatusView: View {
                     }
                 }
             }
+            if DriveAdoptModel.isOn, session.isEnabled, session.storeKind == .drive, session.driveSignedIn {
+                DriveAdoptSection(session: session)
+            }
         }
         .formStyle(.grouped)
         .task(id: session.revision) { libraryPhotos = await session.library?.count }

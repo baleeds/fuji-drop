@@ -65,6 +65,8 @@ public struct DriveAdoption: Sendable {
         public var leftOut: [String: Int] = [:]
         public var folders = 0
 
+        public init() {}
+
         /// RAWs to bring in by extension: how many and their bytes.
         public var byExtension: [String: (count: Int, bytes: Int64)] {
             toAdopt.reduce(into: [:]) { out, found in
@@ -149,6 +151,13 @@ public struct DriveAdoption: Sendable {
         public var total = 0
         /// The file being worked on last.
         public var current: String?
+
+        public init(done: Int = 0, failed: Int = 0, total: Int = 0, current: String? = nil) {
+            self.done = done
+            self.failed = failed
+            self.total = total
+            self.current = current
+        }
     }
 
     public struct Report: Sendable {
@@ -160,6 +169,8 @@ public struct DriveAdoption: Sendable {
         /// Brought in with no preview at all: rendered from the original later.
         public var noPreview: [String] = []
         public var renamed: [(from: String, to: String)] { adopted.filter { $0.from != $0.to } }
+
+        public init() {}
     }
 
     /// One photo's outcome.

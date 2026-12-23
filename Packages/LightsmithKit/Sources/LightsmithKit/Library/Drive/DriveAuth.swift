@@ -70,6 +70,9 @@ public final class MemoryDriveTokenStorage: DriveTokenStorage, @unchecked Sendab
 /// and `callbackScheme`) and passes what comes back to `finishSignIn(callback:)`.
 public actor DriveAuth: DriveTokenProvider {
     public static let driveFileScope = "https://www.googleapis.com/auth/drive.file"
+    /// Full Drive access: only for the owner's one-off import of an archive already in Drive
+    /// (docs/DRIVE-ADOPT-PLAN.md), never the library's own sign-in. A restricted scope.
+    public static let fullDriveScope = "https://www.googleapis.com/auth/drive"
 
     /// The iOS OAuth client ID ("….apps.googleusercontent.com").
     public nonisolated let clientID: String
