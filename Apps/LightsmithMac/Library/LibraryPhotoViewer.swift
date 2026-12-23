@@ -21,9 +21,6 @@ struct LibraryPhotoViewer: View {
     let actions: LibraryActions
     let libraryPhoto: LibraryListing.LibraryPhoto
     @FocusState private var focused: Bool
-    /// While Space is held: what it turned on (Before, or the edit under Claude's proposal) and
-    /// what that was, to put back on release.
-    @State private var beforeUnderSpace: (path: ReferenceWritableKeyPath<MacEditorModel, Bool>, was: Bool)?
     /// The panel's width, dragged at its edge (`PanelResizeHandle`), kept between launches.
     @AppStorage("editorPanelWidth") private var panelWidth = PanelResizeHandle.defaultWidth
 
@@ -89,33 +86,28 @@ struct LibraryPhotoViewer: View {
         // The editor's own keys first; then the grid's and the gallery's (`libraryKeys`).
         // ↵: the open mode's Done (Claude's proposal's Apply, Crop's Done…).
         .onKeyPress(.return) { editing && editor.confirmMode() ? .handled : .ignored }
-        .onKeyPress(characters: .init(charactersIn: "\\aAcCrRyY"), phases: .down) { press in
+        .onKeyPress(characters: .init(charactersIn: "\\|aAcCrRyY"), phases: .down) { press in
             guard editing, press.modifiers.isDisjoint(with: [.command, .control, .option]) else { return .ignored }
             switch press.characters.lowercased() {
-            case "\\": if editor.phase == .ready { editor.showingOriginal.toggle() }
+            // ⇧: the whole photo before this edit; without, just the page shown.
+            case "\\", "|": editor.toggle(\.showingOriginal, whole: press.modifiers.contains(.shift))
             case "c": editor.startTool(.crop)
             case "r" where press.modifiers.contains(.shift):
                 if editor.phase == .ready, !editor.cropping { editor.selectingScopeRegion.toggle() }
             case "r": if !editor.readOnly { editor.startTool(.remove) }
-            case "y": if editor.phase == .ready { editor.comparing.toggle() }
+            case "y": editor.toggle(\.comparing, whole: press.modifiers.contains(.shift))
             default: editor.auto()
             }
             return .handled
         }
-        // Hold Space: the photo without this edit, until it's let go; with Claude's proposal open,
-        // the edit as it is without the proposal.
+        // Hold Space: Before for the page shown (⇧: the whole photo), until it's let go; with
+        // Claude's proposal open, the edit as it is without the proposal.
         .onKeyPress(.space, phases: .all) { press in
             guard editing, press.modifiers.isDisjoint(with: [.command, .control, .option]) else { return .ignored }
-            let shown = editor.proposal != nil ? \MacEditorModel.showingCurrent : \MacEditorModel.showingOriginal
             switch press.phase {
-            case .down where beforeUnderSpace == nil && editor.phase == .ready:
-                beforeUnderSpace = (shown, editor[keyPath: shown])
-                editor[keyPath: shown] = true
-            case .up:
-                if let (path, was) = beforeUnderSpace { editor[keyPath: path] = was }
-                beforeUnderSpace = nil
-            default:
-                break
+            case .down: editor.holdBefore(whole: press.modifiers.contains(.shift))
+            case .up: editor.releaseBefore()
+            default: break
             }
             return .handled
         }

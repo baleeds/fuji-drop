@@ -89,15 +89,22 @@ struct EditorToolbarButton: View {
             .help(tool == .crop ? "Crop, rotate and straighten (C; ↵ or C again when done)"
                   : "Remove things from the picture (R; R again when done)")
         case .before:
-            Toggle(isOn: $editor.showingOriginal) { Label("Before", systemImage: "circle.lefthalf.filled") }
+            Toggle(isOn: shiftable(\.showingOriginal)) { Label("Before", systemImage: "circle.lefthalf.filled") }
                 .disabled(editor.phase != .ready)
                 // Verbatim: as Markdown, "\\)" is an escaped ")" and the key vanished.
-                .help(Text(verbatim: "Before: the photo without this edit (\\, or hold Space)"))
+                .help(Text(verbatim: "Before: the page shown as its Reset would leave it (\\, or hold Space); ⇧ for the whole photo before this edit"))
         case .split:
-            Toggle(isOn: $editor.comparing) { Label("Split", systemImage: "square.split.2x1") }
+            Toggle(isOn: shiftable(\.comparing)) { Label("Split", systemImage: "square.split.2x1") }
                 .disabled(editor.phase != .ready)
-                .help("Before and after side by side: drag the line between them (Y)")
+                .help("Before and after side by side, Before for the page shown: drag the line between them (Y); ⇧ for the whole photo")
         }
+    }
+
+    /// Before's or Split's button: a click toggles it for the page shown, a ⇧-click for the whole
+    /// photo (`MacEditorModel.toggle`).
+    private func shiftable(_ shown: ReferenceWritableKeyPath<MacEditorModel, Bool>) -> Binding<Bool> {
+        Binding(get: { editor[keyPath: shown] },
+                set: { _ in editor.toggle(shown, whole: NSEvent.modifierFlags.contains(.shift)) })
     }
 }
 
