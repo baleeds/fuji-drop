@@ -156,6 +156,34 @@ final class TIFFRAWHeaderTests: XCTestCase {
 
     /// samples/*.NEF (D5200 and D7200), when they're there: the 1620 px preview, upright, with
     /// the exposure brackets are found by.
+    /// A CR2 keeps its preview as IFD0's one JPEG strip (compression 6), with a small
+    /// JPEGInterchangeFormat thumbnail in IFD1 that isn't read.
+    func testCR2PreviewIsIFD0sJPEGStrip() throws {
+        var b = [UInt8](repeating: 0, count: 4000)
+        func put16(_ v: Int, _ o: Int) { b[o] = UInt8(v & 0xFF); b[o + 1] = UInt8(v >> 8 & 0xFF) }
+        func put32(_ v: Int, _ o: Int) { for i in 0..<4 { b[o + i] = UInt8(v >> (8 * i) & 0xFF) } }
+        func ascii(_ s: String, _ o: Int) { b[o..<(o + s.utf8.count)] = ArraySlice(Array(s.utf8)) }
+        b[0..<4] = [0x49, 0x49, 0x2A, 0x00]
+        put32(16, 4)
+        b[8..<12] = [0x43, 0x52, 0x02, 0x00]   // "CR", version 2
+        ascii("Canon", 1000); ascii("Canon EOS 5D Mark III", 1100)
+        let entries: [(tag: Int, type: Int, count: Int, value: Int)] = [
+            (0x0103, 3, 1, 6), (0x010F, 2, 6, 1000), (0x0110, 2, 22, 1100), (0x0111, 4, 1, 90_000),
+            (0x0112, 3, 1, 1), (0x0117, 4, 1, 2_500_000),
+        ]
+        put16(entries.count, 16)
+        for (i, e) in entries.enumerated() {
+            let p = 18 + 12 * i
+            put16(e.tag, p); put16(e.type, p + 2); put32(e.count, p + 4)
+            if e.type == 3 { put16(e.value, p + 8) } else { put32(e.value, p + 8) }
+        }
+        let (header, _) = try read(Data(b))
+        XCTAssertEqual(header.make, "Canon")
+        XCTAssertEqual(header.cameraModel, "Canon EOS 5D Mark III")
+        XCTAssertEqual(header.jpegOffset, 90_000)
+        XCTAssertEqual(header.jpegLength, 2_500_000)
+    }
+
     func testSampleNEFs() throws {
         let urls = FilmPathProbeTests.rafs(in: "samples", extensions: ["NEF"])
         guard !urls.isEmpty else { throw XCTSkip("No NEFs in samples/.") }

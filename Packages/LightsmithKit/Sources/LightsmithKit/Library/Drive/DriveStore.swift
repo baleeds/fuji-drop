@@ -1130,6 +1130,83 @@ public actor DriveStore: LibraryStore {
         do { return try await client.download(file.id) } catch DriveError.notFound { return nil }
     }
 
+    // MARK: Bringing files in place (docs/DRIVE-ADOPT-PLAN.md)
+
+    /// The `appProperties` an original brought in place carries beside its key: `adopted` to
+    /// find them again (Drive can only search a property by its value), and `adoptedFrom`, the
+    /// folder it came from.
+    public static let adoptedProperty = "adopted"
+    public static let adoptedFromProperty = "adoptedFrom"
+
+    /// `Lightsmith Library` and `Originals/`, made if needed.
+    public func adoptionFolders() async throws -> (library: String, originals: String) {
+        try await ensureFolders()
+        return (state.library!, state.originals!)
+    }
+
+    /// The frames in the library as this device last synced it, by name and size
+    /// (`Shot.fileIdentity`), as devices match frames.
+    public func fileIdentities() -> Set<String> {
+        Set(mirror.keys.map(CullingModel.Shot.fileIdentity))
+    }
+
+    /// Whether the photo has its record file, as this device knows.
+    public func hasPhoto(_ key: String) -> Bool { mirror[key] != nil }
+
+    /// A name for a photo brought in place, unique among what this device knows (call after a
+    /// sync), held for `key` until its record is written.
+    public func reserveName(_ base: String, ext: String, key: String) -> String {
+        claims[key] ?? localName(base, ext: ext, key: key)
+    }
+
+    /// Moves `file` into `Originals/` as `fileName`, tagged with its key, with `mover`: a
+    /// client that can see the file (the library's own `drive.file` sign-in can't). An original
+    /// already there under the key (moved on an earlier run) is only noted.
+    public func adoptOriginal(_ file: DriveFile, as fileName: String, key: String, mover: DriveClient) async throws {
+        try await ensureFolders()
+        let originals = state.originals!
+        var placed = file
+        if !(file.parents == [originals] && file.appProperties["key"] == key) {
+            let properties = ["key": key, Self.adoptedProperty: "1", Self.adoptedFromProperty: file.parents.first ?? ""]
+            placed = try await mover.move(file.id, to: originals, from: file.parents,
+                                          ["name": fileName, "appProperties": properties])
+        }
+        state.originalFiles[Self.slot(key, placed.name)] = OriginalRef(id: placed.id, key: key, fileName: placed.name,
+                                                                       size: placed.size ?? file.size ?? 0)
+    }
+
+    /// Writes a photo brought in place: its record file (item and first variant in one
+    /// request, through the store's own client so every device can read it) and its shared
+    /// preview. With `checkExisting` (resuming), a record file already in Drive is kept.
+    public func adoptRecords(item: LibraryPhotoItem, itemData: Data, variant: UUID, variantData: Data,
+                             preview: Data?, checkExisting: Bool) async throws {
+        try await ensureFolders()
+        let exists = mirror[item.key] != nil
+        if !exists, !(checkExisting ? try await lookup(item.key) != nil : false) {
+            var file = DriveRecordFile(key: item.key)
+            file.set(itemData, for: .item)
+            file.set(variantData, for: .variant(variant))
+            let bytes = try file.encoded()
+            let made = try await client.create("\(item.name).json", parent: state.records!,
+                                               appProperties: ["key": item.key, "name": item.name],
+                                               data: bytes, mimeType: DriveRecordFile.mimeType)
+            setMirror(mirrorEntry(key: item.key, file: made, data: bytes))
+        }
+        claims[item.key] = nil
+        if let preview, state.previewFiles[item.key] == nil { try await putPreview(preview, of: item) }
+    }
+
+    /// Whether the store's own sign-in can read the file: the check before a whole archive is
+    /// moved (`DriveAdoption`). Throws for anything but "not found" (offline, say).
+    public func canRead(_ fileId: String) async throws -> Bool {
+        do {
+            _ = try await client.get(fileId)
+            return true
+        } catch DriveError.notFound {
+            return false
+        }
+    }
+
     // MARK: Removing
 
     public func remove(_ item: LibraryPhotoItem) async throws {

@@ -218,6 +218,29 @@ public struct DriveClient: Sendable {
         return try Self.file(try await send(req))
     }
 
+    /// Moves a file from its folders to `parent` (a metadata change: no bytes travel), with
+    /// `changes` (a new name, properties) in the same request (docs/DRIVE-ADOPT-PLAN.md).
+    public func move(_ id: String, to parent: String, from parents: [String], _ changes: [String: Any] = [:]) async throws -> DriveFile {
+        var query = ["fields": Self.fileFields, "addParents": parent]
+        let removing = parents.filter { $0 != parent }
+        if !removing.isEmpty { query["removeParents"] = removing.joined(separator: ",") }
+        let req = DriveRequest(method: "PATCH", url: url(api, "files/\(id)", query),
+                               headers: ["Content-Type": "application/json; charset=UTF-8"], body: try Self.jsonBody(changes))
+        return try Self.file(try await send(req))
+    }
+
+    /// Drive's own thumbnail of a file, about `size` px on the long side, for formats the app
+    /// can't find a preview in; nil when Drive has none.
+    public func thumbnail(_ id: String, size: Int) async throws -> Data? {
+        let meta = try await send(DriveRequest(url: url(api, "files/\(id)", ["fields": "thumbnailLink"]))).json
+        guard let link = meta["thumbnailLink"] as? String else { return nil }
+        // The link ends in "=s220" (its size); ask for ours.
+        let sized = link.range(of: "=s", options: .backwards).map { String(link[..<$0.lowerBound]) } ?? link
+        guard let thumb = URL(string: "\(sized)=s\(size)") else { return nil }
+        let response = try await send(DriveRequest(url: thumb))
+        return response.body.isEmpty ? nil : response.body
+    }
+
     /// Moves a file to Drive's trash (the owner can restore it from there for 30 days).
     public func trash(_ id: String) async throws {
         do { _ = try await updateMetadata(id, ["trashed": true]) } catch DriveError.notFound {}

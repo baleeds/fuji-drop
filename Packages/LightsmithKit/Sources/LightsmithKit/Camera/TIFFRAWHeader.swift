@@ -1,6 +1,7 @@
 import Foundation
 
-/// The preview JPEG inside a TIFF-based RAW (Nikon NEF), and the metadata that JPEG lacks.
+/// The preview JPEG inside a TIFF-based RAW (Nikon NEF; Sony ARW and Canon CR2 too), and the
+/// metadata that JPEG lacks.
 ///
 /// A NEF is a TIFF: IFD0 holds a 160 × 120 thumbnail, the make, model and orientation, and
 /// points to the Exif IFD (exposure, capture time) and to SubIFDs. On the D5200 and D7200 the
@@ -57,6 +58,7 @@ public struct TIFFRAWHeader: RAWContainer, Equatable, Sendable {
         header.cameraModel = try r.string(ifd0[0x0110]) ?? ""
         header.orientation = try r.integers(ifd0[0x0112]).first
         if let p = try preview(ifd0, r) { header.previews.append(p) }
+        if let p = try jpegStrip(ifd0, r) { header.previews.append(p) }
 
         if let exifOffset = try r.integers(ifd0[0x8769]).first {
             let exif = try r.entries(at: exifOffset)
@@ -81,6 +83,14 @@ public struct TIFFRAWHeader: RAWContainer, Equatable, Sendable {
     static func preview(_ ifd: [Int: TIFFReader.Entry], _ r: TIFFReader) throws -> Preview? {
         guard let offset = try r.integers(ifd[0x0201]).first, let length = try r.integers(ifd[0x0202]).first,
               offset > 0, length > 0 else { return nil }
+        return Preview(offset: offset, length: length)
+    }
+
+    /// A CR2's preview: IFD0 holds a full-size JPEG as one strip (old-style JPEG compression,
+    /// 6, with StripOffsets and StripByteCounts) rather than through JPEGInterchangeFormat.
+    static func jpegStrip(_ ifd: [Int: TIFFReader.Entry], _ r: TIFFReader) throws -> Preview? {
+        guard try r.integers(ifd[0x0103]).first == 6, let offset = try r.integers(ifd[0x0111]).first,
+              let length = try r.integers(ifd[0x0117]).first, offset > 0, length > 0 else { return nil }
         return Preview(offset: offset, length: length)
     }
 
