@@ -160,24 +160,22 @@ struct ScopeProbeLine: View {
     }
 }
 
-/// Image columns left to right, luma 0–100 % bottom to top: solid lines at the ends, dotted
-/// ones every 20 % and at 50 %, no numbers.
+/// Image columns left to right, luma 0–100 % bottom to top, filling the tile's height (its edges
+/// are 0 and 100 %): dotted lines every 20 % and at 50 %, no numbers.
 struct Waveform: View {
     let trace: CGImage?
 
-    static func plot(in size: CGSize) -> CGRect { CGRect(x: 6, y: 6, width: size.width - 12, height: size.height - 12) }
+    static func plot(in size: CGSize) -> CGRect { CGRect(x: 6, y: 0, width: size.width - 12, height: size.height) }
 
     var body: some View {
         Canvas { ctx, size in
             let plot = Self.plot(in: size)
-            for step in 0...10 where step % 2 == 0 || step == 5 {
-                let edge = step == 0 || step == 10
+            for step in 1..<10 where step % 2 == 0 || step == 5 {
                 let y = plot.maxY - plot.height * Double(step) / 10
                 var p = Path()
                 p.move(to: CGPoint(x: plot.minX, y: y))
                 p.addLine(to: CGPoint(x: plot.maxX, y: y))
-                ctx.stroke(p, with: .color(edge ? .white.opacity(0.28) : ScopeStyle.grid),
-                           style: StrokeStyle(lineWidth: 0.5, dash: edge ? [] : [1, 2]))
+                ctx.stroke(p, with: .color(ScopeStyle.grid), style: StrokeStyle(lineWidth: 0.5, dash: [1, 2]))
             }
             if let trace {
                 var t = ctx
@@ -185,61 +183,109 @@ struct Waveform: View {
                 t.draw(Image(decorative: trace, scale: 1).interpolation(.medium), in: plot)
             }
         }
+        // The trace reaches the tile's top and bottom: kept inside its corners.
+        .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
         .scopeTile()
     }
 }
 
-/// Luma as a soft grey hill with a crisp edge, red, green and blue as thin lines over it.
-/// Scaled to the tallest hill short of the ends (`Scopes.Histogram.peak`: a narrow spike runs
-/// off the top); clipped ends (pure black or white) are marked along the edges.
+/// Drawn as the app's mark: red, green and blue as smooth ridges, each a bright line over a band
+/// fading down (lightening where they overlap), over a faint luma hill; no grid. Where more than a
+/// trace of pixels clip to black or white, a dot in that bottom corner (brighter as more do). Each point averages seven
+/// bins; scaled to the tallest of those, the ends left out.
 struct HistogramGraph: View, Equatable {
     let histogram: Scopes.Histogram?
 
-    static func plot(in size: CGSize) -> CGRect { CGRect(x: 6, y: 6, width: size.width - 12, height: size.height - 10) }
+    static func plot(in size: CGSize) -> CGRect { CGRect(x: 10, y: 8, width: size.width - 20, height: size.height - 14) }
+
+    /// The mark's colours (tools/icon/icon.py, night): lines, then their bands' tops.
+    private static let channels: [(line: Color, band: Color)] = [
+        (Color(red: 0.31, green: 0.53, blue: 1), Color(red: 0.2, green: 0.21, blue: 0.65)),
+        (Color(red: 0.36, green: 0.92, blue: 0.6), Color(red: 0.09, green: 0.53, blue: 0.56)),
+        (Color(red: 1, green: 0.4, blue: 0.5), Color(red: 0.69, green: 0.38, blue: 0.5)),
+    ]
 
     var body: some View {
         Canvas { ctx, size in
             let plot = Self.plot(in: size)
-            // Quarter lines.
-            for i in 1..<4 {
-                let x = plot.minX + plot.width * CGFloat(i) / 4
-                ctx.stroke(Path { $0.move(to: CGPoint(x: x, y: 0)); $0.addLine(to: CGPoint(x: x, y: size.height)) },
-                           with: .color(ScopeStyle.grid), lineWidth: 1)
-            }
             guard let h = histogram else { return }
-            // The ends hold every clipped pixel: left out of the scale.
-            let peak = h.peak
-            guard peak > 0 else { return }
-            func curve(_ bins: [UInt32], closed: Bool) -> Path {
-                var p = Path()
+            let points = 64
+            // Each point the mean of the bins round it, the ends (every clipped pixel) left out.
+            func means(_ bins: [UInt32]) -> [Double] {
                 let n = bins.count
-                for (i, count) in bins.enumerated() {
-                    let x = plot.minX + plot.width * CGFloat(i) / CGFloat(n - 1)
-                    let y = plot.minY + plot.height * (1 - min(1, CGFloat(count) / CGFloat(peak)))
-                    if i == 0 { p.move(to: CGPoint(x: x, y: closed ? plot.maxY : y)) }
-                    p.addLine(to: CGPoint(x: x, y: y))
+                return (0...points).map { i in
+                    let centre = Int((Double(i) / Double(points) * Double(n - 1)).rounded())
+                    let lo = max(1, centre - 3), hi = min(n - 2, centre + 3)
+                    return Double(bins[lo...hi].reduce(0) { $0 + UInt64($1) }) / Double(hi - lo + 1)
                 }
-                if closed { p.addLine(to: CGPoint(x: plot.maxX, y: plot.maxY)); p.closeSubpath() }
+            }
+            let all = [h.luma, h.blue, h.green, h.red].map(means)
+            // Scaled to the tallest hill.
+            let peak = all.joined().max() ?? 0
+            guard peak > 0 else { return }
+            func ridge(_ m: [Double]) -> [CGPoint] {
+                m.enumerated().map { i, v in
+                    CGPoint(x: plot.minX + plot.width * CGFloat(i) / CGFloat(points),
+                            y: plot.maxY + 1.5 - (plot.height + 1.5) * CGFloat(v / peak))
+                }
+            }
+            func line(_ pts: [CGPoint]) -> Path { Self.smooth(pts) }
+            func band(_ pts: [CGPoint]) -> Path {
+                var p = Self.smooth(pts)
+                p.addLine(to: CGPoint(x: plot.maxX, y: plot.maxY))
+                p.addLine(to: CGPoint(x: plot.minX, y: plot.maxY))
+                p.closeSubpath()
                 return p
             }
-            ctx.fill(curve(h.luma, closed: true),
-                     with: .linearGradient(Gradient(colors: [.white.opacity(0.34), .white.opacity(0.06)]),
-                                           startPoint: CGPoint(x: 0, y: plot.minY), endPoint: CGPoint(x: 0, y: plot.maxY)))
-            ctx.stroke(curve(h.red, closed: false), with: .color(Color(red: 0.9, green: 0.22, blue: 0.22).opacity(0.75)), lineWidth: 1.2)
-            ctx.stroke(curve(h.green, closed: false), with: .color(Color(red: 0.22, green: 0.84, blue: 0.31).opacity(0.75)), lineWidth: 1.2)
-            ctx.stroke(curve(h.blue, closed: false), with: .color(Color(red: 0.25, green: 0.41, blue: 1).opacity(0.75)), lineWidth: 1.2)
-            ctx.stroke(curve(h.luma, closed: false), with: .color(.white.opacity(0.95)), lineWidth: 1.4)
-            // Clipping: a mark at each end, as bright as the share of pixels there.
-            let total = Double(h.luma.reduce(0, +))
+            var graph = ctx
+            graph.clip(to: Path(CGRect(x: plot.minX, y: 0, width: plot.width, height: plot.maxY)))
+            let fade = { (top: Color) in
+                GraphicsContext.Shading.linearGradient(Gradient(colors: [top, top.opacity(0)]),
+                                                       startPoint: CGPoint(x: 0, y: plot.minY), endPoint: CGPoint(x: 0, y: plot.maxY))
+            }
+            graph.fill(band(ridge(all[0])), with: fade(.white.opacity(0.14)))
+            var lit = graph
+            lit.blendMode = .plusLighter
+            for (m, colour) in zip(all.dropFirst(), Self.channels) {
+                let pts = ridge(m)
+                lit.fill(band(pts), with: fade(colour.band.opacity(0.55)))
+                lit.stroke(line(pts), with: .color(colour.line.opacity(0.9)),
+                           style: StrokeStyle(lineWidth: 1.6, lineCap: .round, lineJoin: .round))
+            }
+            // Clipping: a dot in the bottom corner at that end once more than a trace clips (0.02 %),
+            // brighter on a log scale to full at 1 % (`clipStrength`).
+            let total = Double(h.luma.reduce(0) { $0 + UInt64($1) })
             if total > 0 {
-                for (end, x) in [(h.luma[0], plot.minX), (h.luma[255], plot.maxX - 3)] where end > 0 {
-                    let share = min(1, Double(end) / total * 20)
-                    ctx.fill(Path(CGRect(x: x, y: plot.minY, width: 3, height: plot.height)),
-                             with: .color(.white.opacity(0.25 + 0.75 * share)))
+                for (end, x) in [(h.luma[0], plot.minX - 4), (h.luma[255], plot.maxX + 4)] {
+                    guard let strength = Self.clipStrength(Double(end) / total) else { continue }
+                    let dot = CGRect(x: x - 2.5, y: plot.maxY - 2.5, width: 5, height: 5)
+                    ctx.fill(Path(ellipseIn: dot), with: .color(.white.opacity(0.3 + 0.7 * strength)))
                 }
             }
         }
         .scopeTile()
+    }
+
+    /// How strongly to show a share of pixels clipped at one end: nil up to a trace (0.02 %: a few
+    /// stray pixels, sharpening's), then 0…1 on a log scale, 1 from 1 %.
+    static func clipStrength(_ share: Double) -> Double? {
+        let trace = 0.0002, full = 0.01
+        guard share > trace else { return nil }
+        return min(1, log(share / trace) / log(full / trace))
+    }
+
+    /// A Catmull-Rom curve through `pts`, as cubic Béziers (the mark's ridges, icon.py `smooth`).
+    private static func smooth(_ pts: [CGPoint]) -> Path {
+        var p = Path()
+        guard let first = pts.first else { return p }
+        p.move(to: first)
+        for i in 0..<(pts.count - 1) {
+            let p0 = pts[max(i - 1, 0)], p1 = pts[i], p2 = pts[i + 1], p3 = pts[min(i + 2, pts.count - 1)]
+            p.addCurve(to: p2,
+                       control1: CGPoint(x: p1.x + (p2.x - p0.x) / 6, y: p1.y + (p2.y - p0.y) / 6),
+                       control2: CGPoint(x: p2.x - (p3.x - p1.x) / 6, y: p2.y - (p3.y - p1.y) / 6))
+        }
+        return p
     }
 }
 

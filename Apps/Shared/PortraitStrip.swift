@@ -99,7 +99,7 @@ struct PortraitStrip: View, Equatable {
     }
 }
 
-/// One face's crop, or up to four tiled 2×2 (All's): Portrait's strip and the faces on Claude's
+/// One face's crop, or up to four tiled (All's: two halves, one tall and two small, or 2×2): Portrait's strip and the faces on Claude's
 /// proposal cards.
 struct FaceTiles: View {
     let crops: [CGImage?]
@@ -114,17 +114,32 @@ struct FaceTiles: View {
                 if allMark { Image(systemName: "person.2.fill").font(.caption).foregroundStyle(.white).shadow(radius: 2) }
             }
         } else {
-            let tiles = crops + Array(repeating: nil, count: max(0, 4 - crops.count))
-            Grid(horizontalSpacing: 0, verticalSpacing: 0) {
-                ForEach(0..<2, id: \.self) { row in
-                    GridRow {
-                        ForEach(0..<2, id: \.self) { column in
-                            face(tiles[row * 2 + column]).frame(width: side / 2, height: side / 2).clipped()
+            // Two side by side, three as one tall and two stacked, four 2×2: no empty tiles.
+            let half = side / 2
+            HStack(spacing: 0) {
+                if crops.count == 2 {
+                    tile(crops[0], width: half, height: side)
+                    tile(crops[1], width: half, height: side)
+                } else {
+                    VStack(spacing: 0) {
+                        if crops.count == 3 {
+                            tile(crops[0], width: half, height: side)
+                        } else {
+                            tile(crops[0], width: half, height: half)
+                            tile(crops[2], width: half, height: half)
                         }
+                    }
+                    VStack(spacing: 0) {
+                        tile(crops[1], width: half, height: half)
+                        tile(crops.count == 3 ? crops[2] : crops[3], width: half, height: half)
                     }
                 }
             }
         }
+    }
+
+    private func tile(_ image: CGImage?, width: CGFloat, height: CGFloat) -> some View {
+        face(image).frame(width: width, height: height).clipped()
     }
 
     @ViewBuilder private func face(_ image: CGImage?) -> some View {
