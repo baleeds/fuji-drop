@@ -178,7 +178,7 @@ final class LibraryExportQueue: ObservableObject {
             let variant = await library?.variant(job.variant, of: job.key)
             let name = job.fileName(item?.name ?? CullingModel.Shot.name(fromKey: job.key))
             if let library, let variant {
-                let url = await library.previewURL(for: VariantRef(key: job.key, id: job.variant))
+                let url = library.previewURL(for: VariantRef(key: job.key, id: job.variant))
                 progress?.current = LibraryPicture(key: job.key, variant: variant, url: url)
             }
             progress?.status = nil
@@ -231,7 +231,7 @@ final class LibraryExportQueue: ObservableObject {
                         preset: ExportPreset, into folder: URL, base: String) async throws -> [URL] {
         let picture = folder.appendingPathComponent(base).appendingPathExtension(preset.fileExtension)
         var raw: URL?
-        let preview = await library.previewURL(for: VariantRef(key: job.key, id: job.variant))
+        let ref = VariantRef(key: job.key, id: job.variant)
         if await library.originalStatus(of: job.key).isAvailable {
             let original = try await AppLibrary.shared.originalFile(for: job.key) { fraction in
                 Task { @MainActor in
@@ -247,7 +247,8 @@ final class LibraryExportQueue: ObservableObject {
                 RenderLog.exportMemory("library export \(job.key) \(preset.format) long edge \(preset.longEdge.map(String.init) ?? "full")",
                                        settings: variant.isUnedited ? nil : variant.settings, meter.stop())
             }
-            try await LibraryExportRender.write(variant, original: original, masks: masks, preview: preview, to: picture, preset: preset)
+            try await LibraryExportRender.write(variant, ref, in: library, original: original, masks: masks,
+                                                to: picture, preset: preset)
             if preset.includeRAW {
                 // Named after the photo, as Photos and the share sheet show the file's name.
                 let link = folder.appendingPathComponent(base).appendingPathExtension(original.pathExtension)
@@ -255,7 +256,7 @@ final class LibraryExportQueue: ObservableObject {
                 raw = link
             }
         } else {
-            try await LibraryExportRender.write(variant, original: nil, masks: nil, preview: preview, to: picture, preset: preset)
+            try await LibraryExportRender.write(variant, ref, in: library, original: nil, masks: nil, to: picture, preset: preset)
         }
         if to == .photos {
             let assetID = try await PhotoSaver.savePair(jpeg: picture, raw: raw, creationDate: item.captureDate,

@@ -36,6 +36,8 @@ final class MacLibraryModel: ObservableObject {
     @Published private(set) var loaded = false
     /// What the sidebar picked; change it with `choose(_:)`.
     @Published private(set) var scope: Scope = .all { didSet { refreshShown() } }
+    /// The toolbar's search: only photos whose name holds it show, in every scope. Empty shows all.
+    @Published var search = "" { didSet { if search != oldValue { refreshShown() } } }
     /// The days `scope` covers, newest first, and every photo in them in time order: what the
     /// grid shows, the gallery pages through and its film strip holds. Kept here, not worked
     /// out on each redraw.
@@ -207,16 +209,29 @@ final class MacLibraryModel: ObservableObject {
     }
 
     private func refreshShown() {
-        shownDays = listing.days.filter { day in
+        let inScope = listing.days.filter { day in
             switch scope {
             case .all: return true
             case .day(let id): return day.id == id
             }
         }
+        shownDays = Self.matching(search, in: inScope, photos: listing.libraryPhotos)
         pageOrder = shownDays.flatMap(\.libraryPhotos)
         pageIndex = Dictionary(pageOrder.enumerated().map { ($1, $0) }, uniquingKeysWith: { a, _ in a })
         dayOf = Dictionary(shownDays.flatMap { day in day.libraryPhotos.map { ($0, day.id) } }, uniquingKeysWith: { a, _ in a })
         picked.show(pageOrder)
+    }
+
+    /// `days` regrouped to the photos whose name holds `search` (case and accents aside); days
+    /// left with none drop out.
+    private static func matching(_ search: String, in days: [LibraryListing.Day],
+                                 photos: [String: LibraryListing.LibraryPhoto]) -> [LibraryListing.Day] {
+        let search = search.trimmingCharacters(in: .whitespaces)
+        guard !search.isEmpty else { return days }
+        let found = days.flatMap(\.libraryPhotos).compactMap { photos[$0] }.filter {
+            $0.name.range(of: search, options: [.caseInsensitive, .diacriticInsensitive]) != nil
+        }
+        return LibraryListing.days(found, samples: 0) { (date: $0.date, id: $0.id) }
     }
 
     var scopeTitle: String {

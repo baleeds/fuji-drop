@@ -82,7 +82,8 @@ This plan moves the library into Lightsmith:
 │     item.json                        name, date, moment, original, main variant  │
 │     variant-7F3A….json               one recipe + its export history             │
 │     variant-C21B….json                                                           │
-│     preview.heic                     main variant, ~1920 px, ~0.4 MB             │
+│     preview.heic                     main variant, ~1920 px, ~0.2 MB             │
+│     preview-small.heic               the same, 640 px, ~35 KB                    │
 │   DSCF2729-merged.DNG                                                            │
 │   DSCF2729-merged.keepers/…                                                      │
 └──────────────────────────────────────────────────────────────────────────────────┘
@@ -207,6 +208,19 @@ Mostly unchanged: days → moments → viewer, with the edited look shown. New t
   feed, so nothing is asked for that isn't there. A missing preview is made here from the
   original only once the original has reached the store, and not for a change another device
   made in the last 10 minutes (its preview comes with it).
+- **Two sizes of preview (Dec 23).** Every variant has a small preview on every device
+  (640 px long side, `PreviewTiers.smallPixels`; ~34 KB on average over 34 sample RAFs,
+  against ~198 KB for the 1920 px one), which grids and tiles show. Full previews are kept for
+  every variant on the Mac, and on the phone only for those looked at lately, the least
+  recently used going past 100 MB (`PreviewTiers.capped`); the gallery, viewer and export fetch
+  one from the store when it isn't here (`LightsmithLibrary.fullPreview`, `picture(of:…)`). The
+  store holds a small copy of each shared preview beside it (Drive: `Small Previews/`, followed
+  in the feed and kept in `snapshot.json`; folder: `preview-small.heic`), written before the
+  shared preview; a device keeping only some full previews fetches the small copy where the
+  store has one, else the full one, and makes its small one from it. The Mac sends the small
+  copies of photos shared before them, up to 500 a sync. A library from before makes its small
+  previews from its full ones once (`makeSmallPreviews`); until then the listing shows the full
+  one.
 - **Use Cellular Data (Dec 3).** Settings › Lightsmith Library, off by default. Off, originals'
   bytes (uploads, and downloads for making previews) wait for Wi-Fi; records and previews
   always sync, and an original the owner opens, edits or exports downloads on cellular too.
@@ -281,7 +295,7 @@ Mostly unchanged: days → moments → viewer, with the edited look shown. New t
 | Originals | the store | the store (iCloud, Google Drive) or the device backup (Local folder) |
 | Item and variant records, `preview.heic` | the store (shape per store, below) | as above, shared between devices |
 | Local index + copies of the records | `Application Support/Library/` | device backup |
-| Local previews (base + each variant) | `Application Support/Library/Previews/` | device backup (~1 GB per 1,000 keepers) |
+| Local previews (base + each variant) | `Application Support/Library/Previews/` | device backup (small: ~34 KB per variant; full: ~0.2 MB per variant on the Mac, up to 100 MB in all on the phone) |
 | Thumbnails, analysis, masks | `Caches/Library/` | excluded; regenerated per device |
 | Pending writes (records not yet in the store) | `Application Support/Library/Outbox/` | device backup |
 | Sync state (CloudKit engine state, Drive page token and file IDs) | `Application Support/Library/Sync/` | device backup |

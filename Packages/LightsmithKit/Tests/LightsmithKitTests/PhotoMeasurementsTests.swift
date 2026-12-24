@@ -309,7 +309,7 @@ final class PhotoMeasurementsTests: XCTestCase {
         try await mac.reconcile()
         let ref = VariantRef(key: request.key, id: item.mainVariant)
         for library in [phone, mac] {
-            try await library.storePreview(Data("old masks".utf8), for: ref, share: false)
+            try await library.storePreview(previewBytes("old masks"), for: ref, share: false)
         }
         let found = await phone.variant(item.mainVariant, of: request.key)
         let variant = try XCTUnwrap(found)
@@ -343,7 +343,7 @@ final class PhotoMeasurementsTests: XCTestCase {
         try await mac.reconcile()
         let ref = VariantRef(key: request.key, id: item.mainVariant)
         for library in [phone, mac] {
-            try await library.storePreview(Data("measured masks".utf8), for: ref, share: false)
+            try await library.storePreview(previewBytes("measured masks"), for: ref, share: false)
         }
         _ = await phone.saveMeasured(Self.masks(source), source: source, of: request.key)
         let due = await phone.previewsDue

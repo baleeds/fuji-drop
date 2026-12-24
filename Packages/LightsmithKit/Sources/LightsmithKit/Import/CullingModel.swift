@@ -76,13 +76,13 @@ public final class CullingModel: ObservableObject {
         public var isMerged: Bool { mergedFrom != nil }
 
         /// `Shot.key` for a camera file: `X-T1/DSCF1234-33554432`.
-        public static func key(camera: String, name: String, size: Int64) -> String { "\(camera)/\(name)-\(size)" }
+        public nonisolated static func key(camera: String, name: String, size: Int64) -> String { "\(camera)/\(name)-\(size)" }
         /// `Shot.key` for a merged frame.
         public static func mergeKey(camera: String, merge: String) -> String { "\(camera)/merge-\(merge)" }
         /// A key without its camera part (`DSCF1234-33554432`): the camera is named as each
         /// device sees it ("X-T1" over the iPhone's cable, the card's volume name, often
         /// "Untitled", in a Mac card reader, "Phone" for files), so devices match on this.
-        public static func fileIdentity(_ key: String) -> String {
+        public nonisolated static func fileIdentity(_ key: String) -> String {
             key.lastIndex(of: "/").map { String(key[key.index(after: $0)...]) } ?? key
         }
         /// The file name back from a key ("Merged" for a merge), for saves made before

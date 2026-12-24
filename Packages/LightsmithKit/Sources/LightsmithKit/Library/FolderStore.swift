@@ -197,6 +197,14 @@ public actor FolderStore: LibraryStore {
         noteDate(LibraryFolder.previewFileName, key: item.key, url: url)
     }
 
+    /// `<name>.keepers/preview-small.heic`.
+    public func putSmallPreview(_ data: Data, of item: LibraryPhotoItem) throws {
+        let location = ensureIndexed(item)
+        let url = folder.url("\(location)/\(LibraryFolder.smallPreviewFileName)")
+        try folder.fileSystem.write(data, to: url)
+        noteDate(LibraryFolder.smallPreviewFileName, key: item.key, url: url)
+    }
+
     /// `<name>.keepers/preview-<variant>.heic`, with its version in `preview-<variant>.version`.
     public func putVariantPreview(_ data: Data, variant: UUID, version: String, of item: LibraryPhotoItem) throws {
         let location = ensureIndexed(item)
@@ -230,7 +238,15 @@ public actor FolderStore: LibraryStore {
     }
 
     public func readPreview(of item: LibraryPhotoItem) throws -> Data? {
-        let url = folder.url("\(location(of: item))/\(LibraryFolder.previewFileName)")
+        try readFile(LibraryFolder.previewFileName, of: item)
+    }
+
+    public func readSmallPreview(of item: LibraryPhotoItem) throws -> Data? {
+        try readFile(LibraryFolder.smallPreviewFileName, of: item)
+    }
+
+    private func readFile(_ name: String, of item: LibraryPhotoItem) throws -> Data? {
+        let url = folder.url("\(location(of: item))/\(name)")
         guard folder.fileSystem.exists(url) else { return nil }
         return try folder.fileSystem.read(url)
     }
@@ -422,16 +438,17 @@ public actor FolderStore: LibraryStore {
     }
 
     private func stored(_ result: FolderResult) -> StoredPhoto {
-        var tag: String?
-        if let date = result.dates[LibraryFolder.previewFileName] {
-            tag = date.map { String(LibraryCoding.millis($0)) } ?? "present"
+        func tag(_ name: String) -> String? {
+            result.dates[name].map { date in date.map { String(LibraryCoding.millis($0)) } ?? "present" }
         }
         return StoredPhoto(item: result.item, itemData: result.itemData, variants: result.variants.mapValues(\.data),
-                            previewTag: tag, variantPreviews: result.variantPreviews)
+                            previewTag: tag(LibraryFolder.previewFileName), smallPreviewTag: tag(LibraryFolder.smallPreviewFileName),
+                            variantPreviews: result.variantPreviews)
     }
 
     private static func isRelevant(_ name: String) -> Bool {
-        LibraryFolder.isItemFile(name) || name == LibraryFolder.previewFileName || LibraryFolder.isVariantFile(name)
+        LibraryFolder.isItemFile(name) || name == LibraryFolder.previewFileName || name == LibraryFolder.smallPreviewFileName
+            || LibraryFolder.isVariantFile(name)
             || LibraryFolder.variantPreviewID(versionFile: name) != nil
     }
 
@@ -580,7 +597,8 @@ public actor FolderStore: LibraryStore {
 
         let listed = wrote ? ((try? fs.list(folder.url(location))) ?? files) : files
         var dates: [String: Date?] = [:]
-        for file in listed where file.name == itemName || file.name == LibraryFolder.previewFileName {
+        for file in listed where file.name == itemName || file.name == LibraryFolder.previewFileName
+            || file.name == LibraryFolder.smallPreviewFileName {
             dates[file.name] = file.modified
         }
         for file in listed where LibraryFolder.isVariantFile(file.name) {

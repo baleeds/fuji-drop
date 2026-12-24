@@ -127,7 +127,6 @@ final class MacExportQueue: ObservableObject {
         // Photos takes files from a temporary folder; a folder export writes straight into it.
         let into = to == .photos ? temp : folder
         let picture = Self.free(into.appendingPathComponent(base).appendingPathExtension(preset.fileExtension))
-        let preview = await library.previewURL(for: target.variant.ref(target.key))
         var original: URL?
         if await library.originalStatus(of: target.key).isAvailable {
             original = try await session.originalFile(for: target.key) { fraction in
@@ -141,7 +140,8 @@ final class MacExportQueue: ObservableObject {
         let masks = await library.masks(for: variant, of: target.key, original: original)
         // Without a brush's or smart selection's pixels the export would quietly leave its mask out.
         guard library.hasDrawn(variant) else { throw LightsmithLibrary.BrushesMissing() }
-        try await LibraryExportRender.write(variant, original: original, masks: masks, preview: preview, to: picture, preset: preset)
+        try await LibraryExportRender.write(variant, target.variant.ref(target.key), in: library, original: original, masks: masks,
+                                            to: picture, preset: preset)
         var raw: URL?
         if preset.includeRAW, let original {
             let link = Self.free(into.appendingPathComponent(picture.deletingPathExtension().lastPathComponent)

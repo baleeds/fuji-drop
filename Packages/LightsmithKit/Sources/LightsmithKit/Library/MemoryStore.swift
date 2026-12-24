@@ -11,6 +11,8 @@ public actor MemoryStore {
         var variants: [UUID: Data] = [:]
         var preview: Data?
         var previewVersion = 0
+        var smallPreview: Data?
+        var smallPreviewVersion = 0
         var version = 0
     }
 
@@ -76,10 +78,12 @@ public actor MemoryStore {
     }
 
     func preview(key: String) -> Data? { libraryPhotos[key]?.preview }
+    func smallPreview(key: String) -> Data? { libraryPhotos[key]?.smallPreview }
 
     private func stored(_ key: String, _ k: LibraryPhoto) -> StoredPhoto {
         StoredPhoto(item: k.item, itemData: k.itemData, variants: k.variants,
                      previewTag: k.preview.map { _ in String(k.previewVersion) },
+                     smallPreviewTag: k.smallPreview.map { _ in String(k.smallPreviewVersion) },
                      variantPreviews: (variantPreviews[key] ?? [:]).mapValues(\.version))
     }
 
@@ -175,6 +179,14 @@ public actor MemoryStore {
         bump(key)
     }
 
+    func putSmallPreview(_ data: Data, key: String) throws {
+        try check()
+        guard libraryPhotos[key] != nil else { return }
+        libraryPhotos[key]!.smallPreview = data
+        libraryPhotos[key]!.smallPreviewVersion += 1
+        bump(key)
+    }
+
     func remove(_ item: LibraryPhotoItem) throws {
         try check()
         if let k = libraryPhotos[item.key] { names[k.item.name] = nil }
@@ -247,6 +259,14 @@ public actor MemoryStoreDevice: LibraryStore {
 
     public func readPreview(of item: LibraryPhotoItem) async throws -> Data? {
         await store.preview(key: item.key)
+    }
+
+    public func putSmallPreview(_ data: Data, of item: LibraryPhotoItem) async throws {
+        try await store.putSmallPreview(data, key: item.key)
+    }
+
+    public func readSmallPreview(of item: LibraryPhotoItem) async throws -> Data? {
+        await store.smallPreview(key: item.key)
     }
 
     public func putVariantPreview(_ data: Data, variant: UUID, version: String, of item: LibraryPhotoItem) async throws {

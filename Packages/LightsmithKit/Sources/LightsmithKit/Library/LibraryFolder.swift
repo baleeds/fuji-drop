@@ -8,7 +8,7 @@ import Foundation
 /// <root>/2026/2026-12-03/DSCF1234.RAF          original, never rewritten
 /// <root>/2026/2026-12-03/DSCF1234.keepers/item.json
 ///                                         variant-<uuid>.json
-///                                         preview.heic
+///                                         preview.heic, preview-small.heic
 ///                                         measured-<hash>.json, measured-<hash>.png
 ///                                             (the auto masks, `PhotoMeasurements`)
 /// <root>/Presets/preset-<uuid>.json            the library's presets (`SharedRecord`)
@@ -60,6 +60,8 @@ public struct LibraryFolder: Sendable {
     public static let folderExtension = "keepers"
     public static let itemFileName = "item.json"
     public static let previewFileName = "preview.heic"
+    /// The shared preview's small copy (`PreviewTiers.smallPixels`).
+    public static let smallPreviewFileName = "preview-small.heic"
     /// The library-wide records' folder (`SharedRecord.fileName` inside).
     public static let presetsFolderName = "Presets"
 

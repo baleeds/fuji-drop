@@ -7,6 +7,8 @@ import os
 /// - `Originals/`: the RAF/DNG files, flat across all days, each with `appProperties.key`;
 /// - `Records/`: one JSON per photo with its item and all its variants (`DriveRecordFile`);
 /// - `Previews/`: each photo's shared `preview.heic`, as `<name>.heic`;
+/// - `Small Previews/`: its small copy (`PreviewTiers.smallPixels`), as `<name>.heic`, what a
+///   phone fetches instead; followed in the feed, listed once where it never was;
 /// - `Measurements/`: the photos' measurement files (`PhotoMeasurements`' records and masks),
 ///   as `<name>-<file>`, each with `appProperties` key, file and kind "measurement"; looked up
 ///   by key and file anywhere in the library (two devices may each have made the folder), not
@@ -42,6 +44,7 @@ public actor DriveStore: LibraryStore {
     /// Each variant's own preview, apart from `Previews/` (the photos' shared ones), so the
     /// change feed and the shared-preview lookups never mistake one for the other.
     static let variantPreviewsName = "Variant Previews"
+    static let smallPreviewsName = "Small Previews"
     static let measurementsName = "Measurements"
     static let presetsName = "Presets"
     static let snapshotName = "snapshot.json"
@@ -119,6 +122,7 @@ public actor DriveStore: LibraryStore {
         var records: String?
         var previews: String?
         var variantPreviews: String?
+        var smallPreviews: String?
         var presets: String?
         /// `Measurements/`, made when first written to (nil: not looked for yet).
         var measurements: String?
@@ -126,6 +130,9 @@ public actor DriveStore: LibraryStore {
         var pageToken: String?
         /// Key → its preview file.
         var previewFiles: [String: FileRef] = [:]
+        /// Key → its preview's small copy in `Small Previews/`. Nil until the folder has been
+        /// listed once (state or a snapshot from before small previews).
+        var smallPreviewFiles: [String: FileRef]?
         /// "key/fileName" → the original in `Originals/` (only complete uploads are files).
         var originalFiles: [String: OriginalRef] = [:]
         /// Key → variant → its preview in `Variant Previews/`. Nil until the folder has been
@@ -269,6 +276,7 @@ public actor DriveStore: LibraryStore {
             return nil
         }
         stored.variantPreviews = (state.variantPreviewsByKey?[key] ?? [:]).mapValues(\.version)
+        stored.smallPreviewTag = state.smallPreviewFiles?[key].map { $0.revision ?? $0.id }
         return stored
     }
 
@@ -304,6 +312,15 @@ public actor DriveStore: LibraryStore {
         }
     }
 
+    /// Lists `Small Previews/` (a first sync, or state from before they were followed).
+    private func listSmallPreviews() async throws {
+        var found: [String: FileRef] = [:]
+        for file in try await client.list(DriveQuery().inParent(state.smallPreviews!).notTrashed()) {
+            if let key = file.appProperties["key"] { found[key] = FileRef(id: file.id, revision: file.headRevisionId) }
+        }
+        state.smallPreviewFiles = found
+    }
+
     private func previewTag(_ key: String) -> String? {
         state.previewFiles[key].map { $0.revision ?? $0.id }
     }
@@ -332,7 +349,7 @@ public actor DriveStore: LibraryStore {
     /// what it made, so a folder the owner made by hand with the same name isn't used.
     private func ensureFolders() async throws {
         if state.library != nil, state.originals != nil, state.records != nil, state.previews != nil,
-           state.variantPreviews != nil, state.presets != nil { return }
+           state.variantPreviews != nil, state.smallPreviews != nil, state.presets != nil { return }
         if let folderSetup { return try await folderSetup.value }
         let setup = Task { try await self.makeFolders() }
         folderSetup = setup
@@ -362,6 +379,7 @@ public actor DriveStore: LibraryStore {
         if state.records == nil { state.records = try await folder(Self.recordsName) }
         if state.previews == nil { state.previews = try await folder(Self.previewsName) }
         if state.variantPreviews == nil { state.variantPreviews = try await folder(Self.variantPreviewsName) }
+        if state.smallPreviews == nil { state.smallPreviews = try await folder(Self.smallPreviewsName) }
         if state.presets == nil { state.presets = try await folder(Self.presetsName) }
     }
 
@@ -536,8 +554,12 @@ public actor DriveStore: LibraryStore {
     // MARK: Changes
 
     public func changes() async throws -> StoreChanges {
+        try await changes(arriving: { _ in })
+    }
+
+    public func changes(arriving: @escaping @Sendable ([StoredPhoto]) async -> Void) async throws -> StoreChanges {
         do {
-            let out = try await fetchChanges()
+            let out = try await fetchChanges(arriving: arriving)
             lastSyncError = nil
             if !uploads.isEmpty { startPump() }
             return out
@@ -584,7 +606,12 @@ public actor DriveStore: LibraryStore {
         setMirror(entry)
     }
 
-    private func fetchChanges() async throws -> StoreChanges {
+    /// Record files downloaded at once in a pass (each is small: the wait is the round trip).
+    static let recordFetchesInFlight = 8
+    /// Photos handed on per batch while a pass reads records (`changes(arriving:)`).
+    static let arrivingBatch = 100
+
+    private func fetchChanges(arriving: @escaping @Sendable ([StoredPhoto]) async -> Void) async throws -> StoreChanges {
         try await ensureFolders()
         var pass = Pass()
         var token: String
@@ -603,6 +630,7 @@ public actor DriveStore: LibraryStore {
         }
         // Never listed here (a snapshot or state from before they were followed): once.
         if state.variantPreviewsByKey == nil { try await listVariantPreviews(&pass) }
+        if state.smallPreviewFiles == nil { try await listSmallPreviews() }
         // Listed on a first sync, and once on state from before presets were followed.
         if firstSync || state.presetsListed != true { try await listSharedRecords(&pass) }
         while true {
@@ -616,7 +644,9 @@ public actor DriveStore: LibraryStore {
             if let fresh = page.newStartPageToken { token = fresh }
             break
         }
-        try await fetchRecords(&pass)
+        // Photos are handed on as they're read only when no library-wide record (a refined
+        // stock's version) is waiting: the library takes those before the photos on them.
+        try await fetchRecords(&pass, arriving: pass.sharedFetch.isEmpty ? arriving : nil)
         try await settleDuplicates(&pass)
         try await fetchSharedRecords(&pass)
         for id in pass.extraOriginals.sorted() {
@@ -627,6 +657,7 @@ public actor DriveStore: LibraryStore {
         for key in pass.drops { dropMirror(key) }
         for id in pass.goneFiles {
             for (key, ref) in state.previewFiles where ref.id == id { state.previewFiles[key] = nil }
+            for (key, ref) in state.smallPreviewFiles ?? [:] where ref.id == id { state.smallPreviewFiles?[key] = nil }
             for (slot, ref) in state.originalFiles where ref.id == id { state.originalFiles[slot] = nil }
             if let ref = variantPreview(file: id) { state.variantPreviewsByKey?[ref.key]?[ref.variant] = nil }
             for (name, ref) in state.sharedFiles ?? [:] where ref.id == id { state.sharedFiles?[name] = nil }
@@ -663,6 +694,15 @@ public actor DriveStore: LibraryStore {
             guard let key = file.appProperties["key"] else { return }
             state.previewFiles[key] = FileRef(id: file.id, revision: file.headRevisionId)
             pass.goneFiles.remove(file.id)
+            pass.touched.insert(key)
+        } else if let folder = state.smallPreviews, parents.contains(folder) {
+            guard let key = file.appProperties["key"] else { return }
+            let ref = FileRef(id: file.id, revision: file.headRevisionId)
+            pass.goneFiles.remove(file.id)
+            // This device's own upload coming back: nothing changed.
+            guard state.smallPreviewFiles?[key] != ref else { return }
+            if state.smallPreviewFiles == nil { state.smallPreviewFiles = [:] }
+            state.smallPreviewFiles![key] = ref
             pass.touched.insert(key)
         } else if let originals = state.originals, parents.contains(originals) {
             noteOriginal(file, &pass)
@@ -711,9 +751,11 @@ public actor DriveStore: LibraryStore {
         for (key, files) in pass.duplicates where files.contains(where: { $0.id == fileId }) {
             pass.duplicates[key] = files.filter { $0.id != fileId }
         }
-        if let (key, _) = state.previewFiles.first(where: { $0.value.id == fileId }) {
-            pass.goneFiles.insert(fileId)
-            if pass.known(key, in: mirror) != nil { pass.touched.insert(key) }
+        for files in [state.previewFiles, state.smallPreviewFiles ?? [:]] {
+            if let (key, _) = files.first(where: { $0.value.id == fileId }) {
+                pass.goneFiles.insert(fileId)
+                if pass.known(key, in: mirror) != nil { pass.touched.insert(key) }
+            }
         }
         if state.originalFiles.values.contains(where: { $0.id == fileId }) { pass.goneFiles.insert(fileId) }
         if let ref = variantPreview(file: fileId) {
@@ -724,23 +766,49 @@ public actor DriveStore: LibraryStore {
         if state.sharedFiles?.values.contains(where: { $0.id == fileId }) ?? false { pass.goneFiles.insert(fileId) }
     }
 
-    private func fetchRecords(_ pass: inout Pass) async throws {
-        for (fileId, wanted) in pass.fetch.sorted(by: { $0.key < $1.key }) {
-            let data: Data
-            do {
-                data = try await client.download(fileId)
-            } catch DriveError.notFound {
-                if pass.known(wanted.key, in: mirror) == nil { pass.touched.remove(wanted.key); pass.removed.insert(wanted.key) }
-                continue
+    private func fetchRecords(_ pass: inout Pass, arriving: (@Sendable ([StoredPhoto]) async -> Void)?) async throws {
+        let wanted = pass.fetch.sorted(by: { $0.key < $1.key })
+        let client = client
+        var start = 0
+        while start < wanted.count {
+            let batch = Array(wanted[start..<min(start + Self.arrivingBatch, wanted.count)])
+            start += batch.count
+            // Downloaded side by side; taken in order, as before.
+            var downloads: [String: Data?] = [:]
+            try await withThrowingTaskGroup(of: (String, Data?).self) { group in
+                var next = batch.makeIterator()
+                func add() {
+                    guard let (fileId, _) = next.next() else { return }
+                    group.addTask {
+                        do { return (fileId, try await client.download(fileId)) } catch DriveError.notFound { return (fileId, nil) }
+                    }
+                }
+                for _ in 0..<Self.recordFetchesInFlight { add() }
+                while let (fileId, data) = try await group.next() {
+                    downloads[fileId] = .some(data)
+                    add()
+                }
             }
-            pass.out.recordsRead += 1
-            if let known = pass.known(wanted.key, in: mirror), known.fileId != fileId {
-                // Found as another file of a key already known: a duplicate.
-                pass.duplicates[wanted.key, default: []].append(DriveFile(id: fileId, name: "", headRevisionId: wanted.revision))
-                continue
+            var taken: [String] = []
+            for (fileId, wanted) in batch {
+                guard let data = downloads[fileId] ?? nil else {
+                    if pass.known(wanted.key, in: mirror) == nil { pass.touched.remove(wanted.key); pass.removed.insert(wanted.key) }
+                    continue
+                }
+                pass.out.recordsRead += 1
+                if let known = pass.known(wanted.key, in: mirror), known.fileId != fileId {
+                    // Found as another file of a key already known: a duplicate.
+                    pass.duplicates[wanted.key, default: []].append(DriveFile(id: fileId, name: "", headRevisionId: wanted.revision))
+                    continue
+                }
+                let file = DriveFile(id: fileId, name: "", headRevisionId: wanted.revision)
+                takeRecord(mirrorEntry(key: wanted.key, file: file, data: data), &pass)
+                taken.append(wanted.key)
             }
-            let file = DriveFile(id: fileId, name: "", headRevisionId: wanted.revision)
-            takeRecord(mirrorEntry(key: wanted.key, file: file, data: data), &pass)
+            if let arriving, start < wanted.count {
+                let photos = taken.filter { pass.duplicates[$0, default: []].isEmpty }.compactMap(stored)
+                if !photos.isEmpty { await arriving(photos) }
+            }
         }
     }
 
@@ -800,6 +868,7 @@ public actor DriveStore: LibraryStore {
         state.originalFiles = [:]
         for file in try await client.list(DriveQuery().inParent(state.originals!).notTrashed()) { noteOriginal(file, &pass) }
         try await listVariantPreviews(&pass)
+        try await listSmallPreviews()
     }
 
     // MARK: Library-wide records
@@ -955,11 +1024,18 @@ public actor DriveStore: LibraryStore {
             pass.drops.insert(key)
             pass.removed.insert(key)
         }
-        state.previewFiles = [:]
-        for preview in snapshot["previews"] as? [[String: Any]] ?? [] {
-            guard let key = preview["key"] as? String, let id = preview["fileId"] as? String else { continue }
-            state.previewFiles[key] = FileRef(id: id, revision: preview["revision"] as? String)
+        func previews(_ name: String) -> [String: FileRef]? {
+            guard let list = snapshot[name] as? [[String: Any]] else { return nil }
+            var files: [String: FileRef] = [:]
+            for preview in list {
+                guard let key = preview["key"] as? String, let id = preview["fileId"] as? String else { continue }
+                files[key] = FileRef(id: id, revision: preview["revision"] as? String)
+            }
+            return files
         }
+        state.previewFiles = previews("previews") ?? [:]
+        // Absent from older snapshots: then nil, and listed.
+        state.smallPreviewFiles = previews("smallPreviews")
         state.originalFiles = [:]
         for original in snapshot["originals"] as? [[String: Any]] ?? [] {
             guard let key = original["key"] as? String, let id = original["fileId"] as? String,
@@ -997,10 +1073,12 @@ public actor DriveStore: LibraryStore {
             if let name = entry.name { record["name"] = name }
             records.append(record)
         }
-        let previews: [[String: Any]] = state.previewFiles.sorted { $0.key < $1.key }.map {
-            var p: [String: Any] = ["key": $0.key, "fileId": $0.value.id]
-            if let revision = $0.value.revision { p["revision"] = revision }
-            return p
+        func previews(_ files: [String: FileRef]) -> [[String: Any]] {
+            files.sorted { $0.key < $1.key }.map {
+                var p: [String: Any] = ["key": $0.key, "fileId": $0.value.id]
+                if let revision = $0.value.revision { p["revision"] = revision }
+                return p
+            }
         }
         let originals: [[String: Any]] = state.originalFiles.values.sorted { ($0.key, $0.fileName) < ($1.key, $1.fileName) }.map {
             ["key": $0.key, "fileName": $0.fileName, "fileId": $0.id, "size": $0.size]
@@ -1008,9 +1086,10 @@ public actor DriveStore: LibraryStore {
         let variantPreviews: [[String: Any]] = (state.variantPreviewsByKey ?? [:]).values.flatMap(\.values)
             .sorted { ($0.key, $0.variant.uuidString) < ($1.key, $1.variant.uuidString) }
             .map { ["key": $0.key, "variant": $0.variant.uuidString, "fileId": $0.id, "version": $0.version] }
-        let snapshot: [String: Any] = ["format": 1, "pageToken": token, "made": LibraryCoding.string(from: Date()),
-                                       "records": records, "previews": previews, "originals": originals,
+        var snapshot: [String: Any] = ["format": 1, "pageToken": token, "made": LibraryCoding.string(from: Date()),
+                                       "records": records, "previews": previews(state.previewFiles), "originals": originals,
                                        "variantPreviews": variantPreviews]
+        if let small = state.smallPreviewFiles { snapshot["smallPreviews"] = previews(small) }
         let data = try JSONSerialization.data(withJSONObject: snapshot, options: [.sortedKeys, .withoutEscapingSlashes])
         var id = state.snapshot
         if id == nil {
@@ -1045,6 +1124,20 @@ public actor DriveStore: LibraryStore {
         state.previewFiles[item.key] = FileRef(id: file.id, revision: file.headRevisionId)
     }
 
+    public func putSmallPreview(_ data: Data, of item: LibraryPhotoItem) async throws {
+        try await ensureFolders()
+        let file = try await updateOrCreate(
+            known: state.smallPreviewFiles?[item.key]?.id,
+            find: DriveQuery().inParent(state.smallPreviews!).property("key", item.key),
+            update: { try await self.client.update($0, data: data, mimeType: "image/heic") },
+            create: {
+                try await self.client.create("\(item.name).heic", parent: self.state.smallPreviews!, appProperties: ["key": item.key],
+                                             data: data, mimeType: "image/heic")
+            })
+        if state.smallPreviewFiles == nil { state.smallPreviewFiles = [:] }
+        state.smallPreviewFiles![item.key] = FileRef(id: file.id, revision: file.headRevisionId)
+    }
+
     /// Updates the file (`known`, else the first `find` matches), or creates it if there's none
     /// or it went meanwhile.
     private func updateOrCreate(known: String?, find: DriveQuery, update: (String) async throws -> DriveFile,
@@ -1066,6 +1159,12 @@ public actor DriveStore: LibraryStore {
                 .min(by: { $0.id < $1.id })?.id
         }
         guard let id else { return nil }
+        do { return try await client.download(id) } catch DriveError.notFound { return nil }
+    }
+
+    /// As of the last sync: no request unless the feed or a listing said there's one.
+    public func readSmallPreview(of item: LibraryPhotoItem) async throws -> Data? {
+        guard let id = state.smallPreviewFiles?[item.key]?.id else { return nil }
         do { return try await client.download(id) } catch DriveError.notFound { return nil }
     }
 
@@ -1137,7 +1236,7 @@ public actor DriveStore: LibraryStore {
         let key = item.key
         var ids = Set<String>()
         if let entry = mirror[key] { ids.insert(entry.fileId) }
-        for folder in [state.records!, state.previews!, state.variantPreviews!, state.originals!] {
+        for folder in [state.records!, state.previews!, state.smallPreviews!, state.variantPreviews!, state.originals!] {
             for file in try await client.list(DriveQuery().inParent(folder).property("key", key).notTrashed()) { ids.insert(file.id) }
         }
         let measurements = DriveQuery().property("key", key).property("kind", Self.measurementKind).notTrashed()
@@ -1149,6 +1248,7 @@ public actor DriveStore: LibraryStore {
         for id in ids.sorted() { try await client.trash(id) }
         dropMirror(key)
         state.previewFiles[key] = nil
+        state.smallPreviewFiles?[key] = nil
         for (slot, ref) in state.originalFiles where ref.key == key { state.originalFiles[slot] = nil }
         state.variantPreviewsByKey?[key] = nil
         for (id, upload) in uploads where upload.key == key { uploads[id] = nil }
