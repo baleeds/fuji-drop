@@ -74,6 +74,7 @@ struct LibraryDaysFeed: View {
             CameraBanner(model: model, camera: camera, closedFor: $bannerClosedFor, showCard: showCard)
         }
         .navigationBarTitleDisplayMode(.inline)
+        .searchable(text: $library.search, prompt: "Name")
         // Back at the days: opening a day again starts at its top, not at the photo last viewed.
         .onAppear { library.lastViewed = nil }
     }
@@ -91,6 +92,9 @@ struct LibraryDaysFeed: View {
                     .foregroundStyle(.secondary)
             }
             .padding(.top, 120)
+        } else if library.days.isEmpty, !library.search.isEmpty {
+            ContentUnavailableView.search(text: library.search)
+                .padding(.top, 80)
         } else if library.days.isEmpty {
             LibraryWelcome(connect: connect)
         } else {

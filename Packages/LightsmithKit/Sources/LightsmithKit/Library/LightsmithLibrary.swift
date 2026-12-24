@@ -17,7 +17,7 @@ public struct VariantRef: Hashable, Sendable {
 /// Where a photo's original is, as the viewer's info line shows it (plan: "Original status").
 /// The Library-wide "store unavailable" state is `LibraryError.folderUnavailable` from
 /// `reconcile()`.
-public enum OriginalStatus: Sendable, Equatable {
+public enum OriginalStatus: String, Sendable, Equatable {
     /// On this device: everything works.
     case onDevice
     /// In the store's cloud, not downloaded: editing and full-size export download it first.
@@ -123,6 +123,9 @@ public actor LightsmithLibrary {
     /// nil keeps the full preview of every photo (the Mac).
     /// Which full previews this device keeps (`PreviewTiers`).
     public nonisolated let tiers: PreviewTiers
+    /// The database on this device (`LibraryDatabase`): the mirror the Library screens list
+    /// from, kept up to date by `updateMirror`.
+    public nonisolated let database: LibraryDatabase
 
     /// How long a record's original may take to arrive from another device before it counts
     /// as missing.
@@ -146,7 +149,8 @@ public actor LightsmithLibrary {
     private let encoder = LibraryCoding.encoder()
     private let decoder = LibraryCoding.decoder()
 
-    private var entries: [String: Entry] = [:]
+    /// Internal for the mirror (`LibraryMirror.swift`); nothing else outside this file uses it.
+    var entries = EntryTable()
     /// The library's presets, deleted ones included (their markers), with their bytes as in
     /// the store.
     private var presetRecords: [UUID: (preset: Preset, data: Data)] = [:]
@@ -187,9 +191,10 @@ public actor LightsmithLibrary {
         let fm = FileManager.default
         try fm.createDirectory(at: catalogDirectory.appendingPathComponent("Outbox"), withIntermediateDirectories: true)
         staging = LibraryStaging(directory: catalogDirectory.appendingPathComponent("Staging"))
+        database = try LibraryDatabase(url: catalogDirectory.appendingPathComponent("Library.sqlite"))
         let catalog = Self.loadCatalog(catalogDirectory.appendingPathComponent("catalog.plist"))
         catalogRead = catalog.read
-        entries = catalog.entries
+        entries = EntryTable(catalog.entries, due: catalog.mirrorDue)
         sharedPreviewsDue = catalog.sharedPreviewsDue
         presetRecords = catalog.presets
         refinedStockRecords = catalog.refinedStocks
@@ -274,7 +279,7 @@ public actor LightsmithLibrary {
         let state = await store.originalState(named: name, of: entry.item)
         if staging.has(key: key, fileName: name), !(state.exists && state.isStored) { return .waitingToUpload }
         if state.exists {
-            if entries[key]?.originalSeen == false { entries[key]?.originalSeen = true }
+            if entries[key]?.originalSeen == false { entries.untracked(key) { $0.originalSeen = true } }
             return state.isDownloaded ? .onDevice : .inCloud
         }
         // Never seen here and the record is recent: still coming from the device that kept it.
@@ -438,6 +443,8 @@ public actor LightsmithLibrary {
         where FileManager.default.fileExists(atPath: a.path) {
             try? FileManager.default.copyItem(at: a, to: b)
         }
+        // The mirror may have taken the new variant while the outbox flushed, before its preview.
+        entries.touch(key)
         return copy
     }
 
@@ -591,6 +598,7 @@ public actor LightsmithLibrary {
               (try? FileManager.default.createDirectory(at: previewFolder(ref.key), withIntermediateDirectories: true)) != nil,
               (try? data.write(to: url, options: .atomic)) != nil else { return nil }
         touchFullPreview(url, size: Int64(data.count))
+        entries.touch(ref.key)
         return url
     }
 
@@ -628,6 +636,7 @@ public actor LightsmithLibrary {
     private func writeSmallPreview(_ small: Data, for ref: VariantRef) throws {
         try FileManager.default.createDirectory(at: previewFolder(ref.key), withIntermediateDirectories: true)
         try small.write(to: previewURL(for: ref), options: .atomic)
+        entries.touch(ref.key)
     }
 
     /// The full previews here under `PreviewTiers.fullBytes`, by file name (a variant's id):
@@ -702,7 +711,7 @@ public actor LightsmithLibrary {
                 let data = await Background.decode { PreviewTiers.small(of: full) }
                 // One stored while this decoded is newer.
                 guard let data, !FileManager.default.fileExists(atPath: small.path) else { continue }
-                if (try? data.write(to: small, options: .atomic)) != nil { made += 1 }
+                if (try? data.write(to: small, options: .atomic)) != nil { made += 1; entries.touch(key) }
             }
         }
         trimFullPreviews()
@@ -943,7 +952,7 @@ public actor LightsmithLibrary {
             for _ in 0..<4 { start() }
             for await key in group {
                 if let key, entries[key] != nil {
-                    entries[key]?.smallPreviewTag = "sent"
+                    entries.untracked(key) { $0.smallPreviewTag = "sent" }
                     sent += 1
                 }
                 start()
@@ -1465,7 +1474,8 @@ public actor LightsmithLibrary {
         }, sharedPreviewsDue: sharedPreviewsDue.sorted(),
            presets: presetRecords.values.sorted { $0.preset.id.uuidString < $1.preset.id.uuidString }.map(\.data),
            refinedStocks: refinedStockRecords.values.sorted { $0.stock.id.uuidString < $1.stock.id.uuidString }.map(\.data),
-           stockVersions: stockVersionRecords.values.sorted { $0.version.id < $1.version.id }.map(\.data))
+           stockVersions: stockVersionRecords.values.sorted { $0.version.id < $1.version.id }.map(\.data),
+           mirrorDue: entries.due.sorted())
         let encoder = PropertyListEncoder()
         encoder.outputFormat = .binary
         try encoder.encode(stored).write(to: catalogDirectory.appendingPathComponent("catalog.plist"), options: .atomic)
@@ -1514,7 +1524,8 @@ public actor LightsmithLibrary {
         }
         return LoadedCatalog(read: true, entries: entries,
                              sharedPreviewsDue: Set(stored.sharedPreviewsDue ?? []).intersection(entries.keys),
-                             presets: presets, refinedStocks: refinedStocks, stockVersions: stockVersions)
+                             presets: presets, refinedStocks: refinedStocks, stockVersions: stockVersions,
+                             mirrorDue: Set(stored.mirrorDue ?? []))
     }
 
     private struct LoadedCatalog {
@@ -1524,6 +1535,7 @@ public actor LightsmithLibrary {
         var presets: [UUID: (preset: Preset, data: Data)] = [:]
         var refinedStocks: [UUID: (stock: RefinedStock, data: Data)] = [:]
         var stockVersions: [String: (version: StockVersion, data: Data)] = [:]
+        var mirrorDue: Set<String> = []
     }
 
     // MARK: Outbox
@@ -1681,6 +1693,7 @@ public actor LightsmithLibrary {
             let state = await store.originalState(named: fileName, of: item)
             if state.isStored, state.size == size {
                 staging.remove(key: key, fileName: fileName)
+                entries.touch(key)
             }
         case .putPreview(let data):
             guard let item = entries[key]?.item ?? queuedItem else { return }
@@ -1688,17 +1701,17 @@ public actor LightsmithLibrary {
             // one at least as new.
             if let small = await Background.decode({ PreviewTiers.small(from: data) }) {
                 try await store.putSmallPreview(small, of: item)
-                if entries[key] != nil { entries[key]?.smallPreviewTag = "sent" }
+                entries.untracked(key) { $0.smallPreviewTag = "sent" }
             }
             try await store.putPreview(data, of: item)
             // The store has one now (its own tag arrives with a later sync, if the store
             // reports its own writes): don't count it as missing meanwhile.
-            if entries[key] != nil, entries[key]?.previewTag == nil { entries[key]?.previewTag = "sent" }
+            if entries[key]?.previewTag == nil { entries.untracked(key) { $0.previewTag = "sent" } }
         case .putVariantPreview(let variant, let version, let data):
             guard let item = entries[key]?.item ?? queuedItem,
                   entries[key]?.variants[variant].map({ !$0.deleted }) ?? false else { return }
             try await store.putVariantPreview(data, variant: variant, version: version, of: item)
-            entries[key]?.variantPreviews[variant] = version
+            entries.untracked(key) { $0.variantPreviews[variant] = version }
         case .putMeasurementFile(let name, let data):
             guard let item = entries[key]?.item ?? queuedItem else { return }
             try await store.putMeasurementFile(data, named: name, of: item)
@@ -2115,7 +2128,7 @@ public actor LightsmithLibrary {
                 let size = ((try? FileManager.default.attributesOfItem(atPath: file.path))?[.size] as? NSNumber)?.int64Value ?? -1
                 let state = await store.originalState(named: name, of: entry.item)
                 guard state.exists, state.size == size else { continue }
-                if state.isStored || old { staging.remove(key: staged.key, fileName: name) }
+                if state.isStored || old { staging.remove(key: staged.key, fileName: name); entries.touch(staged.key) }
             }
         }
     }
@@ -2239,6 +2252,8 @@ public actor LightsmithLibrary {
         /// Refined stocks' names and versions, as in the store. Added later, so optional.
         var refinedStocks: [Data]?
         var stockVersions: [Data]?
+        /// Photos the database hadn't caught up with (`EntryTable.due`). Added later, so optional.
+        var mirrorDue: [String]?
     }
 
     struct OutboxEntry: Codable {

@@ -1,0 +1,173 @@
+import Foundation
+import GRDB
+
+/// The library's database on this device (docs/LIBRARY-INDEX-PLAN.md): a cache, never the
+/// truth. It mirrors what the Library screens need from the catalog's records (each photo and
+/// its variants, with their previews' versions and shapes), so listing the library reads no
+/// files and asks the store nothing. `LightsmithLibrary.updateMirror` keeps it up to date, a
+/// photo at a time; `LibraryFeed` reads it.
+///
+/// Deleting it loses nothing: it's rebuilt from the catalog. It's kept out of device backups.
+public final class LibraryDatabase: Sendable {
+    let pool: DatabasePool
+    public let url: URL
+
+    /// Opens (or makes) the database at `url`. One that can't be opened or brought up to date
+    /// is deleted and made again: it holds nothing that isn't elsewhere.
+    public init(url: URL) throws {
+        self.url = url
+        do {
+            pool = try Self.open(url)
+        } catch let error as DatabaseError where [.SQLITE_BUSY, .SQLITE_LOCKED].contains(error.resultCode.primaryResultCode) {
+            // In use (a library on the same catalog still closing): not broken, so not deleted
+            // from under the connection that holds it.
+            throw error
+        } catch {
+            LightsmithLibrary.log.error("Library database unusable, made again: \(error.localizedDescription, privacy: .public)")
+            Self.remove(url)
+            pool = try Self.open(url)
+        }
+    }
+
+    private static func open(_ url: URL) throws -> DatabasePool {
+        try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+        var configuration = Configuration()
+        configuration.foreignKeysEnabled = true
+        // Another library on the same catalog (one closing as the next opens) may be writing.
+        configuration.busyMode = .timeout(5)
+        let pool = try DatabasePool(path: url.path, configuration: configuration)
+        try migrator.migrate(pool)
+        excludeFromBackup(url)
+        return pool
+    }
+
+    private static func files(_ url: URL) -> [URL] {
+        ["", "-wal", "-shm"].map { URL(fileURLWithPath: url.path + $0) }
+    }
+
+    private static func remove(_ url: URL) {
+        for file in files(url) { try? FileManager.default.removeItem(at: file) }
+    }
+
+    private static func excludeFromBackup(_ url: URL) {
+        for var file in files(url) where FileManager.default.fileExists(atPath: file.path) {
+            var values = URLResourceValues()
+            values.isExcludedFromBackup = true
+            try? file.setResourceValues(values)
+        }
+    }
+
+    static var migrator: DatabaseMigrator {
+        var migrator = DatabaseMigrator()
+        migrator.registerMigration("v1: mirror") { db in
+            try db.create(table: "photo") { t in
+                t.primaryKey("key", .text)
+                t.column("name", .text).notNull()
+                t.column("captureDate", .double)
+                t.column("mainVariant", .text).notNull()
+                t.column("originalStatus", .text).notNull()
+                t.column("camera", .blob)
+            }
+            try db.create(table: "variant") { t in
+                t.primaryKey("id", .text)
+                t.column("key", .text).notNull().indexed().references("photo", onDelete: .cascade)
+                t.column("position", .integer).notNull()
+                t.column("name", .text).notNull()
+                t.column("change", .text).notNull()
+                t.column("previewVersion", .text).notNull()
+                t.column("previewIsStandIn", .boolean).notNull()
+                t.column("exportState", .text).notNull()
+                t.column("isMain", .boolean).notNull()
+                t.column("isEdited", .boolean).notNull()
+                t.column("aspect", .double)
+            }
+        }
+        return migrator
+    }
+
+    // MARK: Rows
+
+    /// A photo as mirrored.
+    struct PhotoRow: Codable, Equatable, FetchableRecord, PersistableRecord {
+        static let databaseTableName = "photo"
+        var key: String
+        var name: String
+        /// Seconds since 1970, as stored exactly (a `Date` column would round it).
+        var captureDate: Double?
+        var mainVariant: String
+        var originalStatus: String
+        var camera: Data?
+    }
+
+    /// A live variant as mirrored.
+    struct VariantRow: Codable, Equatable, FetchableRecord, PersistableRecord {
+        static let databaseTableName = "variant"
+        var id: String
+        var key: String
+        /// Its place among the photo's variants, oldest first.
+        var position: Int
+        var name: String
+        var change: String
+        var previewVersion: String
+        /// The full preview stands in for a small one not made yet.
+        var previewIsStandIn: Bool
+        var exportState: String
+        var isMain: Bool
+        var isEdited: Bool
+        var aspect: Double?
+    }
+
+    /// One photo's rows.
+    struct Mirrored: Equatable {
+        var photo: PhotoRow
+        var variants: [VariantRow]
+    }
+
+    /// The mirrored photos of `keys` (every photo if nil), by key.
+    func mirrored(_ keys: Set<String>?) throws -> [String: Mirrored] {
+        try pool.read { db in
+            let photos: [PhotoRow]
+            let variants: [VariantRow]
+            // Many keys (a rebuild, every original checked): all the rows, filtered here, rather
+            // than an `IN` list past SQLite's limit on bound values.
+            if let keys, keys.count > 500 {
+                photos = try PhotoRow.fetchAll(db).filter { keys.contains($0.key) }
+                variants = try VariantRow.fetchAll(db).filter { keys.contains($0.key) }
+            } else if let keys {
+                guard !keys.isEmpty else { return [:] }
+                photos = try PhotoRow.filter(keys: Array(keys)).fetchAll(db)
+                variants = try VariantRow.filter(keys.contains(Column("key"))).fetchAll(db)
+            } else {
+                photos = try PhotoRow.fetchAll(db)
+                variants = try VariantRow.fetchAll(db)
+            }
+            var found = Dictionary(uniqueKeysWithValues: photos.map { ($0.key, Mirrored(photo: $0, variants: [])) })
+            for variant in variants { found[variant.key]?.variants.append(variant) }
+            for key in found.keys { found[key]?.variants.sort { $0.position < $1.position } }
+            return found
+        }
+    }
+
+    /// Every mirrored photo's original status, by key: what a full check compares, without
+    /// reading every row.
+    func statuses() throws -> [String: String] {
+        try pool.read { db in
+            var found: [String: String] = [:]
+            for row in try Row.fetchAll(db, sql: "SELECT key, originalStatus FROM photo") { found[row["key"]] = row["originalStatus"] }
+            return found
+        }
+    }
+
+    /// Writes `changes` in one transaction: a photo's rows replaced, or removed for nil.
+    func write(_ changes: [String: Mirrored?]) throws {
+        guard !changes.isEmpty else { return }
+        try pool.write { db in
+            for (key, mirrored) in changes {
+                try PhotoRow.deleteOne(db, key: key)
+                guard let mirrored else { continue }
+                try mirrored.photo.insert(db)
+                for variant in mirrored.variants { try variant.insert(db) }
+            }
+        }
+    }
+}

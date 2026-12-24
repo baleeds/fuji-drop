@@ -217,8 +217,8 @@ possible**, with code shared between the apps. Proposed shape:
   change. `catalog.plist` stays the device's copy of the records for now (owner, Dec 24); the
   mirror is the step towards moving the catalog later.
 - **`LibraryQuery`**: scope (all, a month, a day), filters, search and sort, as one Codable
-  value. A smart album is a saved `LibraryQuery`. Saved places ("where the library was") are a
-  query plus a position, stored in the kit.
+  value. A smart album is a saved `LibraryQuery`. Where each app was left (the phone's screens,
+  the Mac's scope and layout) stays in the apps: the two save different things.
 - **`LibraryFeed`**: a query being watched (GRDB `ValueObservation`). It gives the days and
   months to show, each photo's position, its neighbours and its day, and updates only what
   changed. Both apps' models become thin wrappers that publish it to their views.
@@ -362,9 +362,9 @@ work**; it will be its own enhancement. What the index should allow so Shuffle c
 ## Build plan (proposed)
 
 1. **The library in the kit.** `LibraryDatabase` (GRDB) with the record mirror, `LibraryQuery`
-   and `LibraryFeed`; both apps' library models moved onto the feed, so a change updates only
-   what changed. Name search and months for both apps come with it. Saved places move into
-   the kit. No index yet.
+   and `LibraryFeed`; both apps' library models moved onto the feed, so a change rewrites and
+   reads only the photos it touched. Name search on the phone too; months in the kit (the
+   Mac's sidebar). No index yet.
 2. **Index and Mac filters.** `LibraryIndexer` and the analysers on the main variant,
    culling's analysis carried into rows, the filters in the Mac library.
 3. **Index sync and phone filters.** Month files in the store; the phone reads them and

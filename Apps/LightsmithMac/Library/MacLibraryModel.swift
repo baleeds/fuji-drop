@@ -13,23 +13,9 @@ import Foundation
 @MainActor
 final class MacLibraryModel: ObservableObject {
     /// What the sidebar shows.
-    enum Scope: Hashable, Codable {
-        case all
-        case day(String)
-    }
-
+    typealias Scope = LibraryQuery.Scope
     /// A month in the sidebar, newest first, with its days as collages.
-    struct Month: Identifiable {
-        let year: Int
-        let month: Int
-        var days: [LibraryListing.Day]
-        var id: String { "\(year)-\(month)" }
-        /// "March 2026".
-        var title: String {
-            DateComponents(calendar: .current, year: year, month: month).date?
-                .formatted(.dateTime.month(.wide).year()) ?? "\(month) \(year)"
-        }
-    }
+    typealias Month = LibraryListing.Month
 
     @Published private(set) var listing = LibraryListing() { didSet { refreshShown() } }
     @Published private(set) var months: [Month] = []
@@ -88,24 +74,24 @@ final class MacLibraryModel: ObservableObject {
     private var watch: AnyCancellable?
     /// Saves the place as Lightsmith goes to the back or quits, rather than on every page or scroll.
     private var saving: AnyCancellable?
-    private var loading: Task<Void, Never>?
 
     init(session: LibrarySession, culling: CullingModel) {
         self.session = session
         self.culling = culling
         restoring = UserDefaults.standard.data(forKey: Self.placeKey).flatMap { try? JSONDecoder().decode(Place.self, from: $0) }
-        watch = session.$revision.removeDuplicates().sink { [weak self] _ in
-            MainActor.assumeIsolated { self?.reload() }
+        // The library changed here or a sync brought something in, as the feed took it in.
+        watch = session.feed.$revision.sink { [weak self] _ in
+            MainActor.assumeIsolated { self?.feedChanged() }
         }
         saving = NotificationCenter.default.publisher(for: NSApplication.willResignActiveNotification)
             .merge(with: NotificationCenter.default.publisher(for: NSApplication.willTerminateNotification))
             .sink { [weak self] _ in MainActor.assumeIsolated { self?.savePlace() } }
     }
 
-    func reload() {
-        loading?.cancel()
-        guard let library = session.library else {
+    private func feedChanged() {
+        guard session.library != nil else {
             // Closed (signed out, another store): nothing of the last one stays.
+            guard loaded || !listing.libraryPhotos.isEmpty else { return }
             listing = LibraryListing()
             months = []
             loaded = false
@@ -119,37 +105,25 @@ final class MacLibraryModel: ObservableObject {
             lastVariant = [:]
             return
         }
-        loading = Task {
-            let listing = await LibraryListing.load(library)
-            guard !Task.isCancelled, session.library === library else { return }
-            self.listing = listing
-            months = Self.months(listing.days)
+        let feed = session.feed
+        guard feed.loaded else { return }
+        listing = feed.listing
+        if feed.lastChange.regrouped {
+            months = LibraryListing.months(listing.days)
             // Culling shows these as kept, wherever they were kept ("kept anywhere counts").
             let keys = Set(listing.libraryPhotos.keys)
             if culling.keptElsewhere != keys { culling.keptElsewhere = keys }
-            loaded = true
-            // Back where it was at the last quit, on the first listing only: a library that
-            // fills later (a first sync) doesn't move the owner somewhere they didn't choose.
-            if let place = restoring {
-                restoring = nil
-                if !listing.libraryPhotos.isEmpty { restore(place) }
-            }
-            // The current photo gone in a sync: `refreshShown` moved to the nearest one left;
-            // none left, the grid.
-            followCurrent()
         }
-    }
-
-    private static func months(_ days: [LibraryListing.Day]) -> [Month] {
-        var months: [Month] = []
-        let calendar = Calendar.current
-        for day in days {
-            guard let date = day.date else { continue }
-            let y = calendar.component(.year, from: date), m = calendar.component(.month, from: date)
-            if months.last?.year != y || months.last?.month != m { months.append(Month(year: y, month: m, days: [])) }
-            months[months.count - 1].days.append(day)
+        loaded = true
+        // Back where it was at the last quit, on the first listing only: a library that
+        // fills later (a first sync) doesn't move the owner somewhere they didn't choose.
+        if let place = restoring {
+            restoring = nil
+            if !listing.libraryPhotos.isEmpty { restore(place) }
         }
-        return months
+        // The current photo gone in a sync: `refreshShown` moved to the nearest one left;
+        // none left, the grid.
+        followCurrent()
     }
 
     /// The sidebar's choice. The same choice again changes nothing (writing it back would
@@ -209,35 +183,18 @@ final class MacLibraryModel: ObservableObject {
     }
 
     private func refreshShown() {
-        let inScope = listing.days.filter { day in
-            switch scope {
-            case .all: return true
-            case .day(let id): return day.id == id
-            }
-        }
-        shownDays = Self.matching(search, in: inScope, photos: listing.libraryPhotos)
+        shownDays = listing.days(matching: LibraryQuery(scope: scope, search: search))
         pageOrder = shownDays.flatMap(\.libraryPhotos)
         pageIndex = Dictionary(pageOrder.enumerated().map { ($1, $0) }, uniquingKeysWith: { a, _ in a })
         dayOf = Dictionary(shownDays.flatMap { day in day.libraryPhotos.map { ($0, day.id) } }, uniquingKeysWith: { a, _ in a })
         picked.show(pageOrder)
     }
 
-    /// `days` regrouped to the photos whose name holds `search` (case and accents aside); days
-    /// left with none drop out.
-    private static func matching(_ search: String, in days: [LibraryListing.Day],
-                                 photos: [String: LibraryListing.LibraryPhoto]) -> [LibraryListing.Day] {
-        let search = search.trimmingCharacters(in: .whitespaces)
-        guard !search.isEmpty else { return days }
-        let found = days.flatMap(\.libraryPhotos).compactMap { photos[$0] }.filter {
-            $0.name.range(of: search, options: [.caseInsensitive, .diacriticInsensitive]) != nil
-        }
-        return LibraryListing.days(found, samples: 0) { (date: $0.date, id: $0.id) }
-    }
-
     var scopeTitle: String {
         switch scope {
         case .all: return "All Photos"
         case .day(let id): return listing.days.first { $0.id == id }?.title ?? ""
+        case .month(let year, let month): return months.first { $0.year == year && $0.month == month }?.title ?? ""
         }
     }
 

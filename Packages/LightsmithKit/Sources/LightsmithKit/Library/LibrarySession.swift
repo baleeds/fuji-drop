@@ -60,12 +60,18 @@ public final class LibrarySession: ObservableObject {
     private let host: LibrarySessionHost
 
     /// Open while the library is on (and, for Google Drive, signed in).
-    @Published public private(set) var library: LightsmithLibrary?
+    @Published public private(set) var library: LightsmithLibrary? {
+        didSet { if library !== oldValue { feed.open(library) } }
+    }
+    /// The library as the Library screens show it, from the database's mirror.
+    public let feed = LibraryFeed()
     @Published public private(set) var storeKind: StoreKind
     /// Why it couldn't open or sync, for Settings.
     @Published public private(set) var openError: String?
     /// Bumped whenever the library changes here (a keep, a delete, a sync), for views.
-    @Published public private(set) var revision = 0
+    @Published public private(set) var revision = 0 {
+        didSet { feed.changed() }
+    }
     /// Goes up when a sync brings presets another device changed (the Presets lists reload).
     @Published public private(set) var presetsRevision = 0
     /// Goes up when a sync brings refined stocks another device made, changed or deleted (the
@@ -433,7 +439,10 @@ public final class LibrarySession: ObservableObject {
         await updateDriveStatus()
         await updateStoreState()
         // Uploads that finished change the viewer's original status too.
-        if changed || originalsWaiting != waiting { revision += 1 }
+        if changed || originalsWaiting != waiting {
+            feed.changed(everything: true)
+            revision += 1
+        }
         // Still "getting your library" while a failed first sync is being tried again.
         if firstSyncPending, !syncIsRetrying, library === self.library { firstSyncPending = false }
     }
@@ -503,6 +512,7 @@ public final class LibrarySession: ObservableObject {
         let scoped = file.startAccessingSecurityScopedResource()
         defer { if scoped { file.stopAccessingSecurityScopedResource() } }
         try await library.relinkOriginal(of: key, from: file)
+        await library.originalChanged(of: key)
         await updateStoreState()
         revision += 1
     }
@@ -673,6 +683,7 @@ public final class LibrarySession: ObservableObject {
         guard let driveStore else { throw LibraryOriginalError.originalMissing }
         let url = try await driveStore.downloadOriginal(named: item.original.fileName, of: item, asked: asked, progress: progress)
         recordCamera(item, from: url, in: library)
+        await library.originalChanged(of: key)
         if refreshing { revision += 1 }
         return url
     }
@@ -724,6 +735,7 @@ public final class LibrarySession: ObservableObject {
         let count = (FileManager.default.enumerator(at: folder, includingPropertiesForKeys: nil)?.allObjects
             .compactMap { $0 as? URL }.filter { !$0.hasDirectoryPath && $0.pathExtension.lowercased() != "part" }.count) ?? 0
         try? FileManager.default.removeItem(at: folder)
+        if let library { Task { await library.originalsChanged(); revision += 1 } }
         revision += 1
         return count
     }
@@ -778,6 +790,7 @@ public final class LibrarySession: ObservableObject {
         await save()
         await updateDriveStatus()
         await updateStoreState()
+        feed.changed(everything: true)
         revision += 1
     }
 

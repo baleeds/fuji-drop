@@ -52,6 +52,10 @@ final class LibraryModel: ObservableObject {
     /// A reload is coming or under way: an empty Library may be about to fill (the first sync
     /// just brought photos in), so it isn't called empty yet.
     @Published private(set) var reloading = false
+    /// The days screen's search: only photos whose name holds it show. Empty shows all.
+    @Published var search = "" { didSet { if search != oldValue { regroup() } } }
+    /// The library as the feed last gave it (`LibrarySession.feed`), before the search.
+    private var listing = LibraryListing()
     /// Something the owner asked for failed (a delete, a variant change): shown, then cleared.
     @Published var failure: Failure?
 
@@ -69,18 +73,19 @@ final class LibraryModel: ObservableObject {
     private var dayOf: [String: String] = [:]
 
     let model: CullingModel
-    private var pendingReload: Task<Void, Never>?
 
     init(model: CullingModel) {
         self.model = model
         // The variants shown before are shown again whether or not the place is put back.
         savedPlace = UserDefaults.standard.data(forKey: Self.placeKey).flatMap { try? JSONDecoder().decode(Place.self, from: $0) }
         shownVariants = savedPlace?.variants ?? [:]
-        // The Lightsmith Library changed (a keep, an edit, a sync), or opened.
-        libraryObservation = AppLibrary.shared.$revision
+        let feed = AppLibrary.shared.feed
+        // The Lightsmith Library changed (a keep, an edit, a sync) or opened, as the feed took it in.
+        feedObservation = feed.$revision
+            .sink { [weak self] _ in MainActor.assumeIsolated { self?.feedChanged() } }
+        updatingObservation = feed.$updating
             .removeDuplicates()
-            .dropFirst()
-            .sink { [weak self] _ in MainActor.assumeIsolated { self?.libraryChanged() } }
+            .sink { [weak self] _ in MainActor.assumeIsolated { self?.updateReloading() } }
         // Not behind an open editor: once, when it closes.
         editorObservation = AppLibrary.shared.$editorOpen
             .removeDuplicates()
@@ -88,80 +93,87 @@ final class LibraryModel: ObservableObject {
             .sink { [weak self] _ in
                 MainActor.assumeIsolated {
                     guard let self, self.changedWhileEditing else { return }
-                    self.changedWhileEditing = false
-                    self.scheduleReload()
+                    self.feedChanged()
                 }
             }
     }
 
-    private var libraryObservation: AnyCancellable?
+    private var feedObservation: AnyCancellable?
+    private var updatingObservation: AnyCancellable?
     private var editorObservation: AnyCancellable?
-    /// The library changed while an editor was open: reload when it closes.
+    /// The library changed while an editor was open: shown when it closes, every photo then.
     private var changedWhileEditing = false
 
-    private func libraryChanged() {
-        guard !AppLibrary.shared.editorOpen else { changedWhileEditing = true; return }
-        scheduleReload()
-    }
-    private var libraryLoad: Task<Void, Never>?
-
     func start() async {
-        reload()
+        feedChanged()
     }
 
-    private func scheduleReload() {
-        if !reloading { reloading = true }
-        pendingReload?.cancel()
-        pendingReload = Task { [weak self] in
-            try? await Task.sleep(for: .milliseconds(250))
-            guard !Task.isCancelled else { return }
-            self?.reload()
-        }
+    /// Reloading while the feed is taking a change in, unless that change waits for an editor
+    /// to close.
+    private func updateReloading() {
+        let now = AppLibrary.shared.feed.updating && !changedWhileEditing
+        if reloading != now { reloading = now }
     }
 
-    /// Reads the library again. Until it's open (or when it can't be), the Library is empty: the
-    /// store's banner says why.
-    func reload() {
-        guard let library = AppLibrary.shared.library else {
-            if !libraryPhotos.isEmpty { show([:]) }
-            if AppLibrary.shared.openError != nil, !loaded { loaded = true }
-            if reloading { reloading = false }
+    /// Takes in what the feed shows now: only the photos it changed, when it says which. Until the
+    /// library's open (or when it can't be), the Library is empty: the store's banner says why.
+    private func feedChanged() {
+        guard !AppLibrary.shared.editorOpen else {
+            changedWhileEditing = true
             return
         }
-        if !reloading { reloading = true }
-        libraryLoad?.cancel()
-        libraryLoad = Task { [weak self] in await self?.reloadLibrary(library) }
+        let feed = AppLibrary.shared.feed
+        defer { updateReloading() }
+        guard AppLibrary.shared.library != nil else {
+            listing = LibraryListing()
+            if !libraryPhotos.isEmpty { show([:]) }
+            if AppLibrary.shared.openError != nil, !loaded { loaded = true }
+            return
+        }
+        guard feed.loaded else { return }
+        listing = feed.listing
+        let change = changedWhileEditing ? .everything : feed.lastChange
+        changedWhileEditing = false
+        var found = libraryPhotos
+        if let keys = change.keys {
+            for key in keys { found[key] = listing.libraryPhotos[key].flatMap(Self.photo) }
+        } else {
+            found = listing.libraryPhotos.compactMapValues(Self.photo)
+        }
+        if change.regrouped {
+            // Culling shows these as kept, wherever they were kept.
+            let keys = Set(found.keys)
+            if model.keptElsewhere != keys { model.keptElsewhere = keys }
+            show(found)
+        } else {
+            libraryPhotos = found
+        }
+        if !loaded { loaded = true }
     }
 
-    /// Photos from the Lightsmith Library: each one's main variant and its local preview.
-    private func reloadLibrary(_ library: LightsmithLibrary) async {
-        var found: [String: LibraryPhoto] = [:]
-        for (key, libraryPhoto) in await LibraryListing.libraryPhotos(in: library) {
-            let variants = libraryPhoto.variants.map { entry in
-                VariantInfo(id: entry.id, name: entry.name, picture: LibraryPicture(entry), state: entry.state,
-                            isMain: entry.isMain, isEdited: entry.isEdited)
-            }
-            guard let picture = variants.first(where: \.isMain)?.picture else { continue }
-            found[key] = LibraryPhoto(id: key, picture: picture, name: libraryPhoto.name, date: libraryPhoto.date,
-                                isEdited: libraryPhoto.isEdited, camera: libraryPhoto.camera?.model, variants: variants,
-                                originalStatus: libraryPhoto.originalStatus)
+    private static func photo(_ libraryPhoto: LibraryListing.LibraryPhoto) -> LibraryPhoto? {
+        let variants = libraryPhoto.variants.map { entry in
+            VariantInfo(id: entry.id, name: entry.name, picture: LibraryPicture(entry), state: entry.state,
+                        isMain: entry.isMain, isEdited: entry.isEdited)
         }
-        guard !Task.isCancelled, AppLibrary.shared.library === library else { return }
-        // Culling shows these as kept, wherever they were kept.
-        let keys = Set(found.keys)
-        if model.keptElsewhere != keys { model.keptElsewhere = keys }
-        show(found)
-        if !loaded { loaded = true }
-        if reloading { reloading = false }
+        guard let picture = variants.first(where: \.isMain)?.picture else { return nil }
+        return LibraryPhoto(id: libraryPhoto.id, picture: picture, name: libraryPhoto.name, date: libraryPhoto.date,
+                            isEdited: libraryPhoto.isEdited, camera: libraryPhoto.camera?.model, variants: variants,
+                            originalStatus: libraryPhoto.originalStatus)
     }
 
     private func show(_ found: [String: LibraryPhoto]) {
+        libraryPhotos = found
+        regroup()
+    }
+
+    /// The days the search shows.
+    private func regroup() {
         var index: [String: String] = [:]
-        let grouped = LibraryListing.days(Array(found.values), samples: DayCollageLayout.samples) { ($0.date, $0.id) }.map { day in
+        let grouped = listing.days(matching: LibraryQuery(search: search), samples: DayCollageLayout.samples).map { day in
             for id in day.libraryPhotos { index[id] = day.id }
             return Day(id: day.id, title: day.title, libraryPhotos: day.libraryPhotos, sampleIDs: day.sampleIDs, subtitle: day.subtitle)
         }
-        libraryPhotos = found
         days = grouped
         dayOf = index
         dayIndex = Dictionary(grouped.enumerated().map { ($1.id, $0) }, uniquingKeysWith: { a, _ in a })
