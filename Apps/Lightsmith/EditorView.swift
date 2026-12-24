@@ -1440,7 +1440,7 @@ private struct ColorWheel: View {
         let screen = (UIApplication.shared.connectedScenes.first as? UIWindowScene)?.screen.bounds.width ?? 393
         let half = window / 2, low = windowMargin + half, high = screen - windowMargin - half
         guard low <= high else { return screen / 2 - frame.midX }
-        return min(max(frame.midX, low), high) - frame.midX
+        return frame.midX.clamped(to: low...high) - frame.midX
     }
 
     private func endDrag() {

@@ -114,24 +114,27 @@ struct FaceTiles: View {
                 if allMark { Image(systemName: "person.2.fill").font(.caption).foregroundStyle(.white).shadow(radius: 2) }
             }
         } else {
-            // Two side by side, three as one tall and two stacked, four 2×2: no empty tiles.
+            // No empty tiles: two side by side, three as one tall and two stacked, four 2×2.
             let half = side / 2
             HStack(spacing: 0) {
-                if crops.count == 2 {
+                switch crops.count {
+                case 2:
                     tile(crops[0], width: half, height: side)
                     tile(crops[1], width: half, height: side)
-                } else {
+                case 3:
+                    tile(crops[0], width: half, height: side)
                     VStack(spacing: 0) {
-                        if crops.count == 3 {
-                            tile(crops[0], width: half, height: side)
-                        } else {
-                            tile(crops[0], width: half, height: half)
-                            tile(crops[2], width: half, height: half)
-                        }
+                        tile(crops[1], width: half, height: half)
+                        tile(crops[2], width: half, height: half)
+                    }
+                default:
+                    VStack(spacing: 0) {
+                        tile(crops[0], width: half, height: half)
+                        tile(crops[2], width: half, height: half)
                     }
                     VStack(spacing: 0) {
                         tile(crops[1], width: half, height: half)
-                        tile(crops.count == 3 ? crops[2] : crops[3], width: half, height: half)
+                        tile(crops[3], width: half, height: half)
                     }
                 }
             }

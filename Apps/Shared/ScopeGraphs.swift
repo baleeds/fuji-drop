@@ -191,8 +191,8 @@ struct Waveform: View {
 
 /// Drawn as the app's mark: red, green and blue as smooth ridges, each a bright line over a band
 /// fading down (lightening where they overlap), over a faint luma hill; no grid. Where more than a
-/// trace of pixels clip to black or white, a dot in that bottom corner (brighter as more do). Each point averages seven
-/// bins; scaled to the tallest of those, the ends left out.
+/// trace of pixels clip to black or white, a dot in that bottom corner (brighter as more do). The
+/// curves and their scale are `Scopes.Histogram.smoothed` and `peak`.
 struct HistogramGraph: View, Equatable {
     let histogram: Scopes.Histogram?
 
@@ -210,18 +210,8 @@ struct HistogramGraph: View, Equatable {
             let plot = Self.plot(in: size)
             guard let h = histogram else { return }
             let points = 64
-            // Each point the mean of the bins round it, the ends (every clipped pixel) left out.
-            func means(_ bins: [UInt32]) -> [Double] {
-                let n = bins.count
-                return (0...points).map { i in
-                    let centre = Int((Double(i) / Double(points) * Double(n - 1)).rounded())
-                    let lo = max(1, centre - 3), hi = min(n - 2, centre + 3)
-                    return Double(bins[lo...hi].reduce(0) { $0 + UInt64($1) }) / Double(hi - lo + 1)
-                }
-            }
-            let all = [h.luma, h.blue, h.green, h.red].map(means)
-            // Scaled to the tallest hill.
-            let peak = all.joined().max() ?? 0
+            let all = [h.luma, h.blue, h.green, h.red].map { Scopes.Histogram.smoothed($0, points: points) }
+            let peak = Scopes.Histogram.peak(all)
             guard peak > 0 else { return }
             func ridge(_ m: [Double]) -> [CGPoint] {
                 m.enumerated().map { i, v in
@@ -229,9 +219,9 @@ struct HistogramGraph: View, Equatable {
                             y: plot.maxY + 1.5 - (plot.height + 1.5) * CGFloat(v / peak))
                 }
             }
-            func line(_ pts: [CGPoint]) -> Path { Self.smooth(pts) }
-            func band(_ pts: [CGPoint]) -> Path {
-                var p = Self.smooth(pts)
+            // A ridge's line closed down to the base.
+            func band(_ line: Path) -> Path {
+                var p = line
                 p.addLine(to: CGPoint(x: plot.maxX, y: plot.maxY))
                 p.addLine(to: CGPoint(x: plot.minX, y: plot.maxY))
                 p.closeSubpath()
@@ -243,13 +233,13 @@ struct HistogramGraph: View, Equatable {
                 GraphicsContext.Shading.linearGradient(Gradient(colors: [top, top.opacity(0)]),
                                                        startPoint: CGPoint(x: 0, y: plot.minY), endPoint: CGPoint(x: 0, y: plot.maxY))
             }
-            graph.fill(band(ridge(all[0])), with: fade(.white.opacity(0.14)))
+            graph.fill(band(Self.smooth(ridge(all[0]))), with: fade(.white.opacity(0.14)))
             var lit = graph
             lit.blendMode = .plusLighter
             for (m, colour) in zip(all.dropFirst(), Self.channels) {
-                let pts = ridge(m)
-                lit.fill(band(pts), with: fade(colour.band.opacity(0.55)))
-                lit.stroke(line(pts), with: .color(colour.line.opacity(0.9)),
+                let line = Self.smooth(ridge(m))
+                lit.fill(band(line), with: fade(colour.band.opacity(0.55)))
+                lit.stroke(line, with: .color(colour.line.opacity(0.9)),
                            style: StrokeStyle(lineWidth: 1.6, lineCap: .round, lineJoin: .round))
             }
             // Clipping: a dot in the bottom corner at that end once more than a trace clips (0.02 %),

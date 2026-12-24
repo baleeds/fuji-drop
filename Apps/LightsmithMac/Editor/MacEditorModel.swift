@@ -995,7 +995,13 @@ final class MacEditorModel: ObservableObject {
     @discardableResult private func updateBefore() -> Bool {
         guard showingOriginal || comparing else { return false }
         // Claude's proposal covers the tabs, and the Refinery has its own pages: the whole photo.
-        let page = beforeWhole || refinery != nil || proposal != nil ? nil : pageBefore
+        var page = beforeWhole || refinery != nil || proposal != nil ? nil : pageBefore
+        // The split's sides line up: its Before keeps the edit's crop and rotation (Crop's page
+        // then has nothing else to show, and it's the whole photo's, which keeps them too).
+        if comparing, var p = page {
+            p.copy(.geometry, from: settings)
+            page = p == settings ? nil : p
+        }
         if beforeIsPage != (page != nil) { beforeIsPage = page != nil }
         let s = page ?? settings.before
         guard s != beforeSettings else { return false }
@@ -1004,9 +1010,10 @@ final class MacEditorModel: ObservableObject {
     }
 
     /// Something Before depends on besides the edit changed (the tab, Color page, mask, person,
-    /// Crop or Remove, the Refinery, ⇧): Before and the split's left side follow if it changed.
-    private func beforePageChanged() {
-        guard updateBefore() else { return }
+    /// Crop or Remove, the Refinery, ⇧): Before and the split's left side follow if it changed,
+    /// or (`force`) whatever it is.
+    private func beforePageChanged(force: Bool = false) {
+        guard updateBefore() || force else { return }
         if showingOriginal {
             pictureChanged()
         } else {
@@ -1027,7 +1034,7 @@ final class MacEditorModel: ObservableObject {
 
     /// While Space is held: Before (`whole`: with ⇧), or with Claude's proposal open the edit
     /// without it; what was shown comes back on `releaseBefore`.
-    private var held: (shown: ReferenceWritableKeyPath<MacEditorModel, Bool>, was: Bool, whole: Bool)?
+    private var held: (shown: ReferenceWritableKeyPath<MacEditorModel, Bool>, was: Bool, wasWhole: Bool)?
     func holdBefore(whole: Bool) {
         // Space down again with one still held: its key-up was lost (⌘Tab away), so that one ends.
         releaseBefore()
@@ -1038,10 +1045,10 @@ final class MacEditorModel: ObservableObject {
         self[keyPath: shown] = true
     }
     func releaseBefore() {
-        guard let (shown, was, whole) = held else { return }
+        guard let (shown, was, wasWhole) = held else { return }
         held = nil
         self[keyPath: shown] = was
-        beforeWhole = whole
+        beforeWhole = wasWhole
     }
     /// RAFs whose LibRaw DNG is being made (`prepareBacking`).
     private var backingsPreparing: Set<URL> = []
@@ -1143,15 +1150,13 @@ final class MacEditorModel: ObservableObject {
             // A preview made with other masks (or none) isn't this edit's picture any more.
             lastExact = nil
             if masks.masks != nil { measureSplitIfMissing() }
-            // The split's Before renders with the masks: made again with these.
+            // The split's Before renders with the masks: made again with these. Portrait's person,
+            // Before's page, comes with the faces.
             if comparing {
                 beforeFor = nil
                 dropBeforeDetail()
-                scheduleBefore()
-                scheduleBeforeDetail(settle: .zero)
             }
-            // Portrait's person, Before's page, comes with the faces.
-            beforePageChanged()
+            beforePageChanged(force: comparing)
         }
     }
     /// The Masks tool's selected item (a layer's id; docs/MASKS-PLAN.md M3); nil: the first.
