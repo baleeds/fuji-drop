@@ -62,6 +62,34 @@ final class DriveStoreTests: XCTestCase {
         XCTAssertEqual(drive.liveFiles(in: "Records").map(\.name), ["DSCF1.json"])
     }
 
+    func testALongCatchUpArrivesInBatches() async throws {
+        let phone = try library("iPhone"), mac = try library("MacBook")
+        try await mac.reconcile()
+        let count = DriveStore.arrivingBatch * 2 + 30
+        for n in 1...count { _ = try await phone.keep(try keepRequest(n)) }
+        await phone.flushOutbox()
+        XCTAssertEqual(drive.recordCount, count)
+
+        let batches = Batches()
+        let report = try await mac.reconcile(arrived: { n in await batches.add(n) })
+        XCTAssertEqual(report.added.count, count, "each once, though the batches came first")
+        XCTAssertEqual(report.filesRead, count)
+        let sizes = await batches.sizes
+        // The last batch comes with the result.
+        XCTAssertEqual(sizes, [DriveStore.arrivingBatch, DriveStore.arrivingBatch])
+        let items = await mac.items
+        XCTAssertEqual(items.count, count)
+        // Nothing left over: the next pass reads nothing.
+        let again = try await mac.reconcile()
+        XCTAssertEqual(again.filesRead, 0)
+        XCTAssertTrue(again.added.isEmpty)
+    }
+
+    actor Batches {
+        var sizes: [Int] = []
+        func add(_ n: Int) { sizes.append(n) }
+    }
+
     func testSameFrameKeptOnBothBeforeEitherSyncs() async throws {
         let phone = try library("iPhone"), mac = try library("MacBook")
         // The phone keeps offline; the Mac keeps the same frame before the phone's arrives.

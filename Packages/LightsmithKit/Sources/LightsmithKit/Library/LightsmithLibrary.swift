@@ -1798,8 +1798,10 @@ public actor LightsmithLibrary {
     /// by `Stamp` (a store may report an older copy, its own echo of a write, say), removes
     /// photos deleted elsewhere, and tidies the staging folder. Throws
     /// `folderUnavailable` (catalog untouched) when the store can't be reached.
+    /// `arrived`: told after each batch of photos a long catch-up takes in before it ends (the
+    /// store hands them on as it reads them), with how many, so the Library can show them.
     @discardableResult
-    public func reconcile() async throws -> ReconcileReport {
+    public func reconcile(arrived: (@Sendable (Int) async -> Void)? = nil) async throws -> ReconcileReport {
         let started = Date()
         tally = ReconcileReport()
         await flushOutbox()
@@ -1809,7 +1811,10 @@ public actor LightsmithLibrary {
             try await store.forgetReads()
             catalogRead = true
         }
-        let changes = try await store.changes()
+        let changes = try await store.changes(arriving: { [weak self] photos in
+            await self?.ingestArrived(photos)
+            await arrived?(photos.count)
+        })
         tally.folders = changes.looked
         tally.filesRead = changes.recordsRead
         tally.conflictsResolved = changes.conflictsResolved
@@ -1889,6 +1894,12 @@ public actor LightsmithLibrary {
     /// Takes a photo as the store has it into the catalog, settling each record with the
     /// catalog's copy by `Stamp` (the outbox sends this device's pending writes). A photo
     /// deleted here and not yet removed from the store is left out.
+    /// Photos handed on before the store's pass ends; they come again in its result, and
+    /// taking the same one twice changes nothing.
+    private func ingestArrived(_ photos: [StoredPhoto]) {
+        for stored in photos { ingest(stored) }
+    }
+
     private func ingest(_ stored: StoredPhoto) {
         let key = stored.item.key
         guard pendingRemove(key) == nil else { return }

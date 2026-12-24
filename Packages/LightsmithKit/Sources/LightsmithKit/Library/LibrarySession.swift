@@ -393,7 +393,8 @@ public final class LibrarySession: ObservableObject {
         var changed = lastSync == nil
         syncRetry?.cancel()
         do {
-            let report = try await library.reconcile()
+            // A long catch-up (another device's import) shows as it goes.
+            let report = try await library.reconcile(arrived: { [weak self] _ in await self?.photosArrived(in: library) })
             syncFailures = 0
             if openError != nil { openError = nil; changed = true }
             if !(report.added.isEmpty && report.updated.isEmpty && report.removed.isEmpty) {
@@ -429,6 +430,13 @@ public final class LibrarySession: ObservableObject {
         if changed || originalsWaiting != waiting { revision += 1 }
         // Still "getting your library" while a failed first sync is being tried again.
         if firstSyncPending, !syncIsRetrying, library === self.library { firstSyncPending = false }
+    }
+
+    /// Photos a sync took in before it ended: the Library shows them, and their previews come.
+    private func photosArrived(in library: LightsmithLibrary) {
+        guard self.library === library else { return }
+        revision += 1
+        fetchMissingPreviews(library)
     }
 
     /// The last sync failed and another try is coming: not a problem to show yet.

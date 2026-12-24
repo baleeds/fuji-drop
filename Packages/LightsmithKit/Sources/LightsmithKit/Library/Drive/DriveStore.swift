@@ -536,8 +536,12 @@ public actor DriveStore: LibraryStore {
     // MARK: Changes
 
     public func changes() async throws -> StoreChanges {
+        try await changes(arriving: { _ in })
+    }
+
+    public func changes(arriving: @escaping @Sendable ([StoredPhoto]) async -> Void) async throws -> StoreChanges {
         do {
-            let out = try await fetchChanges()
+            let out = try await fetchChanges(arriving: arriving)
             lastSyncError = nil
             if !uploads.isEmpty { startPump() }
             return out
@@ -584,7 +588,12 @@ public actor DriveStore: LibraryStore {
         setMirror(entry)
     }
 
-    private func fetchChanges() async throws -> StoreChanges {
+    /// Record files downloaded at once in a pass (each is small: the wait is the round trip).
+    static let recordFetchesInFlight = 8
+    /// Photos handed on per batch while a pass reads records (`changes(arriving:)`).
+    static let arrivingBatch = 100
+
+    private func fetchChanges(arriving: @escaping @Sendable ([StoredPhoto]) async -> Void) async throws -> StoreChanges {
         try await ensureFolders()
         var pass = Pass()
         var token: String
@@ -616,7 +625,9 @@ public actor DriveStore: LibraryStore {
             if let fresh = page.newStartPageToken { token = fresh }
             break
         }
-        try await fetchRecords(&pass)
+        // Photos are handed on as they're read only when no library-wide record (a refined
+        // stock's version) is waiting: the library takes those before the photos on them.
+        try await fetchRecords(&pass, arriving: pass.sharedFetch.isEmpty ? arriving : nil)
         try await settleDuplicates(&pass)
         try await fetchSharedRecords(&pass)
         for id in pass.extraOriginals.sorted() {
@@ -724,23 +735,49 @@ public actor DriveStore: LibraryStore {
         if state.sharedFiles?.values.contains(where: { $0.id == fileId }) ?? false { pass.goneFiles.insert(fileId) }
     }
 
-    private func fetchRecords(_ pass: inout Pass) async throws {
-        for (fileId, wanted) in pass.fetch.sorted(by: { $0.key < $1.key }) {
-            let data: Data
-            do {
-                data = try await client.download(fileId)
-            } catch DriveError.notFound {
-                if pass.known(wanted.key, in: mirror) == nil { pass.touched.remove(wanted.key); pass.removed.insert(wanted.key) }
-                continue
+    private func fetchRecords(_ pass: inout Pass, arriving: (@Sendable ([StoredPhoto]) async -> Void)?) async throws {
+        let wanted = pass.fetch.sorted(by: { $0.key < $1.key })
+        let client = client
+        var start = 0
+        while start < wanted.count {
+            let batch = Array(wanted[start..<min(start + Self.arrivingBatch, wanted.count)])
+            start += batch.count
+            // Downloaded side by side; taken in order, as before.
+            var downloads: [String: Data?] = [:]
+            try await withThrowingTaskGroup(of: (String, Data?).self) { group in
+                var next = batch.makeIterator()
+                func add() {
+                    guard let (fileId, _) = next.next() else { return }
+                    group.addTask {
+                        do { return (fileId, try await client.download(fileId)) } catch DriveError.notFound { return (fileId, nil) }
+                    }
+                }
+                for _ in 0..<Self.recordFetchesInFlight { add() }
+                while let (fileId, data) = try await group.next() {
+                    downloads[fileId] = .some(data)
+                    add()
+                }
             }
-            pass.out.recordsRead += 1
-            if let known = pass.known(wanted.key, in: mirror), known.fileId != fileId {
-                // Found as another file of a key already known: a duplicate.
-                pass.duplicates[wanted.key, default: []].append(DriveFile(id: fileId, name: "", headRevisionId: wanted.revision))
-                continue
+            var taken: [String] = []
+            for (fileId, wanted) in batch {
+                guard let data = downloads[fileId] ?? nil else {
+                    if pass.known(wanted.key, in: mirror) == nil { pass.touched.remove(wanted.key); pass.removed.insert(wanted.key) }
+                    continue
+                }
+                pass.out.recordsRead += 1
+                if let known = pass.known(wanted.key, in: mirror), known.fileId != fileId {
+                    // Found as another file of a key already known: a duplicate.
+                    pass.duplicates[wanted.key, default: []].append(DriveFile(id: fileId, name: "", headRevisionId: wanted.revision))
+                    continue
+                }
+                let file = DriveFile(id: fileId, name: "", headRevisionId: wanted.revision)
+                takeRecord(mirrorEntry(key: wanted.key, file: file, data: data), &pass)
+                taken.append(wanted.key)
             }
-            let file = DriveFile(id: fileId, name: "", headRevisionId: wanted.revision)
-            takeRecord(mirrorEntry(key: wanted.key, file: file, data: data), &pass)
+            if let arriving, start < wanted.count {
+                let photos = taken.filter { pass.duplicates[$0, default: []].isEmpty }.compactMap(stored)
+                if !photos.isEmpty { await arriving(photos) }
+            }
         }
     }
 

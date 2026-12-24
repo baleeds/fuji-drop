@@ -110,6 +110,10 @@ public protocol LibraryStore: Sendable {
     /// `LibraryError.folderUnavailable` when the store can't be reached, so an unreachable
     /// store never reads as an empty library.
     func changes() async throws -> StoreChanges
+    /// `changes()`, handing photos to `arriving` in batches as they're read, before the call
+    /// returns (a long catch-up shows as it goes). Those come again in the result; taking a
+    /// photo twice is harmless. Stores that read quickly just return.
+    func changes(arriving: @escaping @Sendable ([StoredPhoto]) async -> Void) async throws -> StoreChanges
 
     /// A record's bytes as the store has them now; nil if it has none.
     func read(_ record: RecordName, of item: LibraryPhotoItem) async throws -> Data?
@@ -229,5 +233,11 @@ public enum LibraryMerge {
             guard let b = try? decoder.decode(Variant.self, from: theirs) else { return ours }
             return merge([Candidate(variant: a, data: ours), Candidate(variant: b, data: theirs)]).data
         }
+    }
+}
+
+extension LibraryStore {
+    public func changes(arriving: @escaping @Sendable ([StoredPhoto]) async -> Void) async throws -> StoreChanges {
+        try await changes()
     }
 }
