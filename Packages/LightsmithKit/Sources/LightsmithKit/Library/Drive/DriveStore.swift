@@ -1229,28 +1229,37 @@ public actor DriveStore: LibraryStore {
         do { return try await client.download(file.id) } catch DriveError.notFound { return nil }
     }
 
-    // MARK: Bringing files in place (docs/DRIVE-ADOPT-PLAN.md)
+    // MARK: Bringing an archive in (docs/DRIVE-ADOPT-PLAN.md)
 
-    /// The `appProperties` an original brought in place carries beside its key: `adopted` to
-    /// find them again (Drive can only search a property by its value), and `adoptedFrom`, the
-    /// folder it came from.
+    /// The `appProperties` an original brought in carries beside its key: `adopted` to find
+    /// them again (Drive can only search a property by its value), `adoptedFrom`, the folder it
+    /// came from, and `adoptedSource`, the archive file it's a copy of (none on the one moved
+    /// by the first trial, Dec 23, before copying).
     public static let adoptedProperty = "adopted"
     public static let adoptedFromProperty = "adoptedFrom"
+    public static let adoptedSourceProperty = "adoptedSource"
 
-    /// `Lightsmith Library` and `Originals/`, made if needed.
-    public func adoptionFolders() async throws -> (library: String, originals: String) {
+    /// `Originals/`, made if needed, and the library's own folders (`Lightsmith Library` and
+    /// those in it), which an import never scans.
+    public func adoptionFolders() async throws -> (originals: String, own: Set<String>) {
         try await ensureFolders()
-        return (state.library!, state.originals!)
+        let own = [state.library, state.originals, state.records, state.previews, state.variantPreviews, state.smallPreviews, state.presets,
+                   state.measurements].compactMap { $0 }
+        return (state.originals!, Set(own))
     }
 
-    /// The frames in the library as this device last synced it, by name and size
-    /// (`Shot.fileIdentity`), as devices match frames.
-    public func fileIdentities() -> Set<String> {
-        Set(mirror.keys.map(CullingModel.Shot.fileIdentity))
-    }
+    /// Every photo's key, as this device last synced.
+    public func keys() -> [String] { Array(mirror.keys) }
 
     /// Whether the photo has its record file, as this device knows.
     public func hasPhoto(_ key: String) -> Bool { mirror[key] != nil }
+
+    /// Whether the photo was in the library and removed since: its record file is in Drive's
+    /// trash (`remove` trashes, never deletes).
+    public func wasRemoved(_ key: String) async throws -> Bool {
+        try await ensureFolders()
+        return try await client.list(DriveQuery().inParent(state.records!).property("key", key)).contains { $0.trashed }
+    }
 
     /// A name for a photo brought in place, unique among what this device knows (call after a
     /// sync), held for `key` until its record is written.
@@ -1258,27 +1267,50 @@ public actor DriveStore: LibraryStore {
         claims[key] ?? localName(base, ext: ext, key: key)
     }
 
-    /// Moves `file` into `Originals/` as `fileName`, tagged with its key, with `mover`: a
-    /// client that can see the file (the library's own `drive.file` sign-in can't). An original
-    /// already there under the key (moved on an earlier run) is only noted.
-    public func adoptOriginal(_ file: DriveFile, as fileName: String, key: String, mover: DriveClient) async throws {
-        try await ensureFolders()
-        let originals = state.originals!
-        var placed = file
-        if !(file.parents == [originals] && file.appProperties["key"] == key) {
-            let properties = ["key": key, Self.adoptedProperty: "1", Self.adoptedFromProperty: file.parents.first ?? ""]
-            placed = try await mover.move(file.id, to: originals, from: file.parents,
-                                          ["name": fileName, "appProperties": properties])
+    /// A name and key for a photo brought in whose name and size another frame already has
+    /// (camera numbers wrap; uncompressed RAFs are all one size): the key takes the name it's
+    /// given ("DSCF0001-2"), so it's its own.
+    public func reserveDistinctName(_ base: String, ext: String, camera: String, size: Int64) -> (name: String, key: String) {
+        func key(_ name: String) -> String { CullingModel.Shot.key(camera: camera, name: name, size: size) }
+        var attempt = 2
+        var name = "\(base)-\(attempt)"
+        while takenLocally(name, ext: ext, key: key(name)) || mirror[key(name)] != nil {
+            attempt += 1
+            name = "\(base)-\(attempt)"
         }
-        state.originalFiles[Self.slot(key, placed.name)] = OriginalRef(id: placed.id, key: key, fileName: placed.name,
-                                                                       size: placed.size ?? file.size ?? 0)
+        claims[key(name)] = name
+        return (name, key(name))
     }
 
-    /// Writes a photo brought in place: its record file (item and first variant in one
+    /// Copies `file` into `Originals/` as `fileName`, tagged with its key and where it came
+    /// from, with `mover`: a client that can see it (the library's own `drive.file` sign-in
+    /// can't, but can read the copy, the app's own). `existing`: the copy an earlier run made.
+    /// A copy that doesn't match the file's size and checksum is put in the trash, and throws.
+    public func copyOriginal(_ file: DriveFile, as fileName: String, key: String, existing: DriveFile?,
+                             mover: DriveClient) async throws -> DriveFile {
+        try await ensureFolders()
+        let copy: DriveFile
+        if let existing {
+            copy = existing
+        } else {
+            let from = file.appProperties[Self.adoptedFromProperty] ?? file.parents.first ?? ""
+            let properties = ["key": key, Self.adoptedProperty: "1", Self.adoptedFromProperty: from, Self.adoptedSourceProperty: file.id]
+            copy = try await mover.copy(file.id, to: state.originals!, name: fileName, appProperties: properties)
+        }
+        guard copy.size == file.size, copy.md5Checksum == file.md5Checksum else {
+            try await mover.trash(copy.id)
+            throw DriveError.malformed("the copy of \(file.name) doesn't match it")
+        }
+        state.originalFiles[Self.slot(key, copy.name)] = OriginalRef(id: copy.id, key: key, fileName: copy.name,
+                                                                     size: copy.size ?? file.size ?? 0)
+        return copy
+    }
+
+    /// Writes a photo brought in: its record file (item and first variant in one
     /// request, through the store's own client so every device can read it) and its shared
     /// preview. With `checkExisting` (resuming), a record file already in Drive is kept.
     public func adoptRecords(item: LibraryPhotoItem, itemData: Data, variant: UUID, variantData: Data,
-                             preview: Data?, checkExisting: Bool) async throws {
+                             preview: Data?, smallPreview: Data?, checkExisting: Bool) async throws {
         try await ensureFolders()
         let exists = mirror[item.key] != nil
         if !exists, !(checkExisting ? try await lookup(item.key) != nil : false) {
@@ -1292,11 +1324,15 @@ public actor DriveStore: LibraryStore {
             setMirror(mirrorEntry(key: item.key, file: made, data: bytes))
         }
         claims[item.key] = nil
-        if let preview, state.previewFiles[item.key] == nil { try await putPreview(preview, of: item) }
+        if let preview, state.previewFiles[item.key] == nil {
+            // The small copy first, as the library sends them (`putSmallPreview`).
+            if let smallPreview { try await putSmallPreview(smallPreview, of: item) }
+            try await putPreview(preview, of: item)
+        }
     }
 
     /// Whether the store's own sign-in can read the file: the check before a whole archive is
-    /// moved (`DriveAdoption`). Throws for anything but "not found" (offline, say).
+    /// brought in (`DriveAdoption`). Throws for anything but "not found" (offline, say).
     public func canRead(_ fileId: String) async throws -> Bool {
         do {
             _ = try await client.get(fileId)

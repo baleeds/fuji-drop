@@ -3,7 +3,7 @@ import ImageIO
 import UniformTypeIdentifiers
 import XCTest
 
-/// Bringing RAWs already in the owner's Drive into the library in place
+/// Bringing RAWs already in the owner's Drive into the library by copying them inside Drive
 /// (docs/DRIVE-ADOPT-PLAN.md), on `FakeDrive`: the owner's archive is files Lightsmith didn't
 /// make, seen through a full-access client; the library's store keeps its own `drive.file` one.
 final class DriveAdoptionTests: XCTestCase {
@@ -33,6 +33,7 @@ final class DriveAdoptionTests: XCTestCase {
     // MARK: Tests
 
     func testBringsAnArchiveInWithoutMovingBytes() async throws {
+        drive.ownFilesHidden = true
         let archive = drive.addOwnersFolder("Photos")
         let y2019 = drive.addOwnersFolder("2019", in: archive)
         let y2020 = drive.addOwnersFolder("2020", in: archive)
@@ -65,14 +66,21 @@ final class DriveAdoptionTests: XCTestCase {
         XCTAssertEqual(report.renamed.map { $0.to }, ["DSCF0001-2.RAF"])
         XCTAssertEqual(report.driveThumbnails, ["IMG_0042.CR3"])
         XCTAssertEqual(report.noPreview, [])
+        XCTAssertEqual(report.inTrash, scan.bytes)
+        XCTAssertFalse(report.stoppedForSpace)
 
-        // Moved, not copied: the same files, now in Originals/, tagged.
+        // Copied inside Drive, tagged with where each came from; the archive's RAWs in the
+        // trash, the rest left.
         let originals = drive.liveFiles(in: DriveStore.originalsName)
-        XCTAssertEqual(Set(originals.map(\.id)), [rafA, rafB, cr3])
-        XCTAssertEqual(drive.file(rafA)?.appProperties[DriveStore.adoptedFromProperty], y2019)
+        XCTAssertEqual(originals.count, 3)
+        let copyA = try XCTUnwrap(originals.first { $0.appProperties[DriveStore.adoptedSourceProperty] == rafA })
+        XCTAssertEqual(copyA.appProperties[DriveStore.adoptedFromProperty], y2019)
+        XCTAssertEqual(copyA.content, first)
+        XCTAssertEqual(drive.file(rafA)?.trashed, true)
+        XCTAssertEqual(drive.file(rafB)?.trashed, true)
+        XCTAssertEqual(drive.file(rafB)?.content, second, "in the trash as it was")
         XCTAssertEqual(drive.liveFiles(in: "2019").map(\.name), ["DSCF0001.JPG"], "the JPEG stays")
         XCTAssertEqual(drive.liveFiles(in: "2020").map(\.name), ["notes.txt"])
-        XCTAssertEqual(drive.file(rafB)?.content, second, "untouched")
         // Only small ranges came down: never a whole original.
         let downloads = drive.requests.filter { $0.query("alt") == "media" }
         XCTAssertFalse(downloads.isEmpty)
@@ -100,7 +108,7 @@ final class DriveAdoptionTests: XCTestCase {
         XCTAssertEqual(canon?.original.kind, Original.Kind(rawValue: "cr3"))
         let status = await library.originalStatus(of: keyA)
         XCTAssertEqual(status, .inCloud)
-        // The library's own sign-in can fetch a moved original.
+        // The library's own sign-in can fetch a copied original.
         let fetched = try await store.downloadOriginal(named: "DSCF0001.RAF", of: a)
         XCTAssertEqual(try Data(contentsOf: fetched), first)
 
@@ -109,37 +117,82 @@ final class DriveAdoptionTests: XCTestCase {
         XCTAssertEqual(again.total, 0)
     }
 
-    func testLeavesWhatsAlreadyKeptAndSecondCopies() async throws {
+    func testTellsWhatsInTheLibraryByContent() async throws {
         let archive = drive.addOwnersFolder("Photos")
         let a = drive.addOwnersFolder("a", in: archive)
         let b = drive.addOwnersFolder("b", in: archive)
         let kept = try Self.raf(model: "X-T1", date: "2021:05:05 05:05:05", seed: 3)
         let other = try Self.raf(model: "X-T1", date: "2021:05:05 05:06:00", seed: 4, padding: 500)
-        drive.addOwnersFile("DSCF0100.RAF", in: a, content: kept)
+        let keptHere = drive.addOwnersFile("DSCF0100.RAF", in: a, content: kept)
         let fresh = drive.addOwnersFile("DSCF0101.RAF", in: a, content: other)
         drive.addOwnersFile("DSCF0101.RAF", in: b, content: other)
+        // The same name and size as the kept one (camera numbers wrap; uncompressed RAFs are
+        // one size), but another photo.
+        var lookalike = kept
+        lookalike[lookalike.count - 1] ^= 0xFF
+        let differs = drive.addOwnersFile("DSCF0100.RAF", in: b, content: lookalike)
 
         // DSCF0100 was kept from the card before (another camera name, the same frame).
         let source = temp.appendingPathComponent("DSCF0100.RAF")
         try kept.write(to: source)
-        try await library.keep(KeepRequest(key: CullingModel.Shot.key(camera: "Untitled", name: "DSCF0100", size: Int64(kept.count)),
-                                           name: "DSCF0100", captureDate: nil, original: source, kind: .raf,
+        let keptKey = CullingModel.Shot.key(camera: "Untitled", name: "DSCF0100", size: Int64(kept.count))
+        try await library.keep(KeepRequest(key: keptKey, name: "DSCF0100", captureDate: nil, original: source, kind: .raf,
                                            settings: EditSettings(), variantName: "Original"))
         await store.waitForUploads()
         try await library.reconcile()
 
         let scan = try await adoption().scan(folder: archive)
-        XCTAssertEqual(scan.alreadyInLibrary.map(\.file.name), ["DSCF0100.RAF"])
-        XCTAssertEqual(scan.duplicates.map(\.folder), ["b"])
-        XCTAssertEqual(scan.toAdopt.map(\.file.id), [fresh])
+        XCTAssertEqual(scan.alreadyInLibrary.map(\.path), ["a/DSCF0100.RAF"])
+        XCTAssertEqual(scan.duplicates.map(\.path), ["b/DSCF0101.RAF"])
+        XCTAssertEqual(scan.toAdopt.map(\.file.id), [fresh, differs])
+        XCTAssertEqual(scan.toAdopt.map(\.sharesNameAndSize), [false, true])
+        XCTAssertEqual(scan.cantTellYet.count, 0)
         let report = try await adoption().run(scan)
-        XCTAssertEqual(report.adopted.count, 1)
-        XCTAssertEqual(drive.liveFiles(in: "a").map(\.name), ["DSCF0100.RAF"], "left where it was")
-        XCTAssertEqual(drive.liveFiles(in: "b").map(\.name), ["DSCF0101.RAF"])
+        XCTAssertEqual(report.failed.map { $0.name }, [])
+        XCTAssertEqual(Set(report.adopted.map { $0.to }), ["DSCF0101.RAF", "DSCF0100-2.RAF"])
+        XCTAssertEqual(report.trashedKept, ["a/DSCF0100.RAF"])
+        XCTAssertEqual(drive.file(keptHere)?.trashed, true)
+        XCTAssertEqual(drive.file(differs)?.trashed, true, "brought in, so its original went to the trash")
+        XCTAssertEqual(drive.liveFiles(in: "b").map(\.name), ["DSCF0101.RAF"], "the second copy left")
+
+        // Two photos in the library now, each its own.
+        let sync = try await library.reconcile()
+        XCTAssertEqual(sync.added.count, 2)
+        let lookalikeKey = CullingModel.Shot.key(camera: "X-T1", name: "DSCF0100-2", size: Int64(kept.count))
+        let item = await library.item(lookalikeKey)
+        XCTAssertEqual(item?.name, "DSCF0100-2")
+        let keptItem = await library.item(keptKey)
+        XCTAssertNotNil(keptItem)
+        let fetched = try await store.downloadOriginal(named: "DSCF0100-2.RAF", of: try XCTUnwrap(item))
+        XCTAssertEqual(try Data(contentsOf: fetched), lookalike)
     }
 
-    func testStopsAfterOneWhenTheLibraryCantReadWhatMoved() async throws {
+    func testCantTellWhileTheLibrarysOriginalIsUploading() async throws {
+        let archive = drive.addOwnersFolder("Photos")
+        let raf = try Self.raf(model: "X-T1", date: nil, seed: 8)
+        let file = drive.addOwnersFile("DSCF0300.RAF", in: archive, content: raf)
+        // Kept on another device, its original not in Drive yet.
+        drive.fail(.status(400, reason: "badRequest"), times: 100) { $0.query("uploadType") == "resumable" }
+        let source = temp.appendingPathComponent("DSCF0300.RAF")
+        try raf.write(to: source)
+        try await library.keep(KeepRequest(key: CullingModel.Shot.key(camera: "X-T1", name: "DSCF0300", size: Int64(raf.count)),
+                                           name: "DSCF0300", captureDate: nil, original: source, kind: .raf,
+                                           settings: EditSettings(), variantName: "Original"))
+        await library.flushOutbox()
+        try await library.reconcile()
+        XCTAssertEqual(drive.liveFiles(in: DriveStore.originalsName).count, 0)
+
+        let scan = try await adoption().scan(folder: archive)
+        XCTAssertEqual(scan.cantTellYet.map(\.file.id), [file])
+        XCTAssertEqual(scan.total, 0)
+        let report = try await adoption().run(scan)
+        XCTAssertEqual(report.adopted.count, 0)
+        XCTAssertEqual(drive.file(file)?.trashed, false)
+    }
+
+    func testStopsAfterOneWhenTheLibraryCantReadTheCopy() async throws {
         drive.ownFilesHidden = true
+        drive.copiesHidden = true
         let archive = drive.addOwnersFolder("Photos")
         for n in 1...3 {
             drive.addOwnersFile("DSCF000\(n).RAF", in: archive, content: try Self.raf(model: "X-T1", date: nil, seed: n, padding: n))
@@ -148,14 +201,12 @@ final class DriveAdoptionTests: XCTestCase {
         let job = adoption()
         let scan = try await job.scan(folder: archive)
         XCTAssertEqual(scan.toAdopt.count, 3)
-        do {
-            _ = try await job.run(scan)
-            XCTFail("stops at the check")
-        } catch {
-            XCTAssertEqual(error as? DriveAdoption.AdoptionError, .originalsNotVisible("DSCF0001.RAF"))
-        }
-        XCTAssertEqual(drive.liveFiles(in: DriveStore.originalsName).count, 1, "only the first moved")
-        XCTAssertEqual(drive.liveFiles(in: "Photos").count, 2)
+        let report = try await job.run(scan)
+        XCTAssertEqual(report.checkFailed, DriveAdoption.AdoptionError.copiesNotVisible("DSCF0001.RAF").localizedDescription)
+        XCTAssertEqual(report.adopted.count, 0)
+        XCTAssertEqual(drive.liveFiles(in: DriveStore.originalsName).count, 0, "the copy taken back")
+        XCTAssertEqual(drive.liveFiles(in: "Photos").count, 3, "the archive as it was")
+        XCTAssertEqual(drive.recordCount, 0)
     }
 
     func testFinishesWhatAStoppedRunLeftHalfDone() async throws {
@@ -164,24 +215,184 @@ final class DriveAdoptionTests: XCTestCase {
         let id = drive.addOwnersFile("DSCF0900.RAF", in: archive, content: raf)
         try await library.reconcile()
         let job = adoption()
-        // Moved, then the record's create fails (not retried): stopped between the two.
+        // Copied, then the record's create fails (not retried): stopped between the two.
         drive.fail(.status(400, reason: "badRequest"), times: 1) { $0.url.path == "/upload/drive/v3/files" && $0.method == "POST" }
         let firstScan = try await job.scan(folder: archive)
         let first = try await job.run(firstScan)
-        XCTAssertEqual(first.failed.map { $0.name }, ["DSCF0900.RAF"])
-        XCTAssertEqual(drive.file(id)?.parents, [drive.folder(named: DriveStore.originalsName)!.id])
+        // The first photo is step 0's: its failure stops the run.
+        XCTAssertNotNil(first.checkFailed)
+        XCTAssertEqual(drive.liveFiles(in: DriveStore.originalsName).count, 1)
+        XCTAssertEqual(drive.file(id)?.trashed, false, "the original stays until its record is written")
         XCTAssertEqual(drive.recordCount, 0)
 
         let scan = try await job.scan(folder: archive)
-        XCTAssertEqual(scan.toAdopt.count, 0)
-        XCTAssertEqual(scan.resumable.map(\.id), [id])
+        XCTAssertEqual(scan.toAdopt.map(\.file.id), [id])
+        XCTAssertNotNil(scan.toAdopt.first?.copy, "the copy found again")
         let second = try await job.run(scan)
         XCTAssertEqual(second.adopted.map { $0.to }, ["DSCF0900.RAF"])
+        XCTAssertEqual(drive.liveFiles(in: DriveStore.originalsName).count, 1, "not copied twice")
         XCTAssertEqual(drive.recordCount, 1)
+        XCTAssertEqual(drive.file(id)?.trashed, true)
         let after = try await job.scan(folder: archive)
         XCTAssertEqual(after.total, 0)
         let sync = try await library.reconcile()
         XCTAssertEqual(sync.added, [CullingModel.Shot.key(camera: "X-T1", name: "DSCF0900", size: Int64(raf.count))])
+    }
+
+    func testCopiesInPlaceWhatTheFirstTrialMoved() async throws {
+        drive.ownFilesHidden = true
+        let archive = drive.addOwnersFolder("Photos")
+        let raf = try Self.raf(model: "X-T1", date: "2019:03:03 03:03:03", seed: 5)
+        let id = drive.addOwnersFile("DSCF0440.RAF", in: archive, content: raf)
+        try await library.reconcile()
+        // As the trial left it: moved into Originals/, tagged, with no record (the library can't read it).
+        let (originals, _) = try await store.adoptionFolders()
+        let key = CullingModel.Shot.key(camera: "X-T1", name: "DSCF0440", size: Int64(raf.count))
+        drive.place(id, in: originals, appProperties: ["key": key, DriveStore.adoptedProperty: "1", DriveStore.adoptedFromProperty: archive])
+
+        let scan = try await adoption().scan(folder: archive)
+        XCTAssertEqual(scan.resumable.map(\.file.id), [id])
+        XCTAssertEqual(scan.toAdopt.count, 0)
+        let report = try await adoption().run(scan)
+        XCTAssertEqual(report.adopted.map { $0.to }, ["DSCF0440.RAF"])
+        let live = drive.liveFiles(in: DriveStore.originalsName)
+        XCTAssertEqual(live.map(\.name), ["DSCF0440.RAF"])
+        XCTAssertNotEqual(live.first?.id, id, "a copy in its place")
+        XCTAssertEqual(live.first?.appProperties[DriveStore.adoptedFromProperty], archive)
+        XCTAssertEqual(drive.file(id)?.trashed, true)
+        try await library.reconcile()
+        let maybeItem = await library.item(key)
+        let item = try XCTUnwrap(maybeItem)
+        let fetched = try await store.downloadOriginal(named: "DSCF0440.RAF", of: item)
+        XCTAssertEqual(try Data(contentsOf: fetched), raf)
+        let again = try await adoption().scan(folder: archive)
+        XCTAssertEqual(again.total, 0)
+    }
+
+    func testLeavesWhatTheTrialMovedForAPhotoDeletedSince() async throws {
+        drive.ownFilesHidden = true
+        let archive = drive.addOwnersFolder("Photos")
+        let elsewhere = drive.addOwnersFolder("Elsewhere")
+        let raf = try Self.raf(model: "X-T1", date: "2019:03:03 03:03:03", seed: 7)
+        let id = drive.addOwnersFile("DSCF0442.RAF", in: archive, content: raf)
+        let second = drive.addOwnersFile("DSCF0442.RAF", in: elsewhere, content: raf)
+        // The trial moved it and its photo was made; the owner deleted the photo since, which
+        // trashes its record but can't reach the file the trial moved.
+        let source = temp.appendingPathComponent("DSCF0442.RAF")
+        try raf.write(to: source)
+        let key = CullingModel.Shot.key(camera: "X-T1", name: "DSCF0442", size: Int64(raf.count))
+        try await library.keep(KeepRequest(key: key, name: "DSCF0442", captureDate: nil, original: source, kind: .raf,
+                                           settings: EditSettings(), variantName: "Original"))
+        await store.waitForUploads()
+        try await library.reconcile()
+        let (originals, _) = try await store.adoptionFolders()
+        drive.place(id, in: originals, appProperties: ["key": key, DriveStore.adoptedProperty: "1", DriveStore.adoptedFromProperty: archive])
+        try await library.deletePhoto(key)
+        try await library.reconcile()
+
+        let scan = try await adoption().scan(folder: elsewhere)
+        XCTAssertEqual(scan.strays.map(\.file.id), [id])
+        XCTAssertEqual(scan.resumable.count, 0, "not brought back")
+        XCTAssertEqual(scan.alreadyInLibrary.count, 0, "the archive's copy isn't kept elsewhere")
+        XCTAssertEqual(scan.toAdopt.map(\.file.id), [second])
+    }
+
+    func testNothingIsPutInTheTrashUnlessTheRunCanReportIt() async throws {
+        let archive = drive.addOwnersFolder("Photos")
+        let kept = try Self.raf(model: "X-T1", date: nil, seed: 8)
+        let id = drive.addOwnersFile("DSCF0300.RAF", in: archive, content: kept)
+        let source = temp.appendingPathComponent("DSCF0300.RAF")
+        try kept.write(to: source)
+        try await library.keep(KeepRequest(key: CullingModel.Shot.key(camera: "X-T1", name: "DSCF0300", size: Int64(kept.count)),
+                                           name: "DSCF0300", captureDate: nil, original: source, kind: .raf,
+                                           settings: EditSettings(), variantName: "Original"))
+        await store.waitForUploads()
+        try await library.reconcile()
+        let job = adoption()
+        let scan = try await job.scan(folder: archive)
+        XCTAssertEqual(scan.alreadyInLibrary.count, 1)
+        // Drive's free space can't be read (offline): the run throws before anything is done.
+        drive.fail(.status(500, reason: "backendError"), times: 10) { $0.url.path == "/drive/v3/about" }
+        do {
+            _ = try await job.run(scan)
+            XCTFail("threw")
+        } catch {}
+        XCTAssertEqual(drive.file(id)?.trashed, false, "the archive as it was")
+    }
+
+    func testStopsWhenTheCheckCantFinish() async throws {
+        let archive = drive.addOwnersFolder("Photos")
+        for n in 1...3 {
+            drive.addOwnersFile("DSCF020\(n).RAF", in: archive, content: try Self.raf(model: "X-T1", date: nil, seed: n, padding: n))
+        }
+        try await library.reconcile()
+        let job = adoption()
+        let scan = try await job.scan(folder: archive)
+        // The check's read fails (not "not found"): it can't say, so nothing more goes ahead.
+        drive.fail(.status(500, reason: "backendError"), times: 10) {
+            $0.method == "GET" && $0.header("Authorization") == "Bearer test-token" && $0.url.path.hasPrefix("/drive/v3/files/")
+        }
+        let report = try await job.run(scan)
+        XCTAssertNotNil(report.checkFailed)
+        XCTAssertEqual(report.adopted.count, 0)
+        XCTAssertEqual(drive.liveFiles(in: "Photos").count, 3, "the archive as it was")
+    }
+
+    func testRefusesTheLibrarysOwnFolders() async throws {
+        try await library.reconcile()
+        let (originals, own) = try await store.adoptionFolders()
+        for folder in [originals] + Array(own) {
+            do {
+                _ = try await adoption().scan(folder: folder)
+                XCTFail("refused")
+            } catch {
+                XCTAssertEqual(error as? DriveAdoption.AdoptionError, .libraryFolder)
+            }
+        }
+    }
+
+    func testRecopyFinishesItsOwnCopy() async throws {
+        drive.ownFilesHidden = true
+        let archive = drive.addOwnersFolder("Photos")
+        let raf = try Self.raf(model: "X-T1", date: nil, seed: 6)
+        let id = drive.addOwnersFile("DSCF0441.RAF", in: archive, content: raf)
+        try await library.reconcile()
+        let (originals, _) = try await store.adoptionFolders()
+        let key = CullingModel.Shot.key(camera: "X-T1", name: "DSCF0441", size: Int64(raf.count))
+        drive.place(id, in: originals, appProperties: ["key": key, DriveStore.adoptedProperty: "1", DriveStore.adoptedFromProperty: archive])
+        // Copied, then putting the moved file in the trash fails: stopped between the two.
+        drive.fail(.status(400, reason: "badRequest"), times: 1) { $0.method == "PATCH" && $0.url.lastPathComponent == id }
+        let first = try await adoption().run(try await adoption().scan(folder: archive))
+        XCTAssertNotNil(first.checkFailed)
+        XCTAssertEqual(drive.liveFiles(in: DriveStore.originalsName).count, 2)
+
+        let scan = try await adoption().scan(folder: archive)
+        XCTAssertNotNil(scan.resumable.first?.copy, "its copy found again")
+        let second = try await adoption().run(scan)
+        XCTAssertEqual(second.adopted.count, 1)
+        XCTAssertEqual(drive.liveFiles(in: DriveStore.originalsName).count, 1, "not copied twice")
+        XCTAssertEqual(drive.file(id)?.trashed, true)
+    }
+
+    func testStopsWhileDriveHasRoom() async throws {
+        let archive = drive.addOwnersFolder("Photos")
+        var sizes: [Int] = []
+        for n in 1...4 {
+            let raf = try Self.raf(model: "X-T1", date: nil, seed: n, padding: 1000 * n)
+            sizes.append(raf.count)
+            drive.addOwnersFile("DSCF010\(n).RAF", in: archive, content: raf)
+        }
+        try await library.reconcile()
+        let job = adoption()
+        let scan = try await job.scan(folder: archive)
+        // Room for the first two copies (with their records and previews), not the third.
+        drive.storageLimit = (scan.free.map { 1_000_000_000 - $0 } ?? 0) + Int64(sizes[0] + sizes[1] + sizes[2] / 2)
+        let report = try await job.run(scan)
+        XCTAssertTrue(report.stoppedForSpace)
+        XCTAssertEqual(report.adopted.count, 2)
+        XCTAssertEqual(drive.liveFiles(in: "Photos").count, 2, "the rest left for after the trash is emptied")
+        let rest = try await job.scan(folder: archive)
+        XCTAssertEqual(rest.toAdopt.count, 2)
     }
 
     // MARK: Helpers
@@ -194,6 +405,8 @@ final class DriveAdoptionTests: XCTestCase {
         var job = DriveAdoption(mover: client(FullAccessTokens()), store: store, device: device)
         job.inFlight = 2
         job.now = clock.read
+        // FakeDrive holds 1 GB.
+        job.spaceMargin = 0
         return job
     }
 

@@ -381,6 +381,19 @@ public final class LibrarySession: ObservableObject {
 
     // MARK: Syncing
 
+    /// A sync that's waited for, after any already under way, and throws if it failed: for
+    /// work that must see what's kept as of now (the Drive import's scan).
+    public func syncNow() async throws {
+        while syncing { try await Task.sleep(for: .milliseconds(200)) }
+        await sync()
+        if syncFailures > 0 { throw SyncFailed(message: openError ?? "The library couldn't sync.") }
+    }
+
+    public struct SyncFailed: LocalizedError {
+        public let message: String
+        public var errorDescription: String? { message }
+    }
+
     /// Brings in other devices' changes, resumes uploads, and (Google Drive) refreshes the
     /// snapshot a new device starts from. On opening and each time the app comes forward.
     public func sync() async {

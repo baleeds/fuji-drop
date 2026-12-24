@@ -37,7 +37,7 @@ public struct DriveRetryPolicy: Sendable {
 public struct DriveClient: Sendable {
     public static let folderType = "application/vnd.google-apps.folder"
     /// What every file call asks Drive for.
-    public static let fileFields = "id,name,mimeType,parents,appProperties,trashed,headRevisionId,size"
+    public static let fileFields = "id,name,mimeType,parents,appProperties,trashed,headRevisionId,size,md5Checksum"
 
     public var api = URL(string: "https://www.googleapis.com/drive/v3")!
     public var upload = URL(string: "https://www.googleapis.com/upload/drive/v3/files")!
@@ -218,14 +218,13 @@ public struct DriveClient: Sendable {
         return try Self.file(try await send(req))
     }
 
-    /// Moves a file from its folders to `parent` (a metadata change: no bytes travel), with
-    /// `changes` (a new name, properties) in the same request (docs/DRIVE-ADOPT-PLAN.md).
-    public func move(_ id: String, to parent: String, from parents: [String], _ changes: [String: Any] = [:]) async throws -> DriveFile {
-        var query = ["fields": Self.fileFields, "addParents": parent]
-        let removing = parents.filter { $0 != parent }
-        if !removing.isEmpty { query["removeParents"] = removing.joined(separator: ",") }
-        let req = DriveRequest(method: "PATCH", url: url(api, "files/\(id)", query),
-                               headers: ["Content-Type": "application/json; charset=UTF-8"], body: try Self.jsonBody(changes))
+    /// Copies a file into `parent` as `name`, with `appProperties`, inside Drive: no bytes pass
+    /// through the device (docs/DRIVE-ADOPT-PLAN.md). The copy is the app's own, so its
+    /// `drive.file` sign-in can read it.
+    public func copy(_ id: String, to parent: String, name: String, appProperties: [String: String]) async throws -> DriveFile {
+        let body: [String: Any] = ["name": name, "parents": [parent], "appProperties": appProperties]
+        let req = DriveRequest(method: "POST", url: url(api, "files/\(id)/copy", ["fields": Self.fileFields]),
+                               headers: ["Content-Type": "application/json; charset=UTF-8"], body: try Self.jsonBody(body))
         return try Self.file(try await send(req))
     }
 

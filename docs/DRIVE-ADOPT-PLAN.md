@@ -1,7 +1,7 @@
 # Bringing a Drive archive into the library in place (draft, Dec 23, 2026)
 
-**Status: agreed with the owner Dec 23; being built (engine, then the Mac's owner-only tool).
-Nothing has run against the real Drive yet.**
+**Status: agreed with the owner Dec 23. The first trial (moving) failed step 0; the owner chose
+copying instead (below, "Dec 23: copy, not move"), which worked on a first folder.**
 
 The owner has about 2 TB of already-culled photos in Google Drive: a folder of folders, each
 holding RAWs (mostly RAF, some Canon CR2/CR3 and Sony ARW from SLT bodies) with the JPEGs
@@ -81,6 +81,50 @@ The job keeps no state of its own. Run again, it scans the folder for RAWs still
 `Originals/` for files it moved (`adoptedFrom` set) whose photo has no record yet (stopped
 between the move and the record), and finishes those without moving them again. Stopping is
 always safe.
+
+## Dec 23: copy, not move
+
+The first trial on the real Drive moved one RAF (DSCF0440.RAF) into `Originals/` and stopped at
+step 0: the library's `drive.file` sign-in got "not found" for it. A file the app only moves
+isn't the app's own.
+
+The owner chose to copy instead (over signing the library in with full access, or Picker):
+
+- The full-access sign-in copies each RAW into `Originals/` (`files.copy`, inside Drive: no
+  bytes through the device). The copy is made by the app, so the library's `drive.file` sign-in
+  should read it; step 0 now checks that on the first copy, and takes the copy back if not,
+  leaving the archive as it was.
+- Each copy is checked against its original (size and MD5) and tagged `adoptedSource` (the
+  original's ID) beside `adoptedFrom`.
+- After the photo's record and preview are written, the original goes to Drive's **trash**
+  (owner's choice). The app never deletes anything for good; the owner empties the trash. Drive
+  also empties its trash by itself after 30 days.
+- Trashed files still count against storage, so a run stops before a copy would leave less than
+  5 GB free (`spaceMargin`); the owner empties the trash and scans again. The owner estimates the
+  archive at about 700 GB (not the 2 TB above), against about 1 TB free.
+- Google limits each account to 750 GB of uploads a day, and copies count as far as is known;
+  a run past it gets errors for the rest of the day, listed as failed, and a scan the next day
+  finishes them.
+- Resuming: a copy whose original is still in the archive is found again by its
+  `adoptedSource`, and finished without copying again. The file the first trial moved is copied
+  in place, and the moved file put in the trash.
+- Already in the library: put in the trash too (owner, Dec 23); told by content since the second
+  run (below). Second copies within the archive (the same content) are still left where they are.
+- Second real run (Dec 23): 650 RAWs were taken as "already in the library" by name and size,
+  but weren't (owner). Two frames can share both: Fujifilm numbers wrap at 9999, and
+  uncompressed RAFs are all one size. Since then what's in the library is told by content: the
+  scan lists every original in `Originals/` with its MD5. The same content: to the trash. The
+  same name and size but other content: brought in as its own photo, its key taking its new
+  name ("DSCF0001-2"), since two photos can't share a key. The same name and size as a photo
+  whose original isn't in Drive yet: left and listed ("can't tell yet").
+- After review (Dec 23): any failure of step 0's photo stops the run, not only "can't read"
+  (a network error mustn't let the rest go unchecked); the library's own folders can't be
+  scanned (their originals would match themselves and go to the trash); a scan waits for a full
+  sync first, so photos kept elsewhere meanwhile aren't brought in twice; a stopped run keeps
+  its report.
+- The trial on one folder (Dec 23): 97 brought in, none failed, 2.54 GB of originals to the
+  trash, one renamed (DSCF0272 → DSCF0272-2), 4 already in the library, 65 JPEGs left. Step 0
+  passed: the library reads the copies. The owner checked the photos on the iPhone: they work.
 
 ## Step 0: check that moved originals stay readable
 
