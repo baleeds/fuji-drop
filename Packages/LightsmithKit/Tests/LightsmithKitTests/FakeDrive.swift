@@ -1,5 +1,4 @@
 @testable import LightsmithKit
-import CryptoKit
 import Foundation
 
 /// Google Drive in memory, behind `DriveTransport`: files, folders, revisions, the change
@@ -15,11 +14,6 @@ final class FakeDrive: DriveTransport, @unchecked Sendable {
         var trashed = false
         var content = Data()
         var revision = 0
-        /// Made by the owner, not by Lightsmith: hidden from `drive.file` requests while
-        /// `ownFilesHidden` is set.
-        var ownersOwn = false
-        /// Made by `files.copy`.
-        var copied = false
         var isFolder: Bool { mimeType == DriveClient.folderType }
     }
 
@@ -85,34 +79,6 @@ final class FakeDrive: DriveTransport, @unchecked Sendable {
     }
     private var _onCellular = false
 
-    /// The owner's own files (`addOwnersFile`) are invisible to requests made with
-    /// `FakeTokens` (Lightsmith's `drive.file` sign-in), as Drive keeps them from an app that
-    /// didn't make them; `FullAccessTokens` sees everything.
-    var ownFilesHidden: Bool {
-        get { lock.withLock { _ownFilesHidden } }
-        set { lock.withLock { _ownFilesHidden = newValue } }
-    }
-    private var _ownFilesHidden = false
-
-    /// Copies made with `FullAccessTokens` hidden from `drive.file` requests too, as Drive would
-    /// if a copy didn't count as the app's own.
-    var copiesHidden: Bool {
-        get { lock.withLock { _copiesHidden } }
-        set { lock.withLock { _copiesHidden = newValue } }
-    }
-    private var _copiesHidden = false
-
-    /// The account's storage limit (`about.storageQuota.limit`); usage counts every file, the
-    /// trash's too, as Drive does.
-    var storageLimit: Int64 {
-        get { lock.withLock { _storageLimit } }
-        set { lock.withLock { _storageLimit = newValue } }
-    }
-    private var _storageLimit: Int64 = 1_000_000_000
-
-    /// A thumbnail Drive has made of each file, by ID (served at `thumbnailLink`).
-    private var thumbnails: [String: Data] = [:]
-
     var requests: [DriveRequest] { lock.withLock { _requests } }
     func resetRequests() { lock.withLock { _requests = [] } }
 
@@ -124,33 +90,6 @@ final class FakeDrive: DriveTransport, @unchecked Sendable {
     func clearFailures() { lock.withLock { rules = [] } }
 
     var pendingFailures: Int { lock.withLock { rules.reduce(0) { $0 + $1.times } } }
-
-    // MARK: The owner's own files
-
-    /// A folder the owner made in My Drive (or inside `parent`).
-    @discardableResult
-    func addOwnersFolder(_ name: String, in parent: String = "root") -> String {
-        lock.withLock {
-            let file = File(id: newID(), name: name, mimeType: DriveClient.folderType, parents: [parent], appProperties: [:],
-                            ownersOwn: true)
-            files[file.id] = file
-            logChange(file.id)
-            return file.id
-        }
-    }
-
-    /// A file the owner put in Drive, with a thumbnail Drive made of it if `thumbnail`.
-    @discardableResult
-    func addOwnersFile(_ name: String, in parent: String, content: Data, thumbnail: Data? = nil) -> String {
-        lock.withLock {
-            let file = File(id: newID(), name: name, mimeType: "application/octet-stream", parents: [parent], appProperties: [:],
-                            content: content, revision: takeRevision(), ownersOwn: true)
-            files[file.id] = file
-            thumbnails[file.id] = thumbnail
-            logChange(file.id)
-            return file.id
-        }
-    }
 
     // MARK: Looking inside
 
@@ -185,15 +124,6 @@ final class FakeDrive: DriveTransport, @unchecked Sendable {
         lock.withLock {
             files[id]?.content = data
             files[id]?.revision = takeRevision()
-            logChange(id)
-        }
-    }
-
-    /// Puts a file in `parent` with `appProperties` (as the first trial's move did).
-    func place(_ id: String, in parent: String, appProperties: [String: String]) {
-        lock.withLock {
-            files[id]?.parents = [parent]
-            files[id]?.appProperties = appProperties
             logChange(id)
         }
     }
@@ -239,7 +169,6 @@ final class FakeDrive: DriveTransport, @unchecked Sendable {
         if !file.isFolder {
             out["headRevisionId"] = "r\(file.revision)"
             out["size"] = "\(file.content.count)"
-            out["md5Checksum"] = Insecure.MD5.hash(data: file.content).map { String(format: "%02x", $0) }.joined()
         }
         return out
     }
@@ -254,20 +183,6 @@ final class FakeDrive: DriveTransport, @unchecked Sendable {
 
     private func handle(_ r: DriveRequest) throws -> DriveResponse {
         _requests.append(r)
-        if r.url.host == "thumbnails.test" {
-            // "/f1001=s1920": the file's ID, then the size asked for.
-            let id = r.url.lastPathComponent.split(separator: "=").first.map(String.init) ?? ""
-            guard let data = thumbnails[id] else { return error(404, reason: "notFound") }
-            return DriveResponse(status: 200, body: data)
-        }
-        if _ownFilesHidden, r.header("Authorization") == "Bearer test-token", r.url.path.hasPrefix("/drive/v3/files/"),
-           files[r.url.lastPathComponent]?.ownersOwn == true {
-            return error(404, reason: "notFound")
-        }
-        if _copiesHidden, r.header("Authorization") == "Bearer test-token", r.url.path.hasPrefix("/drive/v3/files/"),
-           files[r.url.lastPathComponent]?.copied == true {
-            return error(404, reason: "notFound")
-        }
         if let i = rules.firstIndex(where: { $0.matches(r) }) {
             let failure = rules[i].failure
             rules[i].times -= 1
@@ -305,25 +220,12 @@ final class FakeDrive: DriveTransport, @unchecked Sendable {
             if r.method == "POST" { return createMetadata(r) }
             return list(r)
         }
-        if path.hasPrefix("/drive/v3/files/"), path.hasSuffix("/copy"), r.method == "POST" {
-            let id = r.url.deletingLastPathComponent().lastPathComponent
-            guard let source = files[id] else { return error(404, reason: "notFound") }
-            let meta = (try? JSONSerialization.jsonObject(with: r.body ?? Data())) as? [String: Any] ?? [:]
-            let copy = File(id: newID(), name: meta["name"] as? String ?? source.name, mimeType: source.mimeType,
-                            parents: meta["parents"] as? [String] ?? source.parents,
-                            appProperties: meta["appProperties"] as? [String: String] ?? [:],
-                            content: source.content, revision: takeRevision(), copied: true)
-            files[copy.id] = copy
-            logChange(copy.id)
-            return reply(200, json(copy))
-        }
         if path.hasPrefix("/drive/v3/files/") {
             let id = r.url.lastPathComponent
             guard let file = files[id] else { return error(404, reason: "notFound") }
             if r.method == "PATCH" {
                 let changes = (try? JSONSerialization.jsonObject(with: r.body ?? Data())) as? [String: Any] ?? [:]
                 if let trashed = changes["trashed"] as? Bool { files[id]!.trashed = trashed }
-                if let name = changes["name"] as? String { files[id]!.name = name }
                 // As Drive: given properties are merged in (a null value removes one).
                 if let properties = changes["appProperties"] as? [String: Any] {
                     for (k, v) in properties { files[id]!.appProperties[k] = v as? String }
@@ -338,9 +240,6 @@ final class FakeDrive: DriveTransport, @unchecked Sendable {
                     return DriveResponse(status: 206, body: file.content.subdata(in: parts[0]..<end))
                 }
                 return DriveResponse(status: 200, body: file.content)
-            }
-            if r.query("fields") == "thumbnailLink" {
-                return reply(200, thumbnails[id] == nil ? [:] : ["thumbnailLink": "https://thumbnails.test/\(id)=s220"])
             }
             return reply(200, json(file))
         }
@@ -359,7 +258,7 @@ final class FakeDrive: DriveTransport, @unchecked Sendable {
             return reply(200, ["changes": changes, "newStartPageToken": "\(seq + 1)"])
         }
         if path == "/drive/v3/about" {
-            return reply(200, ["storageQuota": ["usage": "\(files.values.reduce(0) { $0 + $1.content.count })", "limit": "\(_storageLimit)"]])
+            return reply(200, ["storageQuota": ["usage": "\(files.values.reduce(0) { $0 + $1.content.count })", "limit": "1000000000"]])
         }
         return error(400, reason: "badRequest")
     }
@@ -530,14 +429,8 @@ final class FakeDrive: DriveTransport, @unchecked Sendable {
     }
 }
 
-/// A fixed access token: Lightsmith's own `drive.file` sign-in.
+/// A fixed access token.
 struct FakeTokens: DriveTokenProvider {
     func accessToken() async throws -> String { "test-token" }
-    func tokenRejected() async {}
-}
-
-/// A fixed access token for the full-access sign-in (`DriveAdoption.mover`).
-struct FullAccessTokens: DriveTokenProvider {
-    func accessToken() async throws -> String { "full-token" }
     func tokenRejected() async {}
 }

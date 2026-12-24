@@ -105,9 +105,6 @@ public final class LibrarySession: ObservableObject {
     }
     public private(set) var driveAuth: DriveAuth?
     private var driveStore: DriveStore?
-    /// The Google Drive store while the library is open on it, for owner-only tools (bringing a
-    /// Drive archive in place: `DriveAdoption`).
-    public var openDriveStore: DriveStore? { driveStore }
     private var syncing = false
     private var poller: Task<Void, Never>?
     /// Syncs that failed in a row. One failure isn't shown: right after unlocking or coming
@@ -380,19 +377,6 @@ public final class LibrarySession: ObservableObject {
     }
 
     // MARK: Syncing
-
-    /// A sync that's waited for, after any already under way, and throws if it failed: for
-    /// work that must see what's kept as of now (the Drive import's scan).
-    public func syncNow() async throws {
-        while syncing { try await Task.sleep(for: .milliseconds(200)) }
-        await sync()
-        if syncFailures > 0 { throw SyncFailed(message: openError ?? "The library couldn't sync.") }
-    }
-
-    public struct SyncFailed: LocalizedError {
-        public let message: String
-        public var errorDescription: String? { message }
-    }
 
     /// Brings in other devices' changes, resumes uploads, and (Google Drive) refreshes the
     /// snapshot a new device starts from. On opening and each time the app comes forward.

@@ -37,7 +37,7 @@ public struct DriveRetryPolicy: Sendable {
 public struct DriveClient: Sendable {
     public static let folderType = "application/vnd.google-apps.folder"
     /// What every file call asks Drive for.
-    public static let fileFields = "id,name,mimeType,parents,appProperties,trashed,headRevisionId,size,md5Checksum"
+    public static let fileFields = "id,name,mimeType,parents,appProperties,trashed,headRevisionId,size"
 
     public var api = URL(string: "https://www.googleapis.com/drive/v3")!
     public var upload = URL(string: "https://www.googleapis.com/upload/drive/v3/files")!
@@ -216,28 +216,6 @@ public struct DriveClient: Sendable {
         let req = DriveRequest(method: "PATCH", url: url(api, "files/\(id)", ["fields": Self.fileFields]),
                                headers: ["Content-Type": "application/json; charset=UTF-8"], body: try Self.jsonBody(changes))
         return try Self.file(try await send(req))
-    }
-
-    /// Copies a file into `parent` as `name`, with `appProperties`, inside Drive: no bytes pass
-    /// through the device (docs/DRIVE-ADOPT-PLAN.md). The copy is the app's own, so its
-    /// `drive.file` sign-in can read it.
-    public func copy(_ id: String, to parent: String, name: String, appProperties: [String: String]) async throws -> DriveFile {
-        let body: [String: Any] = ["name": name, "parents": [parent], "appProperties": appProperties]
-        let req = DriveRequest(method: "POST", url: url(api, "files/\(id)/copy", ["fields": Self.fileFields]),
-                               headers: ["Content-Type": "application/json; charset=UTF-8"], body: try Self.jsonBody(body))
-        return try Self.file(try await send(req))
-    }
-
-    /// Drive's own thumbnail of a file, about `size` px on the long side, for formats the app
-    /// can't find a preview in; nil when Drive has none.
-    public func thumbnail(_ id: String, size: Int) async throws -> Data? {
-        let meta = try await send(DriveRequest(url: url(api, "files/\(id)", ["fields": "thumbnailLink"]))).json
-        guard let link = meta["thumbnailLink"] as? String else { return nil }
-        // The link ends in "=s220" (its size); ask for ours.
-        let sized = link.range(of: "=s", options: .backwards).map { String(link[..<$0.lowerBound]) } ?? link
-        guard let thumb = URL(string: "\(sized)=s\(size)") else { return nil }
-        let response = try await send(DriveRequest(url: thumb))
-        return response.body.isEmpty ? nil : response.body
     }
 
     /// Moves a file to Drive's trash (the owner can restore it from there for 30 days).

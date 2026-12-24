@@ -143,11 +143,9 @@ public struct DriveFile: Sendable, Equatable {
     public var trashed: Bool
     public var headRevisionId: String?
     public var size: Int64?
-    /// The content's MD5, as Drive keeps it (files with content only).
-    public var md5Checksum: String?
 
     public init(id: String, name: String, mimeType: String? = nil, parents: [String] = [], appProperties: [String: String] = [:],
-                trashed: Bool = false, headRevisionId: String? = nil, size: Int64? = nil, md5Checksum: String? = nil) {
+                trashed: Bool = false, headRevisionId: String? = nil, size: Int64? = nil) {
         self.id = id
         self.name = name
         self.mimeType = mimeType
@@ -156,7 +154,6 @@ public struct DriveFile: Sendable, Equatable {
         self.trashed = trashed
         self.headRevisionId = headRevisionId
         self.size = size
-        self.md5Checksum = md5Checksum
     }
 
     init?(json: [String: Any]) {
@@ -170,7 +167,6 @@ public struct DriveFile: Sendable, Equatable {
         headRevisionId = json["headRevisionId"] as? String
         // Drive sends sizes as strings (int64 in JSON).
         if let text = json["size"] as? String { size = Int64(text) } else { size = (json["size"] as? NSNumber)?.int64Value }
-        md5Checksum = json["md5Checksum"] as? String
     }
 
     public var isFolder: Bool { mimeType == DriveClient.folderType }

@@ -1,7 +1,11 @@
 # Bringing a Drive archive into the library in place (draft, Dec 23, 2026)
 
-**Status: agreed with the owner Dec 23. The first trial (moving) failed step 0; the owner chose
-copying instead (below, "Dec 23: copy, not move"), which worked on a first folder.**
+**Status: done and removed, Dec 24. The archive was brought in by copying (below, "Dec 23:
+copy, not move"); the owner reported it all working. The tool (`DriveAdoption`, the Mac's
+owner-only section behind `-library.driveAdoptTool`, the full-Drive sign-in) was then taken
+out of the app. Its last state is commit 0549ae7 ("Drive archive import: copy in Drive, as it
+was run"). Photos brought in still carry `adopted`, `adoptedFrom` and `adoptedSource` in their
+`appProperties`; nothing reads them.**
 
 The owner has about 2 TB of already-culled photos in Google Drive: a folder of folders, each
 holding RAWs (mostly RAF, some Canon CR2/CR3 and Sony ARW from SLT bodies) with the JPEGs
