@@ -21,6 +21,10 @@ public final class LibraryIndexer: ObservableObject {
     private var library: LightsmithLibrary?
     private var allowed = false
     private var paused = false
+    /// The last run found nothing due, and nothing has changed since.
+    private var caughtUp = false
+    /// Goes up at each `changed()`: a run whose scan started before a change looks again.
+    private var changes = 0
     private var work: Task<Void, Never>?
     /// Which run `work` is: a cancelled run still finishing its photo mustn't clear the next one's.
     private var runID = 0
@@ -48,23 +52,39 @@ public final class LibraryIndexer: ObservableObject {
         changed()
     }
 
-    /// An editor is open: indexing waits for it to close, so it never slows the editor.
+    /// An editor is open, previews are being stored, or the library scrolls: indexing waits, so
+    /// it never slows them. Pausing only stops the run, and resuming starts one only if there
+    /// may be work (a scroll costs no scans of the database once the index is caught up).
     func setPaused(_ paused: Bool) {
         guard paused != self.paused else { return }
         self.paused = paused
-        changed()
+        if paused {
+            stop()
+        } else if !caughtUp {
+            resume()
+        }
     }
 
     /// The library changed (photos came, edits): look for photos to measure.
     func changed() {
+        caughtUp = false
+        changes += 1
         guard library != nil, allowed, !paused else {
-            work?.cancel()
-            work = nil
-            if running { running = false }
+            stop()
             if library != nil, allowed { Task { await refreshProgress() } }
             return
         }
-        guard work == nil else { return }
+        resume()
+    }
+
+    private func stop() {
+        work?.cancel()
+        work = nil
+        if running { running = false }
+    }
+
+    private func resume() {
+        guard library != nil, allowed, !paused, work == nil else { return }
         runID += 1
         let id = runID
         work = Task { [weak self] in
@@ -80,8 +100,15 @@ public final class LibraryIndexer: ObservableObject {
         var batches = 0
         while let library, allowed, !paused, !Task.isCancelled {
             let pixels = library.keepsEveryFullPreview ? LibraryKeeping.previewPixels : PreviewTiers.smallPixels
+            let seen = changes
             let due = await Task.detached { try? library.database.dueAnalyses(limit: Self.batch, device: device, pixels: pixels) }.value ?? []
-            if due.isEmpty { break }
+            if due.isEmpty {
+                // The library changed while it looked (the change found this run going): again.
+                if changes != seen { continue }
+                // Nothing left until the library changes again.
+                if runID == id { caughtUp = true }
+                break
+            }
             var progressed = false
             for item in due {
                 guard self.library === library, allowed, !paused, !Task.isCancelled else { break }

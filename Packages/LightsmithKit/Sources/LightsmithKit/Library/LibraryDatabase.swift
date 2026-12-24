@@ -50,11 +50,13 @@ public final class LibraryDatabase: Sendable {
         return pool
     }
 
-    private static func files(_ url: URL) -> [URL] {
-        ["", "-wal", "-shm"].map { URL(fileURLWithPath: url.path + $0) }
+    /// A database file and the files SQLite keeps beside it.
+    static func files(_ url: URL) -> [URL] {
+        ["", "-wal", "-shm", "-journal"].map { URL(fileURLWithPath: url.path + $0) }
     }
 
-    private static func remove(_ url: URL) {
+    /// Deletes a database that can't be used, to make it again.
+    static func remove(_ url: URL) {
         for file in files(url) { try? FileManager.default.removeItem(at: file) }
     }
 

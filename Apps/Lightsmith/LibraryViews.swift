@@ -70,6 +70,7 @@ struct LibraryDaysFeed: View {
             LibraryStoreBanner()
             content
         }
+        .pausesIndexingWhileScrolling(AppLibrary.shared)
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) {
                 Button("Filter", systemImage: library.filter.isEmpty ? "line.3.horizontal.decrease.circle"
@@ -299,6 +300,7 @@ struct LibraryDayGrid: View {
                         }
                     }
                 }
+                .pausesIndexingWhileScrolling(AppLibrary.shared)
             }
             .navigationTitle(selecting ? "Select Photos" : day.title)
             .navigationBarTitleDisplayMode(.inline)

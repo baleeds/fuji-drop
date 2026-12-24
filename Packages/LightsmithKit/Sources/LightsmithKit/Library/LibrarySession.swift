@@ -691,10 +691,19 @@ public final class LibrarySession: ObservableObject {
         pauseIndexing()
     }
 
-    /// Indexing waits while an editor is open and while a closed one stores its preview: the
-    /// photo's preview isn't yet its edit's.
+    /// A Library grid or feed (`scroller`, one per view) started or stopped scrolling: indexing
+    /// waits while any scrolls, so it never costs a frame.
+    public func libraryScrolling(_ scrolling: Bool, scroller: UUID) {
+        let changed = scrolling ? scrollers.insert(scroller).inserted : scrollers.remove(scroller) != nil
+        if changed { pauseIndexing() }
+    }
+
+    private var scrollers = Set<UUID>()
+
+    /// Indexing waits while an editor is open, while a closed one stores its preview (the
+    /// photo's preview isn't yet its edit's), and while a Library grid scrolls.
     private func pauseIndexing() {
-        indexer.setPaused(editorsOpen > 0 || previewsStoring > 0)
+        indexer.setPaused(editorsOpen > 0 || previewsStoring > 0 || !scrollers.isEmpty)
     }
 
     /// The editors are done: the previews held back render now rather than at the next sync.

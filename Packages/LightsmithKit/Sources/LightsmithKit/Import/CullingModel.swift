@@ -273,7 +273,7 @@ public final class CullingModel: ObservableObject {
     ///   - store: picks, keeps and settings across launches.
     ///   - configuration: the platform's limits (`.iPhone`).
     public init(destination: KeepDestination,
-                store: CullingStore = UserDefaultsCullingStore(),
+                store: CullingStore = DatabaseCullingStore(),
                 configuration: ImportConfiguration = .iPhone) {
         self.destination = destination
         self.store = store

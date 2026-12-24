@@ -98,19 +98,6 @@ final class PhoneLibraryHost: LibrarySessionHost {
     }
 }
 
-/// Export records from the Lightsmith Library (the export itself is `LibraryExportQueue`). Each
-/// export is recorded on the variant (✓, or ● once it changes).
-@MainActor
-enum LibraryExporting {
-    typealias ExportError = LibraryOriginalError
-
-    /// Records one export; the caller refreshes the Library (`AppLibrary.changed`) once for a batch.
-    static func record(_ key: String, variant: UUID, destination: Destination, preset: ExportPreset) async throws {
-        guard let library = AppLibrary.shared.library else { return }
-        try await library.recordExport(of: key, variant: variant, destination: destination, preset: preset)
-    }
-}
-
 /// The share sheet for exported files; reports whether they were actually shared.
 struct ShareSheet: UIViewControllerRepresentable {
     let urls: [URL]

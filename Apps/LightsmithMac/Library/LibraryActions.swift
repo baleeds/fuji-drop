@@ -14,7 +14,7 @@ import SwiftUI
 @MainActor
 final class LibraryActions: ObservableObject {
     /// Export…'s sheet, for these.
-    @Published var exporting: [ExportTarget]?
+    @Published var exporting: [LibraryExportRunner.Job]?
     @Published var renaming: NamedVariant?
     @Published var confirmDelete: LibraryDelete?
 
@@ -98,7 +98,7 @@ final class LibraryActions: ObservableObject {
 
     /// Export… (⌘E): the edit's latest change written first.
     func export(_ keys: [String], variant: UUID? = nil) {
-        let targets = refs(keys, variant: variant).map { ExportTarget(key: $0.key, variant: $0.id) }
+        let targets = refs(keys, variant: variant).map { LibraryExportRunner.Job(key: $0.key, variant: $0.id) }
         guard !targets.isEmpty else { return }
         Task {
             if model.editing { await editor.saveNow() }
@@ -412,6 +412,6 @@ private struct LibraryActionsHost: ViewModifier {
 }
 
 private struct ExportRequest: Identifiable {
-    let targets: [ExportTarget]
+    let targets: [LibraryExportRunner.Job]
     var id: String { targets.map { "\($0.key)/\($0.variant)" }.joined(separator: ",") }
 }

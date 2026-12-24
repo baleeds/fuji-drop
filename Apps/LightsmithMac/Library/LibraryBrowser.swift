@@ -285,6 +285,7 @@ private struct LibraryPhotoGrid: View {
                         .padding(.horizontal, margin)
                         .padding(.bottom, margin)
                     }
+                    .pausesIndexingWhileScrolling(model.session)
                     // Opens where this scope was last scrolled to (or on the photo just
                     // viewed, after Back), and keeps that up to date as it scrolls. The row
                     // holding it is looked up, as rows regroup with the width.

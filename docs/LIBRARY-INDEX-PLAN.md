@@ -371,6 +371,27 @@ times against iPhone photos would need those photos, which live only in Google P
   full one it has); a Mac row from a full preview means it doesn't measure that photo. Its
   Library gets a Filter button and sheet with the same filters as the Mac.
 
+### As built in step 4 (culling, export)
+
+- **Culling's lists** (picks, saved, saved formats, remembered photos, merges) are in their own
+  GRDB file, `Application Support/Culling.sqlite` (`DatabaseCullingStore`), not the library
+  database: culling outlives a library that is switched or rebuilt. One `entry` table
+  (kind, key, value); a change writes only the entries that differ. The first launch takes in
+  what UserDefaults held and removes those keys. The Moments setting stays in UserDefaults.
+- **Export** runs in the kit (`LibraryExportRunner`), shared by both apps: the queue, the
+  original (with its progress), masks, the render, the RAW beside it, failures with a retry,
+  cancel, and the export record. Each app keeps only where the files go (Photos, a folder,
+  Share, Files). On the Mac, a photo with no original is now written from its preview without
+  needing its drawn masks, as on the phone.
+  Culling's file is WAL with NORMAL syncs (a pick commits on the main actor) and is backed up;
+  a busy file is used in memory for that launch, never deleted.
+- **Export** names a variant other than the main after it ("DSCF2731 B&W") in the runner, so
+  both apps name files alike. Stop lets the current variant finish and be recorded. Retry
+  starts the failed variants again as a new run (the last run's folder is gone).
+- **Indexing pauses while the library scrolls** (grid or feed, each scroller counted on its
+  own), as it does while an editor is open or previews are stored. Pausing only stops the
+  run; resuming scans for work only if the last run left some or the library changed since.
+
 ## Other uses of the database, long term
 
 **Problems at 10,000 photos:**
