@@ -1,7 +1,8 @@
 import Foundation
 
 /// What a Library screen shows: a scope (everything, a month, a day) and a search, applied to the
-/// listing (`LibraryListing.days(matching:)`). Codable, so a screen can save where it was.
+/// listing (`LibraryListing.days(matching:filtered:)`). Codable, so a screen can save where it was.
+/// The filters are the feed's (`LibraryFeed.filter`): the same in every scope.
 public struct LibraryQuery: Hashable, Codable, Sendable {
     public enum Scope: Hashable, Codable, Sendable {
         case all
@@ -50,9 +51,10 @@ extension LibraryListing {
         return months
     }
 
-    /// The days `query` shows, newest first. A search regroups them to the photos whose name
-    /// holds it (with `samples` per day); days left with none drop out.
-    public func days(matching query: LibraryQuery, samples: Int = 0) -> [Day] {
+    /// The days `query` shows, newest first. A search, or the photos the filters let through
+    /// (`filtered`: `LibraryFeed.filtered`; nil lets everything through), regroups
+    /// them to those photos (with `samples` per day); days left with none drop out.
+    public func days(matching query: LibraryQuery, filtered: Set<String>? = nil, samples: Int = 0) -> [Day] {
         let calendar = Calendar.current
         let inScope = days.filter { day in
             switch query.scope {
@@ -64,9 +66,10 @@ extension LibraryListing {
             }
         }
         let search = query.searchText
-        guard !search.isEmpty else { return inScope }
+        guard !search.isEmpty || filtered != nil else { return inScope }
         let found = inScope.flatMap(\.libraryPhotos).compactMap { libraryPhotos[$0] }.filter {
-            $0.name.range(of: search, options: [.caseInsensitive, .diacriticInsensitive]) != nil
+            (filtered?.contains($0.id) ?? true)
+                && (search.isEmpty || $0.name.range(of: search, options: [.caseInsensitive, .diacriticInsensitive]) != nil)
         }
         return Self.days(found, samples: samples) { (date: $0.date, id: $0.id) }
     }
@@ -88,6 +91,11 @@ public final class LibraryFeed: ObservableObject {
     @Published public private(set) var revision = 0
     /// What the last revision changed, for models that keep their own copy of photos.
     public private(set) var lastChange = Change.everything
+    /// The Library's filters, in every scope.
+    @Published public var filter = LibraryFilter() { didSet { if filter != oldValue { refilter() } } }
+    /// The photos `filter` lets through, from the database (nil lets everything through): asked
+    /// again whenever the library or the index changes, and shown with a revision.
+    public private(set) var filtered: Set<String>?
 
     /// What a revision changed.
     public struct Change: Sendable {
@@ -95,8 +103,10 @@ public final class LibraryFeed: ObservableObject {
         public var keys: Set<String>?
         /// Photos came or went, or moved day: the days were grouped again.
         public var regrouped: Bool
+        /// `filtered` changed.
+        public var refiltered = false
 
-        public static let everything = Change(keys: nil, regrouped: true)
+        public static let everything = Change(keys: nil, regrouped: true, refiltered: true)
     }
 
     private var library: LightsmithLibrary?
@@ -106,6 +116,7 @@ public final class LibraryFeed: ObservableObject {
     private var running = false
     private var due = false
     private var dueEverything = false
+    private var filtering: Task<Void, Never>?
 
     public init() {}
 
@@ -117,6 +128,8 @@ public final class LibraryFeed: ObservableObject {
         self.library = library
         pause?.cancel()
         listing = LibraryListing()
+        filtering?.cancel()
+        filtered = nil
         loaded = false
         due = false
         dueEverything = false
@@ -153,9 +166,11 @@ public final class LibraryFeed: ObservableObject {
                 // nothing yet: a new database isn't an empty library).
                 // Unreadable: the check below still runs (a failed read here mustn't leave the
                 // change due, or it's retried at once, forever).
+                let filter = filter
                 let photos = await Self.read(library, nil)
+                let keys = await Self.keys(library, filter)
                 guard generation == self.generation else { break }
-                if let photos, !photos.isEmpty { showAll(photos) }
+                if let photos, !photos.isEmpty { showAll(photos, keys, filter) }
             }
             due = false
             let everything = dueEverything
@@ -163,13 +178,23 @@ public final class LibraryFeed: ObservableObject {
             let changed = await library.updateMirror(everything: everything)
             guard generation == self.generation else { break }
             if !loaded {
+                let filter = filter
                 guard let photos = await Self.read(library, nil) else { break }
+                let keys = await Self.keys(library, filter)
                 guard generation == self.generation else { break }
-                showAll(photos)
+                showAll(photos, keys, filter)
                 continue
             }
             guard !changed.isEmpty, let fetched = await Self.read(library, changed) else { continue }
+            // Any change can change what the filters let through (an edit: Edited).
+            let filter = filter
+            let keys = await Self.keys(library, filter)
             guard generation == self.generation else { break }
+            if filter == self.filter {
+                // Newer than any refilter still reading from before the mirror was written.
+                filtering?.cancel()
+                filtered = keys
+            }
             var photos = listing.libraryPhotos
             var regrouped = false
             for key in changed {
@@ -178,7 +203,7 @@ public final class LibraryFeed: ObservableObject {
                 photos[key] = new
             }
             let next = regrouped ? LibraryListing(libraryPhotos: photos) : LibraryListing(libraryPhotos: photos, days: listing.days)
-            show(next, Change(keys: changed, regrouped: regrouped))
+            show(next, Change(keys: changed, regrouped: regrouped, refiltered: !filter.isEmpty))
         }
         running = false
         // A library opened while the last one's run was ending: its first look is due.
@@ -186,9 +211,43 @@ public final class LibraryFeed: ObservableObject {
         if updating { updating = false }
     }
 
-    private func showAll(_ photos: [String: LibraryListing.LibraryPhoto]) {
+    /// The index changed (photos measured here, or another device's rows came in): filters on
+    /// what it knows ask again.
+    func indexChanged() {
+        if filter.usesIndex { refilter() }
+    }
+
+    /// Asks the database what `filter` lets through, then shows it.
+    private func refilter() {
+        filtering?.cancel()
+        guard let library, loaded else { return }
+        let filter = filter, generation = generation
+        filtering = Task {
+            let keys = await Self.keys(library, filter)
+            guard !Task.isCancelled, generation == self.generation, filter == self.filter else { return }
+            filtered = keys
+            show(listing, Change(keys: [], regrouped: false, refiltered: true))
+        }
+    }
+
+    /// The photos `filter` lets through (nil: it asks nothing), read off the main actor.
+    private static func keys(_ library: LightsmithLibrary, _ filter: LibraryFilter) async -> Set<String>? {
+        guard !filter.isEmpty else { return nil }
+        return await Task.detached { try? library.database.keys(matching: filter) }.value ?? []
+    }
+
+    /// The values the library has for each filter.
+    public func facets() async -> LibraryFacets {
+        guard let library else { return LibraryFacets() }
+        return await Task.detached { (try? library.database.facets()) ?? LibraryFacets() }.value
+    }
+
+    /// `keys`: what `filter` let through; the filters changed meanwhile ask again.
+    private func showAll(_ photos: [String: LibraryListing.LibraryPhoto], _ keys: Set<String>?, _ filter: LibraryFilter) {
         loaded = true
+        filtered = keys
         show(LibraryListing(libraryPhotos: photos), .everything)
+        if filter != self.filter { refilter() }
     }
 
     private func show(_ next: LibraryListing, _ change: Change) {

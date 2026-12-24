@@ -248,7 +248,7 @@ extension CullingModel {
         }
         let image = measured.0
         var score = measured.1
-        score.aesthetics = await ShotScorer.aesthetics(of: image)
+        score.aesthetics = await ShotScorer.aesthetics(of: image)?.score
         if log {
             camera.record(String(format: "Score %@ in %.2f s%@: sharp %.0f, face %@, aesthetics %@",
                                  id, Date().timeIntervalSince(t0), urgent ? " (on screen)" : "", score.sharpness,

@@ -82,6 +82,72 @@ public final class LibraryDatabase: Sendable {
                 t.column("aspect", .double)
             }
         }
+        migrator.registerMigration("v2: index by device") { db in
+            // Camera fields as columns, for filters. The mirror is rebuilt to fill them.
+            try db.execute(sql: "DELETE FROM photo")
+            try db.alter(table: "photo") { t in
+                t.add(column: "cameraModel", .text)
+                t.add(column: "lens", .text)
+                t.add(column: "aperture", .double)
+                t.add(column: "focalLength", .double)
+                t.add(column: "iso", .integer)
+                t.add(column: "filmSimulation", .text)
+            }
+            try db.create(index: "photo_captureDate", on: "photo", columns: ["captureDate"])
+            // The index (`PhotoAnalysis`): each device's row of each photo. No link to `photo`,
+            // since another device's rows may come first.
+            try db.create(table: "analysis") { t in
+                t.column("key", .text).notNull()
+                t.column("device", .text).notNull()
+                t.column("version", .integer).notNull()
+                t.column("change", .text).notNull()
+                t.column("previewPixels", .integer).notNull()
+                t.column("analysedAt", .double).notNull()
+                t.column("aesthetics", .double)
+                t.column("isUtility", .boolean)
+                t.column("sharpness", .double)
+                t.column("faceQuality", .double)
+                t.column("faceCount", .integer).notNull()
+                t.column("eyesOpen", .double)
+                t.column("shadowsClipped", .double).notNull()
+                t.column("highlightsClipped", .double).notNull()
+                t.column("brightness", .double).notNull()
+                t.column("saturation", .double).notNull()
+                t.column("hue", .double)
+                t.column("light", .text)
+                t.column("keywords", .text).notNull()
+                t.column("printRevision", .integer)
+                t.column("print", .blob)
+                t.primaryKey(["key", "device"])
+            }
+            // Each photo's row to read (`PhotoAnalysis.isBetter`): one for the main variant's
+            // current change first, then the newer version, the bigger preview, the newer date.
+            try db.execute(sql: """
+                CREATE VIEW best AS
+                SELECT a.* FROM analysis a
+                WHERE a.rowid = (
+                    SELECT b.rowid FROM analysis b
+                    LEFT JOIN variant v ON v.key = b.key AND v.isMain = 1
+                    WHERE b.key = a.key
+                    ORDER BY (b.change = v.change) DESC, b.version DESC, b.previewPixels DESC, b.analysedAt DESC
+                    LIMIT 1)
+                """)
+            // `PhotoAnalysis.keywords` by label, for filters.
+            try db.create(table: "keyword") { t in
+                t.column("key", .text).notNull()
+                t.column("device", .text).notNull()
+                t.column("label", .text).notNull().indexed()
+                t.column("confidence", .double).notNull()
+                t.primaryKey(["key", "device", "label"])
+            }
+            // This device's photos that couldn't be measured at a change (no preview, unreadable),
+            // so they aren't tried again until they change.
+            try db.create(table: "failure") { t in
+                t.primaryKey("key", .text)
+                t.column("change", .text).notNull()
+                t.column("version", .integer).notNull()
+            }
+        }
         return migrator
     }
 
@@ -97,6 +163,13 @@ public final class LibraryDatabase: Sendable {
         var mainVariant: String
         var originalStatus: String
         var camera: Data?
+        // The camera's fields as columns, for filters.
+        var cameraModel: String?
+        var lens: String?
+        var focalLength: Double?
+        var aperture: Double?
+        var iso: Int?
+        var filmSimulation: String?
     }
 
     /// A live variant as mirrored.
@@ -164,6 +237,8 @@ public final class LibraryDatabase: Sendable {
         try pool.write { db in
             for (key, mirrored) in changes {
                 try PhotoRow.deleteOne(db, key: key)
+                // Changed (a preview came, say): worth measuring again if it failed here.
+                try db.cachedStatement(sql: "DELETE FROM failure WHERE key = ?").execute(arguments: [key])
                 guard let mirrored else { continue }
                 try mirrored.photo.insert(db)
                 for variant in mirrored.variants { try variant.insert(db) }

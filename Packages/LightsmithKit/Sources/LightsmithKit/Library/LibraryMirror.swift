@@ -76,7 +76,9 @@ extension LightsmithLibrary {
         let row = LibraryDatabase.PhotoRow(
             key: photo.id, name: photo.name, captureDate: photo.date?.timeIntervalSince1970,
             mainVariant: photo.mainVariant.uuidString, originalStatus: photo.originalStatus.rawValue,
-            camera: photo.camera.flatMap { try? Self.cameraEncoder.encode($0) })
+            camera: photo.camera.flatMap { try? Self.cameraEncoder.encode($0) },
+            cameraModel: photo.camera?.model, lens: photo.camera?.lens, focalLength: photo.camera?.focalLength,
+            aperture: photo.camera?.aperture, iso: photo.camera?.iso, filmSimulation: photo.camera?.filmSimulation)
         return LibraryDatabase.Mirrored(photo: row, variants: variants)
     }
 

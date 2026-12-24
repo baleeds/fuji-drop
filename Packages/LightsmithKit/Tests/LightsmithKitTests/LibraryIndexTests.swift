@@ -1,0 +1,241 @@
+@testable import LightsmithKit
+import XCTest
+
+/// The index (`PhotoAnalysis`, `LibraryIndexer`) and the filters it answers (`LibraryFilter`).
+final class LibraryIndexTests: XCTestCase {
+    var temp: URL!
+    var clock: TestClock!
+    var store: MemoryStore!
+
+    override func setUpWithError() throws {
+        temp = FileManager.default.temporaryDirectory.appendingPathComponent("LibraryIndexTests-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: temp, withIntermediateDirectories: true)
+        clock = TestClock(Date(timeIntervalSince1970: 1_796_292_000))
+        store = MemoryStore()
+    }
+
+    override func tearDownWithError() throws {
+        try? FileManager.default.removeItem(at: temp)
+    }
+
+    // MARK: Which row wins
+
+    func testARowForTheCurrentEditWinsThenVersionThenSizeThenDate() {
+        let base = analysis("a", change: "now", pixels: 640, at: 10)
+        XCTAssertTrue(base.isBetter(than: analysis("a", change: "before", pixels: 1920, at: 20), currentChange: "now"),
+                      "the current edit beats a bigger, newer row of an older edit")
+        var newer = base
+        newer.version = PhotoAnalysis.currentVersion + 1
+        XCTAssertTrue(newer.isBetter(than: analysis("a", change: "now", pixels: 1920, at: 20), currentChange: "now"))
+        XCTAssertTrue(analysis("a", change: "now", pixels: 1920, at: 5).isBetter(than: base, currentChange: "now"),
+                      "within a version, the bigger preview")
+        XCTAssertFalse(analysis("a", change: "now", pixels: 640, at: 5).isBetter(than: base, currentChange: "now"))
+        XCTAssertTrue(analysis("a", change: "now", pixels: 640, at: 11).isBetter(than: base, currentChange: "now"))
+    }
+
+    func testEachDeviceKeepsItsRowAndReadersTakeTheBest() async throws {
+        let phone = try library("iPhone")
+        let item = try await phone.keep(try keepRequest(1))
+        await phone.updateMirror()
+        let change = try XCTUnwrap(phone.mirroredPhotos()[item.key]?.main?.change)
+        func dog() throws -> Set<String>? {
+            var filter = LibraryFilter()
+            filter.keywords = ["dog"]
+            return try phone.database.keys(matching: filter)
+        }
+
+        try phone.database.write(analysis(item.key, change: change, pixels: 1920, at: 10, device: "Mac", keywords: ["beach": 0.9]))
+        try phone.database.write(analysis(item.key, change: change, pixels: 640, at: 20, device: "iPhone", keywords: ["dog": 0.9]))
+        XCTAssertEqual(try phone.database.analysis(of: item.key)?.device, "Mac", "the bigger preview's row is read")
+        XCTAssertEqual(try phone.database.analysis(of: item.key, by: "iPhone")?.previewPixels, 640, "each device keeps its own")
+        XCTAssertEqual(try dog(), [], "filters read the best row's keywords")
+
+        // The Mac's row is of an older edit: the iPhone's, of the current one, is read.
+        try phone.database.write(analysis(item.key, change: "before", pixels: 1920, at: 30, device: "Mac", keywords: ["beach": 0.9]))
+        XCTAssertEqual(try phone.database.analysis(of: item.key)?.device, "iPhone")
+        XCTAssertEqual(try dog(), [item.key])
+    }
+
+    // MARK: Due and measured
+
+    func testDuePhotosAndTheIndexerMeasuresThem() async throws {
+        let mac = try library("Mac")
+        let device = mac.device.id.uuidString
+        var keys: [String] = []
+        for n in 1...3 {
+            let item = try await mac.keep(try keepRequest(n))
+            try await mac.storePreview(previewBytes("p\(n)"), for: VariantRef(key: item.key, id: item.mainVariant))
+            keys.append(item.key)
+        }
+        await mac.updateMirror()
+        func due() throws -> [String] { try mac.database.dueAnalyses(limit: 10, device: device, pixels: 1920).map(\.key) }
+        XCTAssertEqual(try due().count, 3)
+        XCTAssertEqual(try mac.database.indexProgress().done, 0)
+
+        // Another device's rows: a full preview's will do, a small one's won't.
+        let photos = try mac.mirroredPhotos()
+        try mac.database.write(analysis(keys[1], change: photos[keys[1]]!.main!.change, pixels: 1920, at: 1, device: "iPhone"))
+        try mac.database.write(analysis(keys[2], change: photos[keys[2]]!.main!.change, pixels: 640, at: 1, device: "iPhone"))
+        XCTAssertEqual(Set(try due()), [keys[0], keys[2]])
+        XCTAssertEqual(try mac.database.indexProgress().done, 2)
+
+        let indexer = await LibraryIndexer()
+        await indexer.setAllowed(true)
+        await indexer.open(mac)
+        try await waitFor { await indexer.done == 3 && !indexer.running }
+        XCTAssertEqual(try due(), [], "a row of its own, whatever its size, isn't measured again")
+        let measured = try XCTUnwrap(mac.database.analysis(of: keys[0]))
+        XCTAssertEqual(measured.previewPixels, 48)
+        XCTAssertEqual(measured.device, device)
+        XCTAssertEqual(measured.faceCount, 0)
+        XCTAssertGreaterThan(measured.brightness, 0)
+        XCTAssertEqual(try mac.database.analysis(of: keys[2], by: device)?.previewPixels, 48)
+
+        // An edit makes the row out of date.
+        clock.advance(1)
+        var settings = EditSettings()
+        settings.exposure = 0.5
+        let main = try await mac.item(keys[0])!.mainVariant
+        try await mac.updateVariant(main, of: keys[0], settings: settings)
+        await mac.updateMirror()
+        XCTAssertEqual(try due(), [keys[0]])
+        XCTAssertEqual(try mac.database.indexProgress().done, 2)
+
+        // One that can't be measured waits until it changes.
+        let edited = try mac.mirroredPhotos()[keys[0]]!.main!.change
+        try mac.database.recordFailure(keys[0], change: edited)
+        XCTAssertEqual(try due(), [])
+        clock.advance(1)
+        settings.exposure = 0.7
+        try await mac.updateVariant(main, of: keys[0], settings: settings)
+        await mac.updateMirror()
+        XCTAssertEqual(try due(), [keys[0]])
+    }
+
+    /// Culling's measurements are the first row, and stand in for measuring them again.
+    func testASeedIsTheFirstRowAndItsScoreIsUsed() async throws {
+        let mac = try library("Mac")
+        let device = mac.device.id.uuidString
+        let item = try await mac.keep(try keepRequest(1))
+        try await mac.storePreview(previewBytes("p1"), for: VariantRef(key: item.key, id: item.mainVariant))
+        await mac.updateMirror()
+        let change = try XCTUnwrap(mac.mirroredPhotos()[item.key]?.main?.change)
+        var score = ShotScore(sharpness: 0.7)
+        score.aesthetics = 0.4
+        try mac.database.write(XCTUnwrap(PhotoAnalysis.seed(key: item.key, change: change, device: device, score: score, print: nil)))
+        XCTAssertEqual(try mac.database.dueAnalyses(limit: 10, device: device, pixels: 1920).count, 1, "a seed is still to measure")
+        var filter = LibraryFilter()
+        filter.quality = .good
+        XCTAssertEqual(try mac.database.keys(matching: filter), [item.key], "filters use it meanwhile")
+
+        let indexer = await LibraryIndexer()
+        await indexer.setAllowed(true)
+        await indexer.open(mac)
+        try await waitFor { await indexer.done == 1 && !indexer.running }
+        let row = try XCTUnwrap(mac.database.analysis(of: item.key))
+        XCTAssertEqual(row.version, PhotoAnalysis.currentVersion)
+        XCTAssertEqual(row.sharpness, 0.7, "the seed's score, not measured again")
+    }
+
+    // MARK: Filters
+
+    func testFiltersByCameraKeywordQualityAndEdits() async throws {
+        let phone = try library("iPhone")
+        let a = try await phone.keep(try keepRequest(1))
+        let b = try await phone.keep(try keepRequest(2))
+        let c = try await phone.keep(try keepRequest(3))
+        await phone.updateMirror()
+        let photos = try phone.mirroredPhotos()
+        func change(_ key: String) -> String { photos[key]!.main!.change }
+        try phone.database.write(analysis(a.key, change: change(a.key), pixels: 640, at: 1, keywords: ["shore": 0.8], aesthetics: 0.5))
+        try phone.database.write(analysis(b.key, change: change(b.key), pixels: 640, at: 1, keywords: ["dog": 0.9], aesthetics: -0.2,
+                                          faces: 2))
+        // c has no row yet.
+
+        func keys(_ change: (inout LibraryFilter) -> Void) throws -> Set<String>? {
+            var filter = LibraryFilter()
+            change(&filter)
+            return try phone.database.keys(matching: filter)
+        }
+        XCTAssertNil(try keys { _ in })
+        XCTAssertEqual(try keys { $0.keywords = ["beach"] }, [a.key], "beach finds shore")
+        XCTAssertEqual(try keys { $0.keywords = ["Dog"] }, [b.key])
+        XCTAssertEqual(try keys { $0.quality = .good }, [a.key])
+        XCTAssertEqual(try keys { $0.faces = .with }, [b.key])
+        XCTAssertEqual(try keys { $0.faces = .without }, [a.key], "photos not measured yet don't match index filters")
+        XCTAssertEqual(try keys { $0.edited = .unedited }, [a.key, b.key, c.key])
+        XCTAssertEqual(try keys { $0.cameras = ["X-T1"] }, [], "no camera details recorded")
+        XCTAssertEqual(try keys { $0.to = clock.now.addingTimeInterval(-86400 * 2) }, [])
+        XCTAssertEqual(try keys { $0.from = clock.now.addingTimeInterval(-86400) }, [a.key, b.key, c.key])
+
+        let facets = try phone.database.facets()
+        XCTAssertEqual(Set(facets.keywords.map(\.value)), ["shore", "dog"])
+        XCTAssertEqual(LibraryKeywords.name("water_body"), "Water Body")
+
+        let listing = LibraryListing(libraryPhotos: photos)
+        let filtered = try keys { $0.keywords = ["dog"] }
+        XCTAssertEqual(listing.days(matching: LibraryQuery(), filtered: filtered).flatMap(\.libraryPhotos), [b.key])
+    }
+
+    /// The feed answers its filters, and asks again after any change (an edit: Edited) and as
+    /// the index is written.
+    @MainActor
+    func testTheFeedFiltersAndFollowsChanges() async throws {
+        let phone = try library("iPhone")
+        let a = try await phone.keep(try keepRequest(1))
+        let b = try await phone.keep(try keepRequest(2))
+        let feed = LibraryFeed()
+        feed.open(phone)
+        try await waitFor { feed.loaded && !feed.updating }
+        feed.filter.edited = .edited
+        try await waitFor { feed.filtered == [] }
+
+        clock.advance(1)
+        var settings = EditSettings()
+        settings.exposure = 0.5
+        try await phone.updateVariant(a.mainVariant, of: a.key, settings: settings)
+        feed.changed()
+        try await waitFor { feed.filtered == [a.key] }
+
+        feed.filter = LibraryFilter()
+        feed.filter.faces = .with
+        try await waitFor { feed.filtered == [] }
+        let change = try XCTUnwrap(phone.mirroredPhotos()[b.key]?.main?.change)
+        try phone.database.write(analysis(b.key, change: change, pixels: 640, at: 1, faces: 1))
+        feed.indexChanged()
+        try await waitFor { feed.filtered == [b.key] }
+        XCTAssertEqual(feed.lastChange.refiltered, true)
+    }
+
+    // MARK: Helpers
+
+    private func analysis(_ key: String, change: String, pixels: Int, at seconds: TimeInterval, device: String = "Test",
+                          keywords: [String: Float] = [:], aesthetics: Float? = nil, faces: Int = 0) -> PhotoAnalysis {
+        PhotoAnalysis(key: key, version: PhotoAnalysis.currentVersion, change: change, previewPixels: pixels,
+                      analysedAt: Date(timeIntervalSince1970: seconds), device: device, aesthetics: aesthetics,
+                      isUtility: false, sharpness: 1, faceQuality: nil, faceCount: faces, eyesOpen: nil,
+                      shadowsClipped: 0, highlightsClipped: 0, brightness: 0.5, saturation: 0.2, hue: nil, light: nil,
+                      keywords: keywords, printRevision: nil, print: nil)
+    }
+
+    private func waitFor(_ condition: @escaping @MainActor () async -> Bool) async throws {
+        for _ in 0..<1000 where !(await condition()) { try await Task.sleep(for: .milliseconds(20)) }
+        let met = await condition()
+        XCTAssertTrue(met)
+    }
+
+    func library(_ name: String) throws -> LightsmithLibrary {
+        try LightsmithLibrary(store: store.device(), catalogDirectory: temp.appendingPathComponent("\(name)-catalog"),
+                              device: DeviceID(name: name), now: clock.read)
+    }
+
+    func keepRequest(_ n: Int) throws -> KeepRequest {
+        let bytes = 1000 + n
+        let dir = temp.appendingPathComponent("sources")
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        let url = dir.appendingPathComponent("DSCF\(n).RAF")
+        try Data(repeating: UInt8(truncatingIfNeeded: bytes), count: bytes).write(to: url)
+        return KeepRequest(key: "DSCF\(n).RAF-\(bytes)", name: "DSCF\(n)", captureDate: clock.now.addingTimeInterval(-3600),
+                           original: url, kind: .raf, settings: EditSettings(), variantName: "Auto")
+    }
+}

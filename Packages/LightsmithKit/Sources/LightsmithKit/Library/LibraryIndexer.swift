@@ -1,0 +1,148 @@
+import Foundation
+
+/// Measures the library's photos for the index (docs/LIBRARY-INDEX-PLAN.md), a few at a time in
+/// the background, newest first: photos with no row of their current edit at the current
+/// version from this device, nor a good enough one from another
+/// (`LibraryDatabase.dueAnalyses`). `LibrarySession` owns one; the app only says whether it may
+/// run (`LibrarySessionHost.indexesLibrary`), and an open editor pauses it.
+@MainActor
+public final class LibraryIndexer: ObservableObject {
+    /// Photos the index has up to date, of how many: "Indexing 3,200 of 10,000".
+    @Published public private(set) var done = 0
+    @Published public private(set) var total = 0
+    /// Measuring now.
+    @Published public private(set) var running = false
+    /// Goes up as rows are written (every `revisionBatches` batches, and at the end), so
+    /// filters ask again.
+    @Published public private(set) var revision = 0 { didSet { written?() } }
+    /// Called as `revision` goes up.
+    var written: (() -> Void)?
+
+    private var library: LightsmithLibrary?
+    private var allowed = false
+    private var paused = false
+    private var work: Task<Void, Never>?
+    /// Which run `work` is: a cancelled run still finishing its photo mustn't clear the next one's.
+    private var runID = 0
+    private static let batch = 8
+    private static let revisionBatches = 8
+
+    public init() {}
+
+    /// Indexes `library`, or nothing.
+    func open(_ library: LightsmithLibrary?) {
+        guard library !== self.library else { return }
+        work?.cancel()
+        work = nil
+        running = false
+        self.library = library
+        done = 0
+        total = 0
+        changed()
+    }
+
+    /// Whether this device may index now (the Mac: always; the iPhone: as its host says).
+    func setAllowed(_ allowed: Bool) {
+        guard allowed != self.allowed else { return }
+        self.allowed = allowed
+        changed()
+    }
+
+    /// An editor is open: indexing waits for it to close, so it never slows the editor.
+    func setPaused(_ paused: Bool) {
+        guard paused != self.paused else { return }
+        self.paused = paused
+        changed()
+    }
+
+    /// The library changed (photos came, edits): look for photos to measure.
+    func changed() {
+        guard library != nil, allowed, !paused else {
+            work?.cancel()
+            work = nil
+            if running { running = false }
+            if library != nil, allowed { Task { await refreshProgress() } }
+            return
+        }
+        guard work == nil else { return }
+        runID += 1
+        let id = runID
+        work = Task { [weak self] in
+            await self?.run(id)
+            if self?.runID == id { self?.work = nil }
+        }
+    }
+
+    private func run(_ id: Int) async {
+        running = true
+        defer { if runID == id { running = false } }
+        let device = library?.device.id.uuidString ?? ""
+        var batches = 0
+        while let library, allowed, !paused, !Task.isCancelled {
+            let pixels = library.keepsEveryFullPreview ? LibraryKeeping.previewPixels : PreviewTiers.smallPixels
+            let due = await Task.detached { try? library.database.dueAnalyses(limit: Self.batch, device: device, pixels: pixels) }.value ?? []
+            if due.isEmpty { break }
+            var progressed = false
+            for item in due {
+                guard self.library === library, allowed, !paused, !Task.isCancelled else { break }
+                if await Self.index(item, in: library, device: device) { progressed = true }
+            }
+            // Nothing written (previews not ready, or the database refusing): stop rather than
+            // look at the same photos again at once, forever; the next change tries again.
+            if !progressed { break }
+            batches += 1
+            if batches % Self.revisionBatches == 0 {
+                await refreshProgress()
+                revision += 1
+            }
+        }
+        await refreshProgress()
+        if batches % Self.revisionBatches != 0 { revision += 1 }
+    }
+
+    /// Measures one photo's main variant from its biggest preview here (the Mac fetches the full
+    /// one if it isn't here; the iPhone uses the small one unless the full one is).
+    /// Off the main actor. A photo that can't be measured is recorded (`recordFailure`), so it
+    /// isn't tried again until it changes. One whose preview isn't ready (still to render for
+    /// its edit; on the Mac, a full preview that can't be fetched now) is left for a later run:
+    /// measuring the picture there would file it as done. Returns whether a row or failure was
+    /// written.
+    @discardableResult
+    private nonisolated static func index(_ item: LibraryDatabase.DueAnalysis, in library: LightsmithLibrary, device: String) async -> Bool {
+        let ref = VariantRef(key: item.key, id: item.variant)
+        guard await !library.previewsDue.contains(ref) else { return false }
+        let full = library.fullPreviewURL(for: ref)
+        let url: URL
+        if FileManager.default.fileExists(atPath: full.path) {
+            url = full
+        } else if library.keepsEveryFullPreview {
+            guard let fetched = await library.fullPreview(for: ref) else { return false }
+            url = fetched
+        } else {
+            url = library.previewURL(for: ref)
+        }
+        do {
+            guard let image = await Background.decode({ ImageLoading.thumbnail(at: url, maxPixelSize: LibraryKeeping.previewPixels) }) else {
+                try library.database.recordFailure(item.key, change: item.change)
+                return true
+            }
+            // This device's seed (culling's measurements, kept with the frame), if still at this change.
+            let seed = try library.database.analysis(of: item.key, by: device)
+            let analysis = await PhotoAnalyser.analyse(image, key: item.key, change: item.change, device: device,
+                                                       seed: seed?.version == 0 ? seed : nil)
+            try library.database.write(analysis)
+            return true
+        } catch {
+            LightsmithLibrary.log.error("Index row not written: \(error.localizedDescription, privacy: .public)")
+            return false
+        }
+    }
+
+    private func refreshProgress() async {
+        guard let library else { return }
+        guard let progress = await Task.detached(operation: { try? library.database.indexProgress() }).value,
+              library === self.library else { return }
+        if done != progress.done { done = progress.done }
+        if total != progress.total { total = progress.total }
+    }
+}

@@ -56,10 +56,11 @@ public enum ShotScorer {
         CGRect(x: r.minX, y: 1 - r.maxY, width: r.width, height: r.height)
     }
 
-    /// Vision's overall aesthetics score (-1…1), or nil where it isn't supported.
-    public static func aesthetics(of image: CGImage) async -> Float? {
-        let request = CalculateImageAestheticsScoresRequest()
-        return try? await request.perform(on: image).overallScore
+    /// Vision's overall aesthetics score (-1…1) and whether it's a utility shot (a receipt, a
+    /// screenshot, a document), or nil where it isn't supported.
+    public static func aesthetics(of image: CGImage) async -> (score: Float, isUtility: Bool)? {
+        guard let result = try? await CalculateImageAestheticsScoresRequest().perform(on: image) else { return nil }
+        return (result.overallScore, result.isUtility)
     }
 
     private static func union(_ rects: [CGRect]) -> CGRect? {

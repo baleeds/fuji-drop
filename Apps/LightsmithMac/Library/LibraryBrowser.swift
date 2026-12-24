@@ -409,6 +409,22 @@ private struct LibraryPhotoTile: View, Equatable {
 
 // MARK: - Footer
 
+/// "Indexing 3,200 of 10,000" while the index is catching up.
+private struct IndexFooterItem: View {
+    @ObservedObject var indexer: LibraryIndexer
+
+    var body: some View {
+        if indexer.running, indexer.done < indexer.total {
+            Divider().frame(height: 12)
+            HStack(spacing: 8) {
+                ProgressView(value: Double(indexer.done), total: Double(max(indexer.total, 1))).frame(width: 60)
+                Text("Indexing \(indexer.done.formatted()) of \(indexer.total.formatted())")
+                    .help("Lightsmith is reading what's in each photo for the filters. It waits while you edit.")
+            }
+        }
+    }
+}
+
 /// A job (`Activity`) in the footer, after a divider: progress, its line, what failed (the
 /// tooltip says which), and its buttons as links. It stays until closed.
 struct ActivityFooterItem: View {
@@ -449,6 +465,7 @@ struct LibraryFooter: View {
             Text(storeLine).lineLimit(1)
             if let keeping = saves.progress { ActivityFooterItem(activity: keeping.activity(saves)) }
             if let progress = exports.progress { ExportFooterItem(queue: exports, progress: progress) }
+            IndexFooterItem(indexer: session.indexer)
             PasteFooterItem(paste: paste)
             Spacer()
             Text("● changed since export   ✓ exported").foregroundStyle(.secondary)

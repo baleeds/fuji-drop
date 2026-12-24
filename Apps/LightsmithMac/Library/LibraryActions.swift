@@ -219,6 +219,11 @@ struct LibraryToolbar: ToolbarContent {
                 EditorToolbarButton(kind: .split, editor: actions.editor)
             }
         }
+        if !model.editing {
+            ToolbarItem {
+                LibraryFilterButton(model: model)
+            }
+        }
         ToolbarItem {
             Menu {
                 PresetActions(actions: actions)

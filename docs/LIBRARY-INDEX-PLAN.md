@@ -318,6 +318,35 @@ the owner naming the clusters (names are records). A project of its own, after t
 **Places:** `CameraInfo` has latitude and longitude, but the X-T1 records no GPS. Matching
 times against iPhone photos would need those photos, which live only in Google Photos. Parked.
 
+### As built in step 2 (Mac)
+
+- A Filter button in the Mac library's toolbar opens the filters: date from and to; camera,
+  lens and film simulation (one each, from what the library has); ISO and aperture in a few
+  ranges; keywords (with suggestions from the labels the library has, and a few synonyms:
+  "beach" finds `shore`); quality (Good: aesthetics ≥ 0, Best: ≥ 0.3); sharp only; faces;
+  receipts and screenshots hidden; edited or not.
+- **Sharp only is relative**: `ShotScore.sharpness` has no absolute scale, so it leaves out the
+  softest quarter of the photos measured, compared within each size of preview (full or small).
+- Filters on what the index measured only match photos indexed so far; the panel says how many.
+- The footer shows "Indexing 3,200 of 10,000" while the index catches up. It pauses while an
+  editor is open.
+- **A row per photo per device** (`analysis`, keyed by photo and device id). Each device
+  rewrites only its own row; readers (filters, `analysis(of:)`) take the best by the owner's
+  rule (the `best` view), so a row isn't lost when another device's wins, and the rule is
+  applied against the current edit at read time. Each device's own rows are what its month
+  files will hold (step 3).
+- **Due**: no row of the main variant's current edit at the current version from this device,
+  and none from another device made from at least this device's preview size (the Mac: 1920;
+  the iPhone: 640). A photo that can't be measured (no preview, unreadable) is recorded in a
+  local `failure` table and waits until the mirror rewrites it (a preview arrives, an edit).
+- **Culling's seed** is the photo's first row (version 0) for its unedited main variant: filters
+  use its score meanwhile, and the indexer uses its score and print if the photo is still at
+  that change.
+- **The feed holds the filters** (`LibraryFeed.filter`) and what they let through
+  (`filtered`), asked again after every change it takes in and whenever the index is written:
+  the apps only set the filter. ISO, aperture and quality choices are in the kit
+  (`LibraryFilter.ISO`, `.Aperture`, `.Quality`).
+
 ## Other uses of the database, long term
 
 **Problems at 10,000 photos:**

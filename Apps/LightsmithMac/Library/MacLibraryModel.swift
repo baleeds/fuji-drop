@@ -24,6 +24,9 @@ final class MacLibraryModel: ObservableObject {
     @Published private(set) var scope: Scope = .all { didSet { refreshShown() } }
     /// The toolbar's search: only photos whose name holds it show, in every scope. Empty shows all.
     @Published var search = "" { didSet { if search != oldValue { refreshShown() } } }
+    /// The toolbar's filters (`LibraryFeed.filter`), in every scope: what they let through shows
+    /// with the feed's next revision.
+    @Published var filter = LibraryFilter() { didSet { session.feed.filter = filter } }
     /// The days `scope` covers, newest first, and every photo in them in time order: what the
     /// grid shows, the gallery pages through and its film strip holds. Kept here, not worked
     /// out on each redraw.
@@ -183,7 +186,7 @@ final class MacLibraryModel: ObservableObject {
     }
 
     private func refreshShown() {
-        shownDays = listing.days(matching: LibraryQuery(scope: scope, search: search))
+        shownDays = listing.days(matching: LibraryQuery(scope: scope, search: search), filtered: session.feed.filtered)
         pageOrder = shownDays.flatMap(\.libraryPhotos)
         pageIndex = Dictionary(pageOrder.enumerated().map { ($1, $0) }, uniquingKeysWith: { a, _ in a })
         dayOf = Dictionary(shownDays.flatMap { day in day.libraryPhotos.map { ($0, day.id) } }, uniquingKeysWith: { a, _ in a })
