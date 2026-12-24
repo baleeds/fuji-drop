@@ -199,6 +199,7 @@ final class MacEditorModel: ObservableObject {
             if tool != .light { pickingNeutral = false }
             pickedChanged()
             rangesPageChanged()
+            beforePageChanged()
         }
     }
 
@@ -216,6 +217,7 @@ final class MacEditorModel: ObservableObject {
             if oldValue == .remove { selectedRemoval = nil; endRemoving() }
             if frameTool == .remove { beginRemoving() }
             if (oldValue == .crop) != (frameTool == .crop) { cropFrameChanged() }
+            beforePageChanged()
         }
     }
     /// The edit when the tool started: what Cancel puts back of the tool's part.
@@ -272,6 +274,7 @@ final class MacEditorModel: ObservableObject {
             if colorPage != .editor { showRange = false }
             if colorPage != .editor { pickingColor = nil }
             refreshStudioProbe()
+            beforePageChanged()
         }
     }
     /// The selected mask's colour tools: the page open, nil while they're closed.
@@ -495,7 +498,9 @@ final class MacEditorModel: ObservableObject {
         var colourFrom: VariantRef?
     }
 
-    @Published private(set) var refinery: Refinery?
+    @Published private(set) var refinery: Refinery? {
+        didSet { beforePageChanged() }
+    }
     /// The open photo's edit before the draft went on it: what Cancel or leaving puts back. Set
     /// while the draft is on the photo; autosave waits meanwhile.
     private var refining: EditHistory?
@@ -949,13 +954,89 @@ final class MacEditorModel: ObservableObject {
         proposal = nil
     }
 
-    /// The picture before this edit (`\`), the whole of it. Turns off the split.
+    /// Before (`\`, or hold Space), in place of the edit: what `beforeSettings` shows. Turns off
+    /// the split.
     @Published var showingOriginal = false {
         didSet {
             guard showingOriginal != oldValue else { return }
             if showingOriginal { comparing = false }
             pictureChanged()
         }
+    }
+    /// Before is the whole photo before this edit (⇧ with `\`, Space, Y or the toolbar's
+    /// buttons), not the page's. Kept until Before or Split is asked for again.
+    @Published var beforeWhole = false {
+        didSet { beforePageChanged() }
+    }
+
+    /// What Before and the split's left side show: the edit as the page's Reset would leave it
+    /// (`pageBefore`), or the photo before this edit (no edits but the crop and rotation,
+    /// `EditSettings.before`) when that's asked for (⇧), in the Refinery, or when the page's
+    /// Reset would change nothing. Found once per change (`updateBefore`), while either is on.
+    private(set) var beforeSettings = EditSettings()
+    /// Before is the page's, not the whole photo's.
+    @Published private(set) var beforeIsPage = false
+    /// Before's label over the picture: the page it's for, or "Before" for the whole photo.
+    var beforeLabel: String { beforeIsPage ? "Before · \(resetName)" : "Before" }
+
+    /// `beforeSettings` found again while Before or the split is on; whether it changed.
+    @discardableResult private func updateBefore() -> Bool {
+        guard showingOriginal || comparing else { return false }
+        // Claude's proposal covers the tabs, and the Refinery has its own pages: the whole photo.
+        var page = beforeWhole || refinery != nil || proposal != nil ? nil : pageBefore
+        // The split's sides line up: its Before keeps the edit's crop and rotation (Crop's page
+        // then has nothing else to show, and it's the whole photo's, which keeps them too).
+        if comparing, var p = page {
+            p.copy(.geometry, from: settings)
+            page = p == settings ? nil : p
+        }
+        if beforeIsPage != (page != nil) { beforeIsPage = page != nil }
+        let s = page ?? settings.before
+        guard s != beforeSettings else { return false }
+        beforeSettings = s
+        return true
+    }
+
+    /// Something Before depends on besides the edit changed (the tab, Color page, mask, person,
+    /// Crop or Remove, the Refinery, ⇧): Before and the split's left side follow if it changed,
+    /// or (`force`) whatever it is.
+    private func beforePageChanged(force: Bool = false) {
+        guard updateBefore() || force else { return }
+        if showingOriginal {
+            pictureChanged()
+        } else {
+            dropStaleBeforeDetail()
+            scheduleBefore()
+            scheduleBeforeDetail(settle: .zero)
+        }
+    }
+
+    /// `\` and Y (`whole`: with ⇧): Before or the split on, for the page or the whole photo;
+    /// the same again turns it off, the other kind switches to it.
+    func toggle(_ shown: ReferenceWritableKeyPath<MacEditorModel, Bool>, whole: Bool) {
+        guard phase == .ready else { return }
+        let switching = self[keyPath: shown] && beforeWhole != whole
+        beforeWhole = whole
+        if !switching { self[keyPath: shown].toggle() }
+    }
+
+    /// While Space is held: Before (`whole`: with ⇧), or with Claude's proposal open the edit
+    /// without it; what was shown comes back on `releaseBefore`.
+    private var held: (shown: ReferenceWritableKeyPath<MacEditorModel, Bool>, was: Bool, wasWhole: Bool)?
+    func holdBefore(whole: Bool) {
+        // Space down again with one still held: its key-up was lost (⌘Tab away), so that one ends.
+        releaseBefore()
+        guard phase == .ready else { return }
+        let shown = proposal != nil ? \MacEditorModel.showingCurrent : \MacEditorModel.showingOriginal
+        held = (shown, self[keyPath: shown], beforeWhole)
+        if proposal == nil { beforeWhole = whole }
+        self[keyPath: shown] = true
+    }
+    func releaseBefore() {
+        guard let (shown, was, wasWhole) = held else { return }
+        held = nil
+        self[keyPath: shown] = was
+        beforeWhole = wasWhole
     }
     /// RAFs whose LibRaw DNG is being made (`prepareBacking`).
     private var backingsPreparing: Set<URL> = []
@@ -1039,6 +1120,7 @@ final class MacEditorModel: ObservableObject {
             if frameTool == .crop { cropFrameChanged() }
             if comparing {
                 showingOriginal = false
+                updateBefore()
                 scheduleBefore()
                 scheduleBeforeDetail()
             } else {
@@ -1056,6 +1138,13 @@ final class MacEditorModel: ObservableObject {
             // A preview made with other masks (or none) isn't this edit's picture any more.
             lastExact = nil
             if masks.masks != nil { measureSplitIfMissing() }
+            // The split's Before renders with the masks: made again with these. Portrait's person,
+            // Before's page, comes with the faces.
+            if comparing {
+                beforeFor = nil
+                dropBeforeDetail()
+            }
+            beforePageChanged(force: comparing)
         }
     }
     /// The Masks tool's selected item (a layer's id; docs/MASKS-PLAN.md M3); nil: the first.
@@ -1067,6 +1156,7 @@ final class MacEditorModel: ObservableObject {
                 // The ranges are the mask's: another mask's aren't selected or shown.
                 (selectedRange, showRange, pickingColor) = (nil, false, nil)
                 refreshStudioProbe()
+                beforePageChanged()
             }
         }
     }
@@ -1104,7 +1194,10 @@ final class MacEditorModel: ObservableObject {
     /// Portrait's selected person: a face's index in the masks' faces (largest first); nil: All.
     /// Kept while switching tools; All again on another photo.
     @Published var portraitPerson: Int? {
-        didSet { if portraitPerson != oldValue, overlay != nil { overlayChanged() } }
+        didSet {
+            if portraitPerson != oldValue, overlay != nil { overlayChanged() }
+            beforePageChanged()
+        }
     }
     // `PortraitPeopleEditing`: the strip's faces, the selection, the zoom and Reset.
     var portraitMasks: EditMasks? { masks.masks }
@@ -2751,9 +2844,9 @@ final class MacEditorModel: ObservableObject {
     // MARK: Rendering
 
     private func pictureChanged() {
+        updateBefore()
         dropDetail()
-        // Before's sharp area stays through any change but the crop's.
-        if let shown = beforeDetailFor, shown.settings != settings.before { dropBeforeDetail() }
+        dropStaleBeforeDetail()
         requestRender()
         // Mid-drag, the sharp area comes once the control is held still (`holdSettle`).
         scheduleDetail(settle: dragging ? Self.holdSettle : .zero)
@@ -2781,7 +2874,7 @@ final class MacEditorModel: ObservableObject {
 
     /// What the picture shows now: the edit, or Before; uncropped while cropping.
     private var shownSettings: EditSettings {
-        var s = showingOriginal ? settings.before : settings
+        var s = showingOriginal ? beforeSettings : settings
         if showsRange {
             // In the Refinery, the draft's ranges in the photo's half, on the picture as they get it.
             if refinery != nil { s = beforeStudio; s.colorStudio = studio.forPhoto }
@@ -3021,24 +3114,29 @@ final class MacEditorModel: ObservableObject {
     private var beforeFor: BeforeKey?
     private var beforeTask: Task<Void, Never>?
 
-    /// Renders Before for the split once it's out of date (a new photo, crop or preview size),
-    /// after the edit's render (the same queue), so the edit's picture never waits for it. Not
-    /// while a control drags: the drag's end asks again.
+    /// Renders Before for the split once it's out of date (a new photo, page, crop, preview size
+    /// or masks, or an edit outside the page), after the edit's render (the same queue), so the
+    /// edit's picture never waits for it. Not while a control drags: the drag's end asks again.
     private func scheduleBefore() {
         guard comparing, phase == .ready, let engine else { return }
-        let key = BeforeKey(settings: settings.before, longEdge: previewLongEdge)
+        let key = BeforeKey(settings: beforeSettings, longEdge: previewLongEdge)
         guard key != beforeFor else { return }
         // Another crop or size: the old Before wouldn't line up with the edit, so the split
-        // waits for the new one (after a drag, on its release).
-        picture.before = nil
+        // waits for the new one (after a drag, on its release). Any other change (the page's
+        // Before starting mid-drag) leaves the old one up until then.
+        if beforeFor.map({ $0.longEdge != key.longEdge || $0.settings.differs(in: .geometry, from: key.settings) }) ?? true {
+            picture.before = nil
+        }
         guard !dragging else { return }
         beforeFor = key
         beforeTask?.cancel()
         let generation = self.generation
+        // The page's Before keeps the rest of the edit, masks and Portrait too.
+        let masks = self.masks.masks
         beforeTask = Task { [weak self] in
             let image = await Background.editor {
                 engine.previewLongEdge = key.longEdge
-                return engine.render(PhotoEngine.RenderRequest(settings: key.settings, scopes: false))?.image
+                return engine.render(PhotoEngine.RenderRequest(settings: key.settings, masks: masks, scopes: false))?.image
             }
             guard let self, !Task.isCancelled, generation == self.generation, self.beforeFor == key, let image else { return }
             self.picture.before = image
@@ -3066,7 +3164,7 @@ final class MacEditorModel: ObservableObject {
             if !(comparing && isZoomedIn) { dropBeforeDetail() }
             return
         }
-        let key = BeforeKey(settings: settings.before, longEdge: Double(max(canvasPixels.width, canvasPixels.height)),
+        let key = BeforeKey(settings: beforeSettings, longEdge: Double(max(canvasPixels.width, canvasPixels.height)),
                             region: visible)
         // Shown, or on its way: a change to the edit doesn't start it again.
         guard key != beforeDetailFor, key != beforeDetailAsked else { return }
@@ -3075,6 +3173,7 @@ final class MacEditorModel: ObservableObject {
         let generation = latestBeforeDetail.get() + 1
         latestBeforeDetail.set(generation)
         let latest = latestBeforeDetail
+        let masks = self.masks.masks
         beforeDetailTask = Task { [weak self] in
             if settle > .zero { try? await Task.sleep(for: settle) }
             guard let self, !Task.isCancelled, generation == latest.get() else { return }
@@ -3082,13 +3181,18 @@ final class MacEditorModel: ObservableObject {
             guard !self.dragging else { self.beforeDetailAsked = nil; return }
             let rendered = await Background.editorRAW {
                 engine.renderDetail(settings: key.settings, region: key.region ?? PhotoEngine.wholePicture,
-                                    longEdge: key.longEdge, analysis: engine.analysis(for: key.settings), masks: nil,
+                                    longEdge: key.longEdge, analysis: engine.analysis(for: key.settings), masks: masks,
                                     scopes: false, isCurrent: { latest.get() == generation })
             }
             guard !Task.isCancelled, generation == latest.get(), self.engine === engine, let rendered else { return }
             self.picture.beforeDetail = (rendered.image, rendered.rect)
             self.beforeDetailFor = key
         }
+    }
+
+    /// Before's sharp area stays through any change that leaves Before as it is (the page's own).
+    private func dropStaleBeforeDetail() {
+        if let shown = beforeDetailFor, shown.settings != beforeSettings { dropBeforeDetail() }
     }
 
     /// Before's sharp area is stale: gone at once, along with any render of it under way.

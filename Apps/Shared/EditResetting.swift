@@ -56,6 +56,13 @@ extension EditResetting {
     /// Whether the Reset button would change anything.
     var canReset: Bool { isAdjusted(resetScope) }
 
+    /// Before for what's shown: the edit as the Reset button would leave it, so it shows just what
+    /// this tool, Color page, mask or person does. Nil when that Reset would change nothing.
+    var pageBefore: EditSettings? {
+        let s = settings.resetting(resetScope, fresh: fresh)
+        return s == settings ? nil : s
+    }
+
     /// What the Reset button names: the tool, the Color page, the selected mask, or the person.
     var resetName: String {
         switch resetScope {

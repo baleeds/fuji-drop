@@ -170,12 +170,12 @@ struct EditorCanvas: View {
                 .shadow(color: .black.opacity(0.4), radius: 3)
             VStack {
                 HStack(spacing: 0) {
-                    pill("Before").padding(.horizontal, 6).frame(maxWidth: .infinity, alignment: .trailing)
+                    pill(model.beforeLabel).lineLimit(1).padding(.horizontal, 6).frame(maxWidth: .infinity, alignment: .trailing)
                     pill("After").padding(.horizontal, 6).frame(maxWidth: .infinity, alignment: .leading)
                 }
                 Spacer()
             }
-            .frame(width: 220)
+            .frame(width: 440)
             .padding(.top, 10)
             .allowsHitTesting(false)
         }
@@ -300,7 +300,7 @@ struct EditorCanvas: View {
     @ViewBuilder private var overlays: some View {
         VStack {
             HStack(spacing: 8) {
-                if model.showingOriginal { pill("Before") }
+                if model.showingOriginal { pill(model.beforeLabel) }
                 // Whose picture it is while Claude's proposal is open (`ClaudeProposalMark` borders it).
                 if model.proposal != nil {
                     if model.showsProposal {

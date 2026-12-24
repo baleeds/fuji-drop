@@ -27,18 +27,24 @@ public struct Scopes: Sendable {
             return Histogram(red: zero, green: zero, blue: zero, luma: zero)
         }
 
-        /// The height to scale a plot to: per channel, the `spikeWidth`-th tallest level short
-        /// of the ends (which hold everything clipped), the most of those. A broad hill's top is
-        /// about its tallest level; a spike narrower than that (a crushed black, a flat wall)
-        /// runs off the top instead of flattening everything else.
-        public var peak: UInt32 {
-            [red, green, blue, luma].map { bins in
-                bins[1..<(Self.bins - 1)].sorted(by: >)[Self.spikeWidth - 1]
-            }.max() ?? 0
+        /// A channel as `points + 1` evenly spaced points, each the mean of the seven levels round
+        /// it, the ends (every clipped pixel) left out: the graph's smooth hills.
+        public static func smoothed(_ bins: [UInt32], points: Int) -> [Double] {
+            let n = bins.count
+            return (0...points).map { i in
+                let centre = Int((Double(i) / Double(points) * Double(n - 1)).rounded())
+                let lo = max(1, centre - 3), hi = min(n - 2, centre + 3)
+                return Double(bins[lo...hi].reduce(0) { $0 + UInt64($1) }) / Double(hi - lo + 1)
+            }
         }
 
-        /// Spikes up to this many levels wide don't set the plot's scale (`peak`).
-        public static let spikeWidth = 8
+        /// The height to scale `smoothed` curves to: per curve, its fifth-tallest point, the most
+        /// of those. A hill's top spans several points; a spike up to about 7 levels wide (crushed
+        /// blacks just off the end, a flat wall) touches four at most, and runs off the top
+        /// instead of flattening the rest.
+        public static func peak(_ curves: [[Double]]) -> Double {
+            curves.map { $0.sorted(by: >).dropFirst(4).first ?? 0 }.max() ?? 0
+        }
     }
 
     public static let vectorSize = 256

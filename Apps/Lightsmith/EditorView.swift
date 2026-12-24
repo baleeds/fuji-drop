@@ -87,7 +87,7 @@ struct EditorView: View {
                             .padding(.bottom, 4)
                     } else {
                         if scopes {
-                            ScopesPanel(model: model, traces: model.scopes, showing: scopeView).frame(height: Self.scopesHeight).padding(.horizontal, 8)
+                            ScopesPanel(model: model, traces: model.scopes, showing: scopeView).frame(height: scopesHeight).padding(.horizontal, 8)
                                 .padding(.top, Self.scopesTopPadding)
                         }
                         // Whatever the picture doesn't need goes to the sliders.
@@ -137,7 +137,8 @@ struct EditorView: View {
         }
     }
 
-    private static let scopesHeight: CGFloat = 156
+    /// The scopes' height: the vectorscope and waveform's, or the histogram's, kept short (a glance).
+    private var scopesHeight: CGFloat { scopeView == .histogram ? 72 : 156 }
     private static let scopesTopPadding: CGFloat = 6
     private static let toolBarHeight: CGFloat = 44
     private static let minToolHeight: CGFloat = 260
@@ -147,7 +148,7 @@ struct EditorView: View {
     /// The picture's height at full width, capped so the tools keep at least `minToolHeight`.
     /// A landscape photo leaves the rest of the screen to the sliders instead of letterboxing.
     private func canvasHeight(in size: CGSize, scopes: Bool) -> CGFloat {
-        let fixed = (scopes ? Self.scopesHeight + Self.scopesTopPadding : 0) + Self.toolBarHeight
+        let fixed = (scopes ? scopesHeight + Self.scopesTopPadding : 0) + Self.toolBarHeight
         let available = max(120, size.height - fixed - Self.minToolHeight)
         guard let image = model.preview, image.size.width > 0 else { return available }
         let fitted = (size.width - 2 * Self.canvasPadding) * image.size.height / image.size.width + 2 * Self.canvasPadding
@@ -585,6 +586,8 @@ private struct ToolPanel: View {
             .padding(.top, 8)
         }
         .scrollIndicators(.hidden)
+        // A wheel's open window reaches past the panel; everything else has faded meanwhile.
+        .scrollClipDisabled(model.activeSlider != nil)
     }
 }
 
@@ -606,9 +609,7 @@ private struct AutoButton: View {
                             Text(model.autoStage ?? "Auto…").lineLimit(1).contentTransition(.opacity)
                         }
                     } else if model.canUndoAuto {
-                        Label("Undo Auto", systemImage: "arrow.uturn.backward")
-                    } else if model.autoReport == nil {
-                        Label("Auto", systemImage: "wand.and.stars")
+                        Image(systemName: "arrow.uturn.backward").accessibilityLabel("Undo Auto")
                     } else {
                         Image(systemName: "wand.and.stars").accessibilityLabel("Auto")
                     }
@@ -674,9 +675,10 @@ private struct PresetsButton: View {
             PhotoActionButton(action: .newPreset, state: state) { actions.perform(.newPreset, [photo.key], shown: photo) }
             EditPresetMenu(presets: presets)
         } label: {
-            Label("Presets", systemImage: "square.stack").pictureCapsule()
+            Image(systemName: "square.stack").pictureCapsule()
         }
         .buttonStyle(.plain)
+        .accessibilityLabel("Presets")
         .accessibilityHint("Applies a preset to this photo, or makes one from it")
     }
 }
@@ -1012,7 +1014,8 @@ private struct RangeControls: View {
         let path = model.editStudio
         let ranges = model.settings[keyPath: path].ranges
         let range = range(path)
-        SectionHeader("Ranges", first: true)
+        // No header: the tab over it (a mask's Ranges, the photo's Editor) names it. The gap under
+        // the tabs is the wheels' (`WheelControls`).
         ChipRow(scrolls: true) {
             Button {
                 Haptics.selection()
@@ -1053,6 +1056,7 @@ private struct RangeControls: View {
             .chipStyle(selected: false)
             .disabled(ranges.count >= ColorStudio.maxRanges)
         }
+        .padding(.top, 8)
         if let range {
             let v = range.wrappedValue
             // Which colours it takes, as a mask's Selection strip: the eye shows the range alone.
@@ -1361,8 +1365,11 @@ private struct ColorWheel: View {
     private static let zoom: CGFloat = 2.5
     /// The open wheel's radius and the round window it shows in: the wheel larger than the window,
     /// for precision (a point of travel is under 1 % strength), so it shows the part round the tint.
-    private static let openRadius: CGFloat = 110
-    private static let window: CGFloat = 160
+    /// Twice the first size (220 / 320): a point of travel is under half a percent.
+    private static let openRadius: CGFloat = 220
+    private static let window: CGFloat = 320
+    /// The open window's least gap to the screen's sides.
+    private static let windowMargin: CGFloat = 8
     /// How near the centre, in points, the tint holds at none.
     private static let detent: CGFloat = 5
     /// The detent in the open wheel's radii.
@@ -1403,6 +1410,8 @@ private struct ColorWheel: View {
                         .clipShape(Circle())
                         .overlay(Circle().strokeBorder(Color.white.opacity(0.3), lineWidth: 1))
                         .shadow(color: .black.opacity(0.5), radius: 10)
+                        // Kept on screen: a wheel at the row's end opens inward.
+                        .offset(x: Self.inward(geo.frame(in: .global)))
                         .allowsHitTesting(false)
                         .transition(.scale(scale: 0.55).combined(with: .opacity))
                     }
@@ -1429,6 +1438,14 @@ private struct ColorWheel: View {
         .zIndex(start != nil ? 1 : 0)
         .fadesWhileSliding(except: id)
         .onDisappear { endDrag() }
+    }
+
+    /// How far to move the open window, centred on a wheel at `frame`, to keep it on screen.
+    private static func inward(_ frame: CGRect) -> CGFloat {
+        let screen = (UIApplication.shared.connectedScenes.first as? UIWindowScene)?.screen.bounds.width ?? 393
+        let half = window / 2, low = windowMargin + half, high = screen - windowMargin - half
+        guard low <= high else { return screen / 2 - frame.midX }
+        return frame.midX.clamped(to: low...high) - frame.midX
     }
 
     private func endDrag() {
@@ -2225,7 +2242,8 @@ private struct StripHeader<Summary: View, Eye: View>: View {
                 summary
             }
             Spacer(minLength: 4)
-            eye
+            // Its 32-point target overhangs the line instead of setting its height.
+            eye.padding(.vertical, -6)
             Text(open ? "Done" : "Edit").foregroundStyle(Color.accentColor)
         }
         .font(.subheadline)
@@ -2359,11 +2377,11 @@ private struct SelectionStrip: View {
     let regions: [MaskRegion]
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 6) {
+        VStack(alignment: .leading, spacing: 4) {
             header
             if model.selectionOpen { parts }
         }
-        .padding(.horizontal, 10).padding(.vertical, 8)
+        .padding(.horizontal, 10).padding(.vertical, 7)
         .background { Self.box(cornerRadius: 10, shown: true) }
     }
 
@@ -2434,6 +2452,8 @@ private struct SelectionStrip: View {
                     }
                     .buttonStyle(.borderless)
                     .accessibilityLabel("\(selection.title) Actions")
+                    // Overhangs the line a little, as the header's eye does.
+                    .padding(.vertical, -4)
                 }
             }
             .font(.subheadline)
@@ -2446,7 +2466,7 @@ private struct SelectionStrip: View {
             .fadesWhileSliding()
             if picked { controls(selection) }
         }
-        .padding(.horizontal, 6).padding(.vertical, 4)
+        .padding(.horizontal, 6).padding(.vertical, 3)
         .background { Self.box(cornerRadius: 8, shown: highlighted) }
     }
 
