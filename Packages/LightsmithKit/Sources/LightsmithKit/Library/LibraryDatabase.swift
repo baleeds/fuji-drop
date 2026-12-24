@@ -11,13 +11,21 @@ import GRDB
 public final class LibraryDatabase: Sendable {
     let pool: DatabasePool
     public let url: URL
+    /// This device (`DeviceID.id`, as a string): whose index rows it sends (`IndexMonthFile`).
+    let device: String
+    /// Made now (there was none, or it was unusable): what came from other devices (their
+    /// index files) must be read again.
+    let isNew: Bool
 
     /// Opens (or makes) the database at `url`. One that can't be opened or brought up to date
     /// is deleted and made again: it holds nothing that isn't elsewhere.
-    public init(url: URL) throws {
+    public init(url: URL, device: String) throws {
         self.url = url
+        self.device = device
+        let existed = FileManager.default.fileExists(atPath: url.path)
         do {
             pool = try Self.open(url)
+            isNew = !existed
         } catch let error as DatabaseError where [.SQLITE_BUSY, .SQLITE_LOCKED].contains(error.resultCode.primaryResultCode) {
             // In use (a library on the same catalog still closing): not broken, so not deleted
             // from under the connection that holds it.
@@ -26,6 +34,7 @@ public final class LibraryDatabase: Sendable {
             LightsmithLibrary.log.error("Library database unusable, made again: \(error.localizedDescription, privacy: .public)")
             Self.remove(url)
             pool = try Self.open(url)
+            isNew = true
         }
     }
 
@@ -148,6 +157,26 @@ public final class LibraryDatabase: Sendable {
                 t.column("version", .integer).notNull()
             }
         }
+        migrator.registerMigration("v3: index files") { db in
+            // Rows the step 2 build wrote with `analysedAt` as text: seconds since 1970, as now.
+            try db.execute(sql: """
+                UPDATE analysis SET analysedAt = (julianday(analysedAt) - 2440587.5) * 86400.0
+                WHERE typeof(analysedAt) = 'text'
+                """)
+            // What this device last sent of each month's index file (`indexMonthsToSend`).
+            try db.create(table: "indexSent") { t in
+                t.primaryKey("month", .text)
+                t.column("digest", .text).notNull()
+            }
+            // Which of another device's files each of its rows came from, so a file read again
+            // drops the photos it no longer holds (deleted, or moved to another month).
+            try db.create(table: "indexFile") { t in
+                t.column("device", .text).notNull()
+                t.column("key", .text).notNull()
+                t.column("month", .text).notNull()
+                t.primaryKey(["device", "key"])
+            }
+        }
         return migrator
     }
 
@@ -232,14 +261,20 @@ public final class LibraryDatabase: Sendable {
     }
 
     /// Writes `changes` in one transaction: a photo's rows replaced, or removed for nil.
-    func write(_ changes: [String: Mirrored?]) throws {
+    /// `gone`: photos no longer in the catalog, whose index rows go too (one only without a
+    /// live variant for now keeps them).
+    func write(_ changes: [String: Mirrored?], gone: Set<String> = []) throws {
         guard !changes.isEmpty else { return }
         try pool.write { db in
             for (key, mirrored) in changes {
                 try PhotoRow.deleteOne(db, key: key)
                 // Changed (a preview came, say): worth measuring again if it failed here.
                 try db.cachedStatement(sql: "DELETE FROM failure WHERE key = ?").execute(arguments: [key])
-                guard let mirrored else { continue }
+                guard let mirrored else {
+                    // Gone: so is what the index knew of it.
+                    if gone.contains(key) { try Self.deleteRows(of: key, device: nil, db) }
+                    continue
+                }
                 try mirrored.photo.insert(db)
                 for variant in mirrored.variants { try variant.insert(db) }
             }

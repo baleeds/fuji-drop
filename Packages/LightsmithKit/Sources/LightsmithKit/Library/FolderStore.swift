@@ -61,6 +61,10 @@ public actor FolderStore: LibraryStore {
     public func forgetReads() throws {
         index = [:]
         keyByLocation = [:]
+        try forgetSharedReads()
+    }
+
+    public func forgetSharedReads() throws {
         sharedDates = [:]
         try saveState()
     }
@@ -367,6 +371,18 @@ public actor FolderStore: LibraryStore {
                 continue
             }
             let url = folder.url(sharedPath(record.fileName))
+            if record.hasOneWriter {
+                // Its own file is the record; a copy is an older write of the same device's.
+                tally.recordsRead += 1
+                // Not readable now (still arriving, say): read again at the next sync rather than
+                // counted as read.
+                guard let data = try? fs.read(url) else { continue }
+                tally.shared[record] = data
+                // Every file of the group, copies too: a copy left out would read the record
+                // again at every sync.
+                for file in group { dates[file.name] = file.modified }
+                continue
+            }
             var candidates: [(preset: Preset, data: Data)] = []
             var canonical: Data?
             for file in group {

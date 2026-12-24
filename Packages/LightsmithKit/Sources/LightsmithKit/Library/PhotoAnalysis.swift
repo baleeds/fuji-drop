@@ -52,8 +52,10 @@ public struct PhotoAnalysis: Codable, Equatable, Sendable, FetchableRecord, Pers
     public var print: Data?
 
     public static let databaseTableName = "analysis"
-    public static let databaseDateEncodingStrategy = DatabaseDateEncodingStrategy.timeIntervalSince1970
-    public static let databaseDateDecodingStrategy = DatabaseDateDecodingStrategy.timeIntervalSince1970
+    /// `analysedAt` as seconds since 1970 (the column is a number: the `best` view and month
+    /// digests compare and add it).
+    public static func databaseDateEncodingStrategy(for column: String) -> DatabaseDateEncodingStrategy { .timeIntervalSince1970 }
+    public static func databaseDateDecodingStrategy(for column: String) -> DatabaseDateDecodingStrategy { .timeIntervalSince1970 }
 
     /// Whether this row should be read before `other` for the same photo, whose main variant is
     /// now at `currentChange` (owner, Dec 24): a row for the current edit first, then the newer

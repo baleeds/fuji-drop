@@ -5,8 +5,27 @@ import GRDB
 /// fields from the mirror, and the index's keywords and scores. Empty asks for nothing.
 /// Codable, so a set of filters can be saved (a smart album, later).
 public struct LibraryFilter: Hashable, Codable, Sendable {
-    public enum Faces: String, Codable, Sendable { case any, with, without }
-    public enum Edited: String, Codable, Sendable { case any, edited, unedited }
+    public enum Faces: String, Codable, Sendable, CaseIterable {
+        case any, with, without
+        public var title: String {
+            switch self {
+            case .any: "Any"
+            case .with: "With faces"
+            case .without: "No faces"
+            }
+        }
+    }
+
+    public enum Edited: String, Codable, Sendable, CaseIterable {
+        case any, edited, unedited
+        public var title: String {
+            switch self {
+            case .any: "Any"
+            case .edited: "Edited"
+            case .unedited: "Not edited"
+            }
+        }
+    }
 
     /// The ISO choices.
     public enum ISO: String, Codable, Sendable, CaseIterable {
@@ -94,6 +113,12 @@ public struct LibraryFilter: Hashable, Codable, Sendable {
 
     public var isEmpty: Bool { self == LibraryFilter() }
 
+    /// Adds a keyword as typed (or a suggested label), once.
+    public mutating func addKeyword(_ typed: String) {
+        guard let word = LibraryKeywords.terms(for: typed).first, !keywords.contains(word) else { return }
+        keywords.append(word)
+    }
+
     /// Whether it asks anything of the index (so photos not measured yet can't match).
     public var usesIndex: Bool {
         !keywords.isEmpty || quality != .any || sharpOnly || faces != .any || hideUtility
@@ -137,6 +162,13 @@ public enum LibraryKeywords {
 
 /// What the filters can offer: the values the library has, with how many photos have each.
 public struct LibraryFacets: Sendable {
+    /// Up to `limit` of the library's labels that hold what's typed, commonest first, leaving
+    /// out those already asked for.
+    public func keywordSuggestions(for typed: String, excluding chosen: [String], limit: Int = 4) -> [String] {
+        guard let word = LibraryKeywords.terms(for: typed).first else { return [] }
+        return keywords.lazy.map(\.value).filter { $0.contains(word) && !chosen.contains($0) }.prefix(limit).map { $0 }
+    }
+
     public var cameras: [(value: String, count: Int)] = []
     public var lenses: [(value: String, count: Int)] = []
     public var filmSimulations: [(value: String, count: Int)] = []

@@ -203,6 +203,8 @@ public actor MemoryStore {
 
     func readShared(_ record: SharedRecord) -> Data? { shared[record]?.data }
 
+    func allShared() -> [SharedRecord: Data] { shared.mapValues(\.data) }
+
     func writeShared(_ data: Data, as record: SharedRecord) throws {
         try check()
         change += 1
@@ -216,6 +218,7 @@ public actor MemoryStore {
 public actor MemoryStoreDevice: LibraryStore {
     public nonisolated let store: MemoryStore
     private var cursor = 0
+    private var rereadShared = false
 
     init(store: MemoryStore) {
         self.store = store
@@ -227,9 +230,15 @@ public actor MemoryStoreDevice: LibraryStore {
 
     public func forgetReads() { cursor = 0 }
 
+    public func forgetSharedReads() { rereadShared = true }
+
     public func changes() async throws -> StoreChanges {
-        let (changes, next) = await store.changes(since: cursor)
+        var (changes, next) = await store.changes(since: cursor)
         cursor = next
+        if rereadShared {
+            rereadShared = false
+            changes.shared = await store.allShared()
+        }
         return changes
     }
 

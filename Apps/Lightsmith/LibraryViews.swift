@@ -63,11 +63,24 @@ struct LibraryDaysFeed: View {
     let connect: () -> Void
     let showCard: () -> Void
     @ObservedObject private var appLibrary = AppLibrary.shared
+    @State private var showFilters = false
 
     var body: some View {
         ScrollView {
             LibraryStoreBanner()
             content
+        }
+        .toolbar {
+            ToolbarItem(placement: .topBarTrailing) {
+                Button("Filter", systemImage: library.filter.isEmpty ? "line.3.horizontal.decrease.circle"
+                                                                     : "line.3.horizontal.decrease.circle.fill") {
+                    showFilters = true
+                }
+            }
+        }
+        .sheet(isPresented: $showFilters) {
+            LibraryFilterSheet(library: library)
+                .presentationDetents([.medium, .large])
         }
         // Its own view: it follows every camera and import change, the feed doesn't need to.
         .safeAreaInset(edge: .top, spacing: 0) {
@@ -95,6 +108,15 @@ struct LibraryDaysFeed: View {
         } else if library.days.isEmpty, !library.search.isEmpty {
             ContentUnavailableView.search(text: library.search)
                 .padding(.top, 80)
+        } else if library.days.isEmpty, !library.filter.isEmpty {
+            ContentUnavailableView {
+                Label("No Matches", systemImage: "line.3.horizontal.decrease.circle")
+            } description: {
+                Text("No photos match the filters.")
+            } actions: {
+                Button("Clear Filters") { library.filter = LibraryFilter() }
+            }
+            .padding(.top, 80)
         } else if library.days.isEmpty {
             LibraryWelcome(connect: connect)
         } else {

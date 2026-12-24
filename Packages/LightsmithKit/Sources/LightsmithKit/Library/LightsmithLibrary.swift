@@ -91,6 +91,8 @@ public struct ReconcileReport: Sendable {
     public var changedRefinedStocks: [UUID] = []
     /// Refined stock versions that arrived (their photos' previews are due again).
     public var arrivedStockVersions: [String] = []
+    /// Index rows another device's files changed here (`IndexMonthFile`).
+    public var indexRowsRead = 0
     public var duration: TimeInterval = 0
 }
 
@@ -161,6 +163,9 @@ public actor LightsmithLibrary {
     /// The catalog was read at open. False until the first reconcile has had the store forget
     /// what it read (`LibraryStore.forgetReads`), so nothing the catalog lost stays missing.
     private var catalogRead: Bool
+    /// False until the first reconcile has had the store forget which library-wide records it
+    /// read (`LibraryStore.forgetSharedReads`), when the database was made anew.
+    private var indexFilesRead: Bool
     private var outbox: [String: OutboxEntry] = [:]
     private var nextSequence = 1
     private var flushing = false
@@ -191,9 +196,13 @@ public actor LightsmithLibrary {
         let fm = FileManager.default
         try fm.createDirectory(at: catalogDirectory.appendingPathComponent("Outbox"), withIntermediateDirectories: true)
         staging = LibraryStaging(directory: catalogDirectory.appendingPathComponent("Staging"))
-        database = try LibraryDatabase(url: catalogDirectory.appendingPathComponent("Library.sqlite"))
+        let database = try LibraryDatabase(url: catalogDirectory.appendingPathComponent("Library.sqlite"), device: device.id.uuidString)
+        self.database = database
         let catalog = Self.loadCatalog(catalogDirectory.appendingPathComponent("catalog.plist"))
         catalogRead = catalog.read
+        // A new database has none of the other devices' index files: the store reports the
+        // library-wide records again.
+        indexFilesRead = !database.isNew
         entries = EntryTable(catalog.entries, due: catalog.mirrorDue)
         sharedPreviewsDue = catalog.sharedPreviewsDue
         presetRecords = catalog.presets
@@ -1956,10 +1965,57 @@ public actor LightsmithLibrary {
         enqueue(Self.sharedKey, .writeShared(stock.record, data))
     }
 
+    /// Sends this device's index files of the months whose rows differ from what was last sent
+    /// (`LibraryDatabase.indexMonthsToSend`), each built from the database as it goes. One
+    /// that fails is still due at the next reconcile. Not in the outbox: the database already
+    /// says what's due.
+    private func sendIndexMonths() async {
+        let database = database, device = device.id
+        guard let due = try? await Task.detached(operation: { try database.indexMonthsToSend() }).value else { return }
+        for (month, digest) in due {
+            do {
+                let data = try await Task.detached { try database.indexMonthFile(month) }.value
+                try await store.writeShared(data, as: .indexMonth(device: device, month: month))
+                try database.indexMonthSent(month, digest: digest)
+            } catch {
+                lastWriteError = error
+                Self.log.error("Index file of \(month, privacy: .public) not sent: \(error.localizedDescription, privacy: .public)")
+            }
+        }
+    }
+
+    /// Takes the index files the store reported into the database (not the catalog), off the
+    /// library: they're big.
+    private func adoptIndexFiles(_ shared: [SharedRecord: Data]) async {
+        let files = shared.compactMap { record, data -> (SharedRecord, UUID, String, Data)? in
+            guard case .indexMonth(let device, let month) = record else { return nil }
+            return (record, device, month, data)
+        }
+        guard !files.isEmpty else { return }
+        let database = database
+        tally.indexRowsRead += await Task.detached {
+            var changed = 0
+            for (record, device, month, data) in files {
+                do {
+                    if let rows = try database.adoptIndexMonth(data, device: device, month: month) {
+                        changed += rows
+                    } else {
+                        Self.log.error("Unreadable \(record, privacy: .public)")
+                    }
+                } catch {
+                    Self.log.error("\(record, privacy: .public) not taken in: \(error.localizedDescription, privacy: .public)")
+                }
+            }
+            return changed
+        }.value
+    }
+
     /// Takes a library-wide record as the store has it into the catalog, settled with the
     /// catalog's copy by `Stamp`. True when the catalog's copy changed.
     private func adoptShared(_ data: Data, record: SharedRecord) -> Bool {
         switch record {
+        case .indexMonth:
+            return false
         case .preset(let id):
             guard let theirs = try? decoder.decode(Preset.self, from: data), theirs.id == id else {
                 Self.log.error("Unreadable \(record, privacy: .public)")
@@ -2052,6 +2108,11 @@ public actor LightsmithLibrary {
         if !catalogRead {
             try await store.forgetReads()
             catalogRead = true
+            indexFilesRead = true
+        }
+        if !indexFilesRead {
+            try await store.forgetSharedReads()
+            indexFilesRead = true
         }
         let changes = try await store.changes(arriving: { [weak self] photos in
             await self?.ingestArrived(photos)
@@ -2070,10 +2131,16 @@ public actor LightsmithLibrary {
             case .preset(let id): tally.changedPresets.append(id)
             case .refinedStock(let id): tally.changedRefinedStocks.append(id)
             case .stockVersion(let id): tally.arrivedStockVersions.append(id)
+            case .indexMonth: break
             }
         }
         stockVersionsArrived(Set(tally.arrivedStockVersions))
         for stored in changes.changed { ingest(stored) }
+        await adoptIndexFiles(changes.shared)
+        // Only after this device's own files are taken in (a new database reads them again):
+        // a month sent from a database still missing its rows would replace the store's file
+        // with the few rows written since.
+        await sendIndexMonths()
         for key in changes.removed {
             guard entries[key] != nil else { continue }
             // Kept again here, or edited, since: the outbox will put it back.

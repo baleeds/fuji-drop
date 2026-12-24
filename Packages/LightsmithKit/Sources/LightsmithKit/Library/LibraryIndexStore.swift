@@ -17,14 +17,28 @@ extension LibraryDatabase {
     /// Writes `analysis` as its device's row of the photo, in place of the one before.
     public func write(_ analysis: PhotoAnalysis) throws {
         try pool.write { db in
-            try analysis.save(db)
-            try db.cachedStatement(sql: "DELETE FROM keyword WHERE key = ? AND device = ?")
-                .execute(arguments: [analysis.key, analysis.device])
-            let insert = try db.cachedStatement(sql: "INSERT INTO keyword (key, device, label, confidence) VALUES (?, ?, ?, ?)")
-            for (label, confidence) in analysis.keywords {
-                try insert.execute(arguments: [analysis.key, analysis.device, label, Double(confidence)])
-            }
+            try Self.save(analysis, db)
             try db.cachedStatement(sql: "DELETE FROM failure WHERE key = ?").execute(arguments: [analysis.key])
+        }
+    }
+
+    /// The photo's rows (and keywords) from `device`, or from every device for nil.
+    static func deleteRows(of key: String, device: String?, _ db: Database) throws {
+        let which = device == nil ? "key = ?" : "key = ? AND device = ?"
+        let arguments: StatementArguments = device.map { [key, $0] } ?? [key]
+        for table in ["analysis", "keyword", "indexFile"] {
+            try db.cachedStatement(sql: "DELETE FROM \(table) WHERE \(which)").execute(arguments: arguments)
+        }
+    }
+
+    /// The row and its keywords.
+    static func save(_ analysis: PhotoAnalysis, _ db: Database) throws {
+        try analysis.save(db)
+        try db.cachedStatement(sql: "DELETE FROM keyword WHERE key = ? AND device = ?")
+            .execute(arguments: [analysis.key, analysis.device])
+        let insert = try db.cachedStatement(sql: "INSERT INTO keyword (key, device, label, confidence) VALUES (?, ?, ?, ?)")
+        for (label, confidence) in analysis.keywords {
+            try insert.execute(arguments: [analysis.key, analysis.device, label, Double(confidence)])
         }
     }
 

@@ -207,6 +207,95 @@ final class LibraryIndexTests: XCTestCase {
         XCTAssertEqual(feed.lastChange.refiltered, true)
     }
 
+    // MARK: Sync
+
+    /// A device's rows go out as its month files, and the other device takes them in.
+    func testRowsTravelAsMonthFiles() async throws {
+        let mac = try library("Mac"), phone = try library("iPhone")
+        let item = try await mac.keep(try keepRequest(1))
+        await mac.updateMirror()
+        let change = try XCTUnwrap(mac.mirroredPhotos()[item.key]?.main?.change)
+        let macID = mac.device.id.uuidString
+        try mac.database.write(analysis(item.key, change: change, pixels: 1920, at: 10, device: macID, keywords: ["dog": 0.9]))
+        XCTAssertEqual(try mac.database.indexMonthsToSend().count, 1)
+
+        try await mac.reconcile()
+        XCTAssertEqual(try mac.database.indexMonthsToSend().count, 0, "sent")
+        // A change that leaves the rows as they were sends nothing.
+        clock.advance(1)
+        try await mac.storePreview(previewBytes("again"), for: VariantRef(key: item.key, id: item.mainVariant))
+        await mac.updateMirror()
+        XCTAssertEqual(try mac.database.indexMonthsToSend().count, 0)
+        let report = try await phone.reconcile()
+        XCTAssertEqual(report.indexRowsRead, 1)
+        await phone.updateMirror()
+        let row = try XCTUnwrap(phone.database.analysis(of: item.key))
+        XCTAssertEqual(row.device, macID)
+        XCTAssertEqual(row.keywords, ["dog": 0.9])
+        var filter = LibraryFilter()
+        filter.keywords = ["dog"]
+        XCTAssertEqual(try phone.database.keys(matching: filter), [item.key])
+        XCTAssertEqual(try phone.database.dueAnalyses(limit: 10, device: phone.device.id.uuidString, pixels: 640).count, 0,
+                       "the Mac's full-preview row will do for the iPhone")
+
+        // Deleted on the Mac: the photo and what the index knew of it go on both.
+        try await mac.deletePhoto(item.key)
+        await mac.updateMirror()
+        XCTAssertNil(try mac.database.analysis(of: item.key))
+        try await mac.reconcile()
+        try await phone.reconcile()
+        await phone.updateMirror()
+        XCTAssertNil(try phone.database.analysis(of: item.key))
+    }
+
+    /// A file read again drops the photos it no longer holds; a newer file elsewhere keeps them.
+    func testAFileReadAgainDropsWhatItNoLongerHolds() throws {
+        let phone = try library("iPhone")
+        let mac = UUID()
+        func file(_ month: String, _ keys: [String]) throws -> Data {
+            try IndexMonthFile.encoder().encode(IndexMonthFile(rows: keys.map {
+                analysis($0, change: "c", pixels: 1920, at: 1, device: mac.uuidString)
+            }))
+        }
+        XCTAssertEqual(try phone.database.adoptIndexMonth(file("2026-03", ["a", "b"]), device: mac, month: "2026-03"), 2)
+        // b moved to April, read first; then March without it.
+        try phone.database.adoptIndexMonth(file("2026-04", ["b"]), device: mac, month: "2026-04")
+        XCTAssertEqual(try phone.database.adoptIndexMonth(file("2026-03", ["a"]), device: mac, month: "2026-03"), 0)
+        XCTAssertNotNil(try phone.database.analysis(of: "b", by: mac.uuidString), "still in April's file")
+        try phone.database.adoptIndexMonth(file("2026-03", []), device: mac, month: "2026-03")
+        XCTAssertNil(try phone.database.analysis(of: "a", by: mac.uuidString))
+        XCTAssertNil(try phone.database.adoptIndexMonth(Data("{}".utf8), device: mac, month: "2026-03"), "unreadable")
+    }
+
+    /// A database lost: the store reports everything again, the other device's rows come back
+    /// and so do this device's own (from its files).
+    func testALostDatabaseGetsTheRowsBack() async throws {
+        let mac = try library("Mac"), phone = try library("iPhone")
+        let item = try await mac.keep(try keepRequest(1))
+        try await mac.reconcile()
+        try await phone.reconcile()
+        await mac.updateMirror()
+        await phone.updateMirror()
+        let change = try XCTUnwrap(mac.mirroredPhotos()[item.key]?.main?.change)
+        let macID = mac.device.id.uuidString, phoneID = phone.device.id.uuidString
+        try mac.database.write(analysis(item.key, change: change, pixels: 1920, at: 10, device: macID))
+        try phone.database.write(analysis(item.key, change: change, pixels: 640, at: 10, device: phoneID))
+        try await mac.reconcile()
+        try await phone.reconcile()
+        XCTAssertNotNil(try phone.database.analysis(of: item.key, by: macID))
+        try await phone.save()
+
+        let url = phone.database.url
+        for suffix in ["", "-wal", "-shm"] { try? FileManager.default.removeItem(atPath: url.path + suffix) }
+        let reopened = try LightsmithLibrary(store: store.device(), catalogDirectory: url.deletingLastPathComponent(),
+                                             device: phone.device, now: clock.read)
+        XCTAssertTrue(reopened.database.isNew)
+        try await reopened.reconcile()
+        await reopened.updateMirror()
+        XCTAssertNotNil(try reopened.database.analysis(of: item.key, by: macID))
+        XCTAssertNotNil(try reopened.database.analysis(of: item.key, by: phoneID), "its own, from its file")
+    }
+
     // MARK: Helpers
 
     private func analysis(_ key: String, change: String, pixels: Int, at seconds: TimeInterval, device: String = "Test",

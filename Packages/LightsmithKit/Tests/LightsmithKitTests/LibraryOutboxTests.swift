@@ -751,4 +751,5 @@ actor GatedStore: LibraryStore {
 
     func saveState() async throws { try await base.saveState() }
     func forgetReads() async throws { try await base.forgetReads() }
+    func forgetSharedReads() async throws { try await base.forgetSharedReads() }
 }

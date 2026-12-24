@@ -24,7 +24,7 @@ public final class LibraryIndexer: ObservableObject {
     private var work: Task<Void, Never>?
     /// Which run `work` is: a cancelled run still finishing its photo mustn't clear the next one's.
     private var runID = 0
-    private static let batch = 8
+    private nonisolated static let batch = 8
     private static let revisionBatches = 8
 
     public init() {}

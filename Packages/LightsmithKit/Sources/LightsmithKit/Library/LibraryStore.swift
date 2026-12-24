@@ -177,6 +177,10 @@ public protocol LibraryStore: Sendable {
     /// read (missing, or from another version) while the store's state survived. Uploads
     /// waiting stay.
     func forgetReads() async throws
+    /// Forgets only which library-wide records (`SharedRecord`) it has read, so the next
+    /// `changes()` reports every one of them again. The library asks when its database was
+    /// made anew: other devices' index files are only there.
+    func forgetSharedReads() async throws
 }
 
 /// The rules every device applies the same way when two copies of a record meet.

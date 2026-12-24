@@ -53,9 +53,7 @@ private struct LibraryFilterPanel: View {
                 Toggle("Sharp only", isOn: $model.filter.sharpOnly)
                     .help("Leaves out the softest quarter of the library")
                 Picker("Faces", selection: $model.filter.faces) {
-                    Text("Any").tag(LibraryFilter.Faces.any)
-                    Text("With faces").tag(LibraryFilter.Faces.with)
-                    Text("No faces").tag(LibraryFilter.Faces.without)
+                    ForEach(LibraryFilter.Faces.allCases, id: \.self) { Text($0.title) }
                 }
                 Toggle("Hide receipts and screenshots", isOn: $model.filter.hideUtility)
             } header: {
@@ -68,9 +66,7 @@ private struct LibraryFilterPanel: View {
             }
             Section("Edits") {
                 Picker("Edited", selection: $model.filter.edited) {
-                    Text("Any").tag(LibraryFilter.Edited.any)
-                    Text("Edited").tag(LibraryFilter.Edited.edited)
-                    Text("Not edited").tag(LibraryFilter.Edited.unedited)
+                    ForEach(LibraryFilter.Edited.allCases, id: \.self) { Text($0.title) }
                 }
             }
             HStack {
@@ -119,16 +115,12 @@ private struct LibraryFilterPanel: View {
 
     /// Labels the library has that hold what's typed, commonest first.
     private var suggestions: [String] {
-        let typed = keyword.trimmingCharacters(in: .whitespaces).lowercased()
-        guard !typed.isEmpty else { return [] }
-        return facets.keywords.map(\.value).filter { $0.contains(typed) && !model.filter.keywords.contains($0) }.prefix(4).map { $0 }
+        facets.keywordSuggestions(for: keyword, excluding: model.filter.keywords)
     }
 
     private func addKeyword(_ word: String) {
-        let word = word.trimmingCharacters(in: .whitespaces).lowercased()
         keyword = ""
-        guard !word.isEmpty, !model.filter.keywords.contains(word) else { return }
-        model.filter.keywords.append(word)
+        model.filter.addKeyword(word)
     }
 
     // MARK: Pieces

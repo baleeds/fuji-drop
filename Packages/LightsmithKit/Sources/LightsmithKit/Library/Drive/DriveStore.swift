@@ -220,6 +220,10 @@ public actor DriveStore: LibraryStore {
     public func forgetReads() throws {
         for key in Array(mirror.keys) { dropMirror(key) }
         state.pageToken = nil
+        try forgetSharedReads()
+    }
+
+    public func forgetSharedReads() throws {
         state.sharedFiles = nil
         state.presetsListed = nil
         try saveState()
@@ -896,8 +900,9 @@ public actor DriveStore: LibraryStore {
     private func fetchSharedRecords(_ pass: inout Pass) async throws {
         // Independent and small: downloaded together (a first sync may have many).
         let client = client
+        // A few at a time: a first sync may find hundreds (every device's index files).
         let downloaded = try await withThrowingTaskGroup(of: (String, Data?).self) { group in
-            for fileId in pass.sharedFetch.keys {
+            func download(_ fileId: String) {
                 group.addTask {
                     do {
                         return (fileId, try await client.download(fileId))
@@ -906,7 +911,14 @@ public actor DriveStore: LibraryStore {
                     }
                 }
             }
-            return try await group.reduce(into: [String: Data]()) { $0[$1.0] = $1.1 }
+            var waiting = Array(pass.sharedFetch.keys)
+            for _ in 0..<min(6, waiting.count) { download(waiting.removeLast()) }
+            var result: [String: Data] = [:]
+            while let (fileId, data) = try await group.next() {
+                result[fileId] = data
+                if let next = waiting.popLast() { download(next) }
+            }
+            return result
         }
         for (fileId, wanted) in pass.sharedFetch.sorted(by: { $0.key < $1.key }) {
             guard var data = downloaded[fileId] else { continue }
@@ -930,7 +942,7 @@ public actor DriveStore: LibraryStore {
                     data = settled
                 }
             }
-            pass.sharedRead[name] = keep
+            pass.sharedRead[name] = Self.kept(keep, wanted.record)
             pass.out.shared[wanted.record] = data
         }
     }
@@ -943,9 +955,15 @@ public actor DriveStore: LibraryStore {
         return SharedFile(id: file.id, revision: nil, data: nil)
     }
 
+    private static func kept(_ file: SharedFile, _ record: SharedRecord) -> SharedFile {
+        record.keepsBytes ? file : SharedFile(id: file.id, revision: file.revision, data: nil)
+    }
+
+    /// Keeps the record's file in the state, with its bytes only if the record keeps them
+    /// (`SharedRecord.keepsBytes`: not index files).
     private func setSharedFile(_ record: SharedRecord, _ ref: SharedFile?) {
         if state.sharedFiles == nil { state.sharedFiles = [:] }
-        state.sharedFiles![record.fileName] = ref
+        state.sharedFiles![record.fileName] = ref.map { Self.kept($0, record) }
     }
 
     public func readShared(_ record: SharedRecord) async throws -> Data? {
@@ -980,7 +998,8 @@ public actor DriveStore: LibraryStore {
                 continue
             }
             var value = data
-            if meta.headRevisionId != ref.revision {
+            // One writer (`hasOneWriter`): no other device's change to settle with.
+            if meta.headRevisionId != ref.revision, !record.hasOneWriter {
                 let theirs = try await client.download(meta.id)
                 value = LibraryMerge.settle(ours: data, theirs: theirs, shared: record)
                 if value == theirs {

@@ -434,6 +434,11 @@ public final class LibrarySession: ObservableObject {
             }
             if !report.changedPresets.isEmpty { presetsRevision += 1 }
             if !report.changedRefinedStocks.isEmpty { refinedStocksRevision += 1 }
+            if report.indexRowsRead > 0 {
+                // Another device's index rows: filters ask again, and fewer photos may be due here.
+                feed.indexChanged()
+                indexer.changed()
+            }
             fetchMissingPreviews(library)
             renderDuePreviews(library)
             lastSync = Date()

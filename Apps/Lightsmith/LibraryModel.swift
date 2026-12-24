@@ -54,6 +54,9 @@ final class LibraryModel: ObservableObject {
     @Published private(set) var reloading = false
     /// The days screen's search: only photos whose name holds it show. Empty shows all.
     @Published var search = "" { didSet { if search != oldValue { regroup() } } }
+    /// The days screen's filters (`LibraryFeed.filter`): what they let through shows with the
+    /// feed's next revision.
+    @Published var filter = LibraryFilter() { didSet { AppLibrary.shared.feed.filter = filter } }
     /// The library as the feed last gave it (`LibrarySession.feed`), before the search.
     private var listing = LibraryListing()
     /// Something the owner asked for failed (a delete, a variant change): shown, then cleared.
@@ -144,6 +147,8 @@ final class LibraryModel: ObservableObject {
             // Culling shows these as kept, wherever they were kept.
             let keys = Set(found.keys)
             if model.keptElsewhere != keys { model.keptElsewhere = keys }
+        }
+        if change.regrouped || change.refiltered {
             show(found)
         } else {
             libraryPhotos = found
@@ -167,10 +172,11 @@ final class LibraryModel: ObservableObject {
         regroup()
     }
 
-    /// The days the search shows.
+    /// The days the search and filters show.
     private func regroup() {
         var index: [String: String] = [:]
-        let grouped = listing.days(matching: LibraryQuery(search: search), samples: DayCollageLayout.samples).map { day in
+        let grouped = listing.days(matching: LibraryQuery(search: search), filtered: AppLibrary.shared.feed.filtered,
+                                   samples: DayCollageLayout.samples).map { day in
             for id in day.libraryPhotos { index[id] = day.id }
             return Day(id: day.id, title: day.title, libraryPhotos: day.libraryPhotos, sampleIDs: day.sampleIDs, subtitle: day.subtitle)
         }

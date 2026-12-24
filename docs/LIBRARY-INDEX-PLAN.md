@@ -347,6 +347,30 @@ times against iPhone photos would need those photos, which live only in Google P
   the apps only set the filter. ISO, aperture and quality choices are in the kit
   (`LibraryFilter.ISO`, `.Aperture`, `.Quality`).
 
+### As built in step 3 (sync, iPhone)
+
+- **Month files** are library-wide records (`SharedRecord.indexMonth`), next to presets:
+  `index-<device id>-<yyyy-mm>.json` (UTC month; `undated` for photos without a date) rather
+  than `index/<device>/<yyyy-mm>.json`, so every store syncs them as it already syncs presets.
+  One writer each (`SharedRecord.hasOneWriter`: nothing to settle) and no copy of the bytes
+  kept in a store's state (`keepsBytes`). Format 1: `IndexMonthFile` (JSON, prints base64).
+  Later per-device files (step 6's prints, faces) can take the same policies. Drive lists them
+  with the presets, so a re-listing of `Presets/` grows with them.
+- **Sending**: after each sync's outbox, the months whose own rows differ from what was last
+  sent (`indexSent`: row count and dates per month, worked out from the rows) are built from
+  the database and written; a month whose rows all went is written empty. Nothing marks months
+  as rows change, and a month whose rows didn't change isn't sent again.
+- **Reading**: another device's file replaces that device's rows of the photos it holds; the
+  photos its last copy held and this one doesn't lose theirs (`indexFile` remembers which
+  file each row came from). A deleted photo loses every row with it.
+- **A lost database** (or the first build with one) makes the store report its library-wide
+  records once more (`LibraryStore.forgetSharedReads`, not the photos' records), so other
+  devices' rows come back; this device's own come back from its files where it has nothing
+  newer.
+- **The iPhone** indexes while charging and not in Low Power Mode, from its small previews (or a
+  full one it has); a Mac row from a full preview means it doesn't measure that photo. Its
+  Library gets a Filter button and sheet with the same filters as the Mac.
+
 ## Other uses of the database, long term
 
 **Problems at 10,000 photos:**

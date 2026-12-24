@@ -48,7 +48,7 @@ extension LightsmithLibrary {
             if mirrored != stored[key] { changes.updateValue(mirrored, forKey: key) }
         }
         do {
-            try database.write(changes)
+            try database.write(changes, gone: Set(changes.keys.filter { entries[$0] == nil }))
         } catch {
             Self.log.error("Library database not written: \(error.localizedDescription, privacy: .public)")
             for key in changes.keys { entries.touch(key) }
