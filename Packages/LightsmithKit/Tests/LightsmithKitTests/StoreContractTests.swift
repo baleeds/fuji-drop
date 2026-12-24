@@ -167,6 +167,44 @@ final class StoreContractTests: XCTestCase {
         }
     }
 
+    /// The shared preview's small copy: its own tag in the feed, read back apart from the
+    /// shared preview, and gone with the photo.
+    func testSmallPreviewsTravelBesideTheSharedOnes() async throws {
+        for rig in try rigs() {
+            let phone = try rig.device("iPhone"), mac = try rig.device("MacBook")
+            let (item, _) = try await keep(1, on: phone)
+            try await phone.putPreview(Data("full".utf8), of: item)
+            try await settleUploads(phone)
+            let before = try await mac.changes()
+            XCTAssertNil(before.changed.first { $0.item.key == item.key }?.smallPreviewTag, "\(rig.name): none yet")
+            let none = try await mac.readSmallPreview(of: item)
+            XCTAssertNil(none, rig.name)
+
+            try await phone.putSmallPreview(Data("small".utf8), of: item)
+            try await phone.putPreview(Data("full 2".utf8), of: item)
+            let changes = try await mac.changes()
+            let first = changes.changed.first { $0.item.key == item.key }?.smallPreviewTag
+            XCTAssertNotNil(first, rig.name)
+            let small = try await mac.readSmallPreview(of: item)
+            XCTAssertEqual(small, Data("small".utf8), rig.name)
+            let full = try await mac.readPreview(of: item)
+            XCTAssertEqual(full, Data("full 2".utf8), "\(rig.name): not mistaken for the shared one")
+
+            try await phone.putSmallPreview(Data("small 2".utf8), of: item)
+            let again = try await mac.changes()
+            let second = again.changed.first { $0.item.key == item.key }?.smallPreviewTag
+            XCTAssertNotNil(second, rig.name)
+            XCTAssertNotEqual(first, second, "\(rig.name): a new tag")
+            let newer = try await mac.readSmallPreview(of: item)
+            XCTAssertEqual(newer, Data("small 2".utf8), rig.name)
+
+            try await phone.remove(item)
+            _ = try await mac.changes()
+            let gone = try await mac.readSmallPreview(of: item)
+            XCTAssertNil(gone, "\(rig.name): gone with the photo")
+        }
+    }
+
     /// Measurement files (docs/MASKS-PLAN.md M2): written once by name, read on another device
     /// by name, never mistaken for a preview, and gone with the photo.
     func testMeasurementFilesAreWrittenOnceAndReadByName() async throws {

@@ -292,7 +292,7 @@ final class LibrarySelectMode: ObservableObject {
 struct LibraryPicture {
     let key: String
     let variant: UUID
-    /// The local preview (~1920 px); may not be rendered yet.
+    /// The small preview, for tiles (`LibraryListing.VariantEntry.previewURL`); may not be rendered yet.
     let url: URL
     let version: String
     /// The variant as of its last change, whatever its preview file (`LibraryImageLoader.showJustEdited`).
@@ -347,16 +347,29 @@ enum LibraryImageLoader {
 
     /// The preview at `pixels` on its long side, through `ImagePipeline` (`priority`: `.nearby`
     /// for a pager's neighbours). Nil while it isn't rendered yet, so it's tried again later.
-    static func load(_ picture: LibraryPicture, pixels: Int,
-                     priority: ImagePipeline.Priority = .visible) async -> UIImage? {
+    /// For a tile: the small preview at most (`loadFull` for a viewer).
+    static func load(_ picture: LibraryPicture, pixels: Int, priority: ImagePipeline.Priority = .visible) async -> UIImage? {
         let image: CGImage?
         if let fresh = justEditedImage(for: picture) {
             image = await ImagePipeline.shared.image(for: .init(key: "justEdited:\(picture.change)@\(pixels)", priority: priority) {
                 ImageLoading.thumbnail(of: fresh, maxPixelSize: pixels)
             })
         } else {
-            image = await ImagePipeline.shared.file(picture.url, key: "library:\(picture.version)", pixels: pixels, priority: priority)
+            image = await ImagePipeline.shared.file(picture.url, key: LightsmithLibrary.pictureKey(picture.version, full: false),
+                                                    pixels: min(pixels, PreviewTiers.smallPixels), priority: priority)
         }
         return image.map { UIImage(cgImage: $0) }
+    }
+
+    /// The gallery's picture: the small preview at once, then the full one
+    /// (`LightsmithLibrary.picture`, fetched from the store the first time).
+    static func loadFull(_ picture: LibraryPicture, pixels: Int, priority: ImagePipeline.Priority,
+                         deliver: @escaping @MainActor (UIImage) -> Void) async {
+        guard justEditedImage(for: picture) == nil, let library = AppLibrary.shared.library else {
+            if let image = await load(picture, pixels: pixels, priority: priority) { deliver(image) }
+            return
+        }
+        await library.picture(of: VariantRef(key: picture.key, id: picture.variant), version: picture.version,
+                              pixels: pixels, priority: priority) { deliver(UIImage(cgImage: $0)) }
     }
 }

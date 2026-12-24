@@ -47,7 +47,11 @@ extension PhotoSource {
     @MainActor
     func loadPage(pixels: Int, priority: ImagePipeline.Priority, deliver: @escaping @MainActor (UIImage) -> Void) async {
         if priority == .visible, let quick = quickImage { deliver(quick) }
-        await load(pixels: pixels, priority: priority, deliver: deliver)
+        if case .libraryPhoto(let picture) = self {
+            await LibraryImageLoader.loadFull(picture, pixels: pixels, priority: priority, deliver: deliver)
+        } else {
+            await load(pixels: pixels, priority: priority, deliver: deliver)
+        }
     }
 }
 

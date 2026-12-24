@@ -27,7 +27,8 @@ public struct LibraryListing: Sendable {
         public let id: UUID
         public let key: String
         public let name: String
-        /// The local preview (~1920 px); may not be there yet.
+        /// The variant's small preview (`LightsmithLibrary.previewURL(for:)`), for tiles; may not
+        /// be there yet. Anything bigger: `LightsmithLibrary.picture(of:…)`.
         public let previewURL: URL
         /// Changes whenever the preview does (the variant changed, or the file was written:
         /// fetched, or rewritten by an editor or for another device's change): keys decoded
@@ -46,17 +47,24 @@ public struct LibraryListing: Sendable {
 
         private static let aspects = AspectCache()
 
-        public init(key: String, variant: Variant, previewURL: URL, isMain: Bool) {
+        /// `standIn`: shown while `previewURL` isn't there, if it is (the full preview, until the
+        /// small one is made from it: `LightsmithLibrary.makeSmallPreviews`).
+        public init(key: String, variant: Variant, previewURL: URL, standIn: URL? = nil, isMain: Bool) {
             id = variant.id
             self.key = key
             name = variant.name
-            self.previewURL = previewURL
+            func modified(_ url: URL) -> Date? {
+                (try? FileManager.default.attributesOfItem(atPath: url.path))?[.modificationDate] as? Date
+            }
+            var url = previewURL
+            var written = modified(previewURL)
+            if written == nil, let standIn, let date = modified(standIn) { (url, written) = (standIn, date) }
+            self.previewURL = url
             change = Self.change(of: variant)
-            let written = (try? FileManager.default.attributesOfItem(atPath: previewURL.path))?[.modificationDate] as? Date
             let here = written != nil
             previewVersion = "\(change)|\(written?.timeIntervalSince1970 ?? 0)"
             // Read once per preview version: a reload doesn't open every file again.
-            aspect = here ? Self.aspects.value(for: previewVersion) { ImageLoading.aspect(at: previewURL) } : nil
+            aspect = here ? Self.aspects.value(for: previewVersion) { ImageLoading.aspect(at: url) } : nil
             state = variant.exportState
             self.isMain = isMain
             isEdited = !variant.isUnedited
@@ -101,8 +109,9 @@ public struct LibraryListing: Sendable {
             guard let main = await library.mainVariant(of: item.key) else { continue }
             var variants: [VariantEntry] = []
             for variant in await library.variants(of: item.key) {
-                let url = await library.previewURL(for: VariantRef(key: item.key, id: variant.id))
-                variants.append(VariantEntry(key: item.key, variant: variant, previewURL: url, isMain: variant.id == main.id))
+                let ref = VariantRef(key: item.key, id: variant.id)
+                variants.append(VariantEntry(key: item.key, variant: variant, previewURL: library.previewURL(for: ref),
+                                             standIn: library.fullPreviewURL(for: ref), isMain: variant.id == main.id))
             }
             found[item.key] = LibraryPhoto(id: item.key, name: item.name, date: item.captureDate,
                                      mainVariant: main.id, variants: variants,
@@ -134,11 +143,12 @@ public struct LibraryListing: Sendable {
 
 /// Writing one library variant as an export file, on either device.
 public enum LibraryExportRender {
-    /// Writes `variant` to `picture`: rendered from `original` as `preset` asks, or, without the
-    /// original, from its preview at the preview's size (without location). `masks`: the
-    /// photo's saved masks when the recipe uses them (`LightsmithLibrary.masks(for:of:original:)`).
-    public static func write(_ variant: Variant, original: URL?, masks: EditMasks?, preview: URL, to picture: URL,
-                             preset: ExportPreset) async throws {
+    /// Writes `variant` (`ref` in `library`) to `picture`: rendered from `original` as `preset`
+    /// asks, or, without the original, from its full preview (fetched if it isn't here; the
+    /// small one failing that) at the preview's size, without location. `masks`: the photo's
+    /// saved masks when the recipe uses them (`LightsmithLibrary.masks(for:of:original:)`).
+    public static func write(_ variant: Variant, _ ref: VariantRef, in library: LightsmithLibrary, original: URL?,
+                             masks: EditMasks?, to picture: URL, preset: ExportPreset) async throws {
         if let original {
             let settings = variant.isUnedited ? nil : variant.settings
             try await Background.raw { () -> Result<Void, Error> in
@@ -150,6 +160,7 @@ public enum LibraryExportRender {
                 }
             }.get()
         } else {
+            let preview = await library.fullPreview(for: ref) ?? library.previewURL(for: ref)
             try await Background.decode { () -> Result<Void, Error> in
                 Result {
                     guard let image = CIImage(contentsOf: preview) else { throw LibraryOriginalError.originalMissing }

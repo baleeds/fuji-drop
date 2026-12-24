@@ -894,6 +894,6 @@ final class FakeProvider {
 
 struct StubRenderer: LibraryPreviewRendering {
     func preview(of variant: Variant, item: LibraryPhotoItem, original: URL?, masks: EditMasks?) async throws -> Data {
-        Data("preview of \(variant.id)".utf8)
+        previewBytes("preview of \(variant.id)")
     }
 }

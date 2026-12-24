@@ -388,7 +388,7 @@ final class DriveStoreTests: XCTestCase {
         edit.exposure = 0.7
         let first = await phone.item(keys[0])!
         try await phone.updateVariant(first.mainVariant, of: keys[0], settings: edit)
-        try await phone.storePreview(Data("preview".utf8), for: VariantRef(key: keys[1], id: (await phone.item(keys[1]))!.mainVariant))
+        try await phone.storePreview(previewBytes("preview"), for: VariantRef(key: keys[1], id: (await phone.item(keys[1]))!.mainVariant))
         await phone.flushOutbox()
 
         drive.resetRequests()
@@ -402,7 +402,7 @@ final class DriveStoreTests: XCTestCase {
                        "no listing of Records/")
         XCTAssertTrue(report.previewsChanged.contains(keys[1]))
         let preview = try await stores["MacBook"]!.readPreview(of: (await mac.item(keys[1]))!)
-        XCTAssertEqual(preview, Data("preview".utf8))
+        XCTAssertEqual(preview, previewBytes("preview"))
     }
 
     func testFirstSyncWithoutSnapshotListsRecords() async throws {

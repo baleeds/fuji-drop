@@ -156,6 +156,15 @@ public final class LibrarySession: ObservableObject {
     }
     private var fetchingPreviews = false
     private var fetchPreviewsAgain = false
+    /// The phone keeps a small preview of every photo and full ones only for the gallery; the
+    /// Mac keeps every full one.
+    public nonisolated static var previewTiers: PreviewTiers {
+        #if os(iOS)
+        .capped
+        #else
+        PreviewTiers()
+        #endif
+    }
     /// A new store problem being checked again before the banner shows it.
     private var confirmingProblem: Task<Void, Never>?
     /// How often to look for other devices' changes while Lightsmith is open (Google Drive only:
@@ -305,7 +314,7 @@ public final class LibrarySession: ObservableObject {
                 driveStore = drive
                 store = drive
             }
-            library = try LightsmithLibrary(store: store, catalogDirectory: catalog, device: device)
+            library = try LightsmithLibrary(store: store, catalogDirectory: catalog, device: device, tiers: Self.previewTiers)
             if editorsOpen > 0 { renderHold = library?.holdPreviewRenders() }
             firstSyncPending = true
             openError = nil
@@ -516,6 +525,8 @@ public final class LibrarySession: ObservableObject {
         Task {
             // Previews this device has but the store never got (a lost send): send them.
             await library.sendMissingSharedPreviews()
+            // A library from before small previews: made from the full ones here, once.
+            if await library.makeSmallPreviews() > 0 { revision += 1 }
             _ = await fetchFew(await library.missingPreviews()) { await library.fetchSharedPreview(of: $0) }
             // Variants besides the main one: their own previews from the store when the feed
             // says it has them for their recipe as it is (no request otherwise); the rest are
@@ -568,6 +579,8 @@ public final class LibrarySession: ObservableObject {
                 }
                 revision += 1
             }
+            // Photos shared before small previews were: their small copies, a batch at a time.
+            await library.sendMissingSmallPreviews()
             fetchingPreviews = false
             if fetchPreviewsAgain {
                 fetchPreviewsAgain = false
@@ -817,13 +830,21 @@ public enum LibraryKeeping {
         return item.key
     }
 
-    /// A ~1920 px HEIC of an image file (JPEG falls back if HEIC can't be written).
-    public nonisolated static func previewHEIC(from url: URL) -> Data? {
-        guard let source = CGImageSourceCreateWithURL(url as CFURL, nil) else { return nil }
+    /// A HEIC of an image file, `pixels` on its long side (JPEG falls back if HEIC can't be written).
+    public nonisolated static func previewHEIC(from url: URL, pixels: Int = previewPixels) -> Data? {
+        CGImageSourceCreateWithURL(url as CFURL, nil).flatMap { previewHEIC(of: $0, pixels: pixels) }
+    }
+
+    /// `previewHEIC(from:)` of an image's bytes.
+    public nonisolated static func previewHEIC(from data: Data, pixels: Int = previewPixels) -> Data? {
+        CGImageSourceCreateWithData(data as CFData, nil).flatMap { previewHEIC(of: $0, pixels: pixels) }
+    }
+
+    private nonisolated static func previewHEIC(of source: CGImageSource, pixels: Int) -> Data? {
         let options: [CFString: Any] = [
             kCGImageSourceCreateThumbnailFromImageAlways: true,
             kCGImageSourceCreateThumbnailWithTransform: true,
-            kCGImageSourceThumbnailMaxPixelSize: previewPixels,
+            kCGImageSourceThumbnailMaxPixelSize: pixels,
         ]
         guard let image = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary) else { return nil }
         return heic(image)

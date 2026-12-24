@@ -60,12 +60,12 @@ final class LibraryOutboxTests: XCTestCase {
 
         clock.advance(1)
         try await phone.updateVariant(item.mainVariant, of: request.key, settings: exposure(0.5), flush: false)
-        try await phone.storePreview(Data("edited".utf8), for: ref, flush: false)
+        try await phone.storePreview(previewBytes("edited"), for: ref, flush: false)
 
         let local = await phone.variant(item.mainVariant, of: request.key)
         XCTAssertEqual(local?.settings.exposure, 0.5)
-        let url = await phone.previewURL(for: ref)
-        XCTAssertEqual(try Data(contentsOf: url), Data("edited".utf8))
+        let url = phone.fullPreviewURL(for: ref)
+        XCTAssertEqual(try Data(contentsOf: url), previewBytes("edited"))
         let waiting = await phone.pendingWriteCount
         XCTAssertGreaterThan(waiting, 0, "not sent yet")
         let notYet = try await storedVariant(item.mainVariant, of: item)
@@ -322,7 +322,7 @@ final class LibraryOutboxTests: XCTestCase {
         let (phone, _) = try library("iPhone")
         let request = try keepRequest(1)
         let item = try await phone.keep(request)
-        try await phone.storePreview(Data("preview".utf8), for: VariantRef(key: request.key, id: item.mainVariant))
+        try await phone.storePreview(previewBytes("preview"), for: VariantRef(key: request.key, id: item.mainVariant))
 
         let (mac, _) = try library("MacBook")
         try await mac.reconcile()
@@ -330,8 +330,8 @@ final class LibraryOutboxTests: XCTestCase {
         XCTAssertEqual(missing, [request.key])
         let fetched = await mac.fetchSharedPreview(of: request.key)
         XCTAssertTrue(fetched)
-        let url = await mac.previewURL(for: VariantRef(key: request.key, id: item.mainVariant))
-        XCTAssertEqual(try Data(contentsOf: url), Data("preview".utf8))
+        let url = mac.fullPreviewURL(for: VariantRef(key: request.key, id: item.mainVariant))
+        XCTAssertEqual(try Data(contentsOf: url), previewBytes("preview"))
         let after = await mac.missingPreviews()
         XCTAssertEqual(after, [])
     }
@@ -344,7 +344,7 @@ final class LibraryOutboxTests: XCTestCase {
         try await mac.reconcile()
         let none = await mac.previewlessPhotos()
         XCTAssertEqual(none, [request.key])
-        try await mac.storePreview(Data("rendered".utf8), for: VariantRef(key: request.key, id: item.mainVariant))
+        try await mac.storePreview(previewBytes("rendered"), for: VariantRef(key: request.key, id: item.mainVariant))
         let (pad, _) = try library("iPad")
         try await pad.reconcile()
         let missing = await pad.missingPreviews()
@@ -357,7 +357,7 @@ final class LibraryOutboxTests: XCTestCase {
         let item = try await phone.keep(request)
         // The send fails and its outbox entry is lost (an old catalog, say).
         await gate.setFailWrites(true)
-        try await phone.storePreview(Data("mine".utf8), for: VariantRef(key: request.key, id: item.mainVariant))
+        try await phone.storePreview(previewBytes("mine"), for: VariantRef(key: request.key, id: item.mainVariant))
         await phone.dropAllOutboxForTests()
         await gate.setFailWrites(false)
 
@@ -370,8 +370,8 @@ final class LibraryOutboxTests: XCTestCase {
         let missing = await mac.missingPreviews()
         XCTAssertEqual(missing, [request.key])
         _ = await mac.fetchSharedPreview(of: request.key)
-        let url = await mac.previewURL(for: VariantRef(key: request.key, id: item.mainVariant))
-        XCTAssertEqual(try Data(contentsOf: url), Data("mine".utf8))
+        let url = mac.fullPreviewURL(for: VariantRef(key: request.key, id: item.mainVariant))
+        XCTAssertEqual(try Data(contentsOf: url), previewBytes("mine"))
     }
 
     func testANewDeviceListsOtherVariantsToRender() async throws {
@@ -391,15 +391,15 @@ final class LibraryOutboxTests: XCTestCase {
         let request = try keepRequest(1)
         let item = try await phone.keep(request)
         let bw = try await phone.createVariant(of: request.key, name: "B&W", settings: exposure(0.5))
-        try await phone.storePreview(Data("bw".utf8), for: VariantRef(key: request.key, id: bw.id))
+        try await phone.storePreview(previewBytes("bw"), for: VariantRef(key: request.key, id: bw.id))
 
         let (mac, _) = try library("MacBook")
         try await mac.reconcile()
         let ref = VariantRef(key: request.key, id: bw.id)
         let got = await mac.fetchVariantPreview(ref)
         XCTAssertTrue(got)
-        let url = await mac.previewURL(for: ref)
-        XCTAssertEqual(try Data(contentsOf: url), Data("bw".utf8))
+        let url = mac.fullPreviewURL(for: ref)
+        XCTAssertEqual(try Data(contentsOf: url), previewBytes("bw"))
 
         // Edited on the phone without a new preview yet: the Mac doesn't take the old one.
         clock.advance(1)
@@ -417,7 +417,7 @@ final class LibraryOutboxTests: XCTestCase {
         let bw = try await phone.createVariant(of: request.key, name: "B&W", settings: exposure(0.5))
         let ref = VariantRef(key: request.key, id: bw.id)
         // Rendered from 0.9, but that edit never saved: the variant is still 0.5.
-        try await phone.storePreview(Data("edited".utf8), for: ref, version: LibraryCoding.hash(exposure(0.9)))
+        try await phone.storePreview(previewBytes("edited"), for: ref, version: LibraryCoding.hash(exposure(0.9)))
 
         let (mac, _) = try library("MacBook")
         try await mac.reconcile()
@@ -435,14 +435,14 @@ final class LibraryOutboxTests: XCTestCase {
         let ref = VariantRef(key: request.key, id: bw.id)
         clock.advance(1)
         try await phone.updateVariant(bw.id, of: request.key, settings: exposure(0.9))
-        let newer = try await phone.storePreview(Data("0.9".utf8), for: ref, version: LibraryCoding.hash(exposure(0.9)),
+        let newer = try await phone.storePreview(previewBytes("0.9"), for: ref, version: LibraryCoding.hash(exposure(0.9)),
                                                  onlyIfCurrent: true)
         XCTAssertTrue(newer)
-        let older = try await phone.storePreview(Data("0.5".utf8), for: ref, version: LibraryCoding.hash(exposure(0.5)),
+        let older = try await phone.storePreview(previewBytes("0.5"), for: ref, version: LibraryCoding.hash(exposure(0.5)),
                                                  onlyIfCurrent: true)
         XCTAssertFalse(older)
-        let url = await phone.previewURL(for: ref)
-        XCTAssertEqual(try Data(contentsOf: url), Data("0.9".utf8))
+        let url = phone.fullPreviewURL(for: ref)
+        XCTAssertEqual(try Data(contentsOf: url), previewBytes("0.9"))
     }
 
     func testAVariantJustMadeElsewhereWaitsForItsOwnPreview() async throws {
@@ -489,11 +489,11 @@ final class LibraryOutboxTests: XCTestCase {
 
         let bw = try await phone.createVariant(of: request.key, name: "B&W", settings: exposure(0.5))
         let ref = VariantRef(key: request.key, id: bw.id)
-        try await phone.storePreview(Data("theirs".utf8), for: ref)
+        try await phone.storePreview(previewBytes("theirs"), for: ref)
         try await mac.reconcile()
         await mac.renderDuePreviews(with: StubRenderer())
-        let local = await mac.previewURL(for: ref)
-        XCTAssertEqual(try Data(contentsOf: local), Data("theirs".utf8), "fetched: no render from the original needed")
+        let local = mac.fullPreviewURL(for: ref)
+        XCTAssertEqual(try Data(contentsOf: local), previewBytes("theirs"), "fetched: no render from the original needed")
         withExtendedLifetime(hold) {}
     }
 
@@ -621,6 +621,22 @@ actor GatedStore: LibraryStore {
         if !held.isEmpty { return }
         await withCheckedContinuation { heldWatchers.append($0) }
     }
+    /// Shared-preview reads wait until `releaseReads` (a slow download).
+    private var holdingReads = false
+    private var heldReads: [CheckedContinuation<Void, Never>] = []
+    private var readWatchers: [CheckedContinuation<Void, Never>] = []
+    func holdReads() { holdingReads = true }
+    func releaseReads() {
+        holdingReads = false
+        heldReads.forEach { $0.resume() }
+        heldReads = []
+    }
+    /// Returns once a read is held.
+    func waitForHeldRead() async {
+        if !heldReads.isEmpty { return }
+        await withCheckedContinuation { readWatchers.append($0) }
+    }
+
     /// The next `changes()` reports these as well.
     func replay(_ libraryPhotos: [StoredPhoto]) { replayed = libraryPhotos }
 
@@ -668,7 +684,26 @@ actor GatedStore: LibraryStore {
     }
 
     func readPreview(of item: LibraryPhotoItem) async throws -> Data? {
-        try await base.readPreview(of: item)
+        if holdingReads {
+            await withCheckedContinuation {
+                heldReads.append($0)
+                readWatchers.forEach { $0.resume() }
+                readWatchers = []
+            }
+        }
+        return try await base.readPreview(of: item)
+    }
+
+    func putSmallPreview(_ data: Data, of item: LibraryPhotoItem) async throws {
+        try await gate()
+        try await base.putSmallPreview(data, of: item)
+    }
+
+    private(set) var smallPreviewReads = 0
+
+    func readSmallPreview(of item: LibraryPhotoItem) async throws -> Data? {
+        smallPreviewReads += 1
+        return try await base.readSmallPreview(of: item)
     }
 
     func putVariantPreview(_ data: Data, variant: UUID, version: String, of item: LibraryPhotoItem) async throws {

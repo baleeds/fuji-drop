@@ -119,6 +119,10 @@ public actor LightsmithLibrary {
     public nonisolated let store: LibraryStore
     public nonisolated let device: DeviceID
     public nonisolated let catalogDirectory: URL
+    /// Two sizes of preview, on a device that can't hold every photo's full one (the phone);
+    /// nil keeps the full preview of every photo (the Mac).
+    /// Which full previews this device keeps (`PreviewTiers`).
+    public nonisolated let tiers: PreviewTiers
 
     /// How long a record's original may take to arrive from another device before it counts
     /// as missing.
@@ -173,10 +177,11 @@ public actor LightsmithLibrary {
 
     /// Opens the catalog in `catalogDirectory` (made if needed) for `store`. Reads only the
     /// local catalog; call `reconcile()` to bring in the store.
-    public init(store: LibraryStore, catalogDirectory: URL, device: DeviceID,
+    public init(store: LibraryStore, catalogDirectory: URL, device: DeviceID, tiers: PreviewTiers = PreviewTiers(),
                 now: @escaping @Sendable () -> Date = { Date() }) throws {
         self.store = store
         self.catalogDirectory = catalogDirectory
+        self.tiers = tiers
         self.device = device
         self.now = now
         let fm = FileManager.default
@@ -399,7 +404,7 @@ public actor LightsmithLibrary {
         for slot in outbox.keys where slot.hasPrefix("\(key)/") { dropOutbox(slot) }
         enqueue(key, .remove(itemData: entry.itemData))
         staging.remove(key: key)
-        try? FileManager.default.removeItem(at: previewFolder(key))
+        removePreviews(of: key)
         try? FileManager.default.removeItem(at: measurementFolder(key))
         entries[key] = nil
         previewsDue = previewsDue.filter { $0.key != key }
@@ -428,8 +433,11 @@ public actor LightsmithLibrary {
         guard !source.isReadOnly else { throw LibraryError.readOnly }
         let copy = try await createVariant(of: key, name: name ?? defaultVariantName(for: source.settings, of: key),
                                            settings: source.settings, auto: source.auto)
-        let from = previewURL(for: VariantRef(key: key, id: id)), to = previewURL(for: VariantRef(key: key, id: copy.id))
-        if FileManager.default.fileExists(atPath: from.path) { try? FileManager.default.copyItem(at: from, to: to) }
+        let from = VariantRef(key: key, id: id), to = VariantRef(key: key, id: copy.id)
+        for (a, b) in [(previewURL(for: from), previewURL(for: to)), (fullPreviewURL(for: from), fullPreviewURL(for: to))]
+        where FileManager.default.fileExists(atPath: a.path) {
+            try? FileManager.default.copyItem(at: a, to: b)
+        }
         return copy
     }
 
@@ -543,8 +551,164 @@ public actor LightsmithLibrary {
 
     // MARK: Previews
 
-    public func previewURL(for ref: VariantRef) -> URL {
+    /// The variant's small preview (`PreviewTiers.smallPixels`), which every variant has here
+    /// once its preview arrived or was made: what grids and tiles show, and what tells whether
+    /// a photo's preview is here. Anything bigger: `picture(of:…)`, or `fullPreview(for:)`.
+    public nonisolated func previewURL(for ref: VariantRef) -> URL {
+        previewFolder(ref.key).appendingPathComponent("\(ref.id.uuidString).small.heic")
+    }
+
+    /// Where the variant's full preview (~1920 px) is kept, when it's here (`tiers`): ask
+    /// `fullPreview(for:)`, which fetches it when it isn't.
+    nonisolated func fullPreviewURL(for ref: VariantRef) -> URL {
         previewFolder(ref.key).appendingPathComponent("\(ref.id.uuidString).heic")
+    }
+
+    /// This device keeps every variant's full preview (the Mac), not only those looked at lately.
+    public nonisolated var keepsEveryFullPreview: Bool { tiers.fullBytes == nil }
+
+    /// The variant's full preview: here already, or fetched from the store, made for its recipe
+    /// as it is (`fetchVariantPreview`) or, for the main variant, the photo's shared preview.
+    /// Nil when there's none to be had (the small one stands in).
+    public func fullPreview(for ref: VariantRef) async -> URL? {
+        let url = fullPreviewURL(for: ref)
+        if FileManager.default.fileExists(atPath: url.path) {
+            touchFullPreview(url)
+            return url
+        }
+        guard entries[ref.key]?.variants[ref.id] != nil else { return nil }
+        if await fetchVariantPreview(ref, keepFull: true), FileManager.default.fileExists(atPath: url.path) { return url }
+        // The photo's shared preview, as the full one only (the small one stays), when it's the
+        // main variant as it is: none rendered here since that's still to go up or be made.
+        func sharedIsCurrent(_ variant: Variant?) -> Bool {
+            variant != nil && entries[ref.key]?.variants[ref.id] == variant && mainVariant(of: ref.key)?.id == ref.id
+                && !previewsDue.contains(ref) && !sharedPreviewsDue.contains(ref.key) && !hasPending(ref.key, .putPreview(Data()))
+        }
+        let variant = entries[ref.key]?.variants[ref.id]
+        guard sharedIsCurrent(variant), let item = entries[ref.key]?.item,
+              let data = try? await store.readPreview(of: item), sharedIsCurrent(variant),
+              !FileManager.default.fileExists(atPath: url.path),
+              (try? FileManager.default.createDirectory(at: previewFolder(ref.key), withIntermediateDirectories: true)) != nil,
+              (try? data.write(to: url, options: .atomic)) != nil else { return nil }
+        touchFullPreview(url, size: Int64(data.count))
+        return url
+    }
+
+    /// Writes `data` (a full preview) as the variant's preview here: the small one made from
+    /// it, and the full one where this device keeps it (`keepFull`: made here, or just looked
+    /// at); otherwise an older full one goes, so it never outlives the small one made from a
+    /// newer. Nothing is written, and false returned, if another preview of the variant began
+    /// since `ticket` (`previewTicket`) or it's no longer `isCurrent` once the small one is made.
+    private func writePreview(_ data: Data, for ref: VariantRef, keepFull: Bool, ticket: Int,
+                              isCurrent: () -> Bool = { true }) async throws -> Bool {
+        guard let small = await Background.decode({ PreviewTiers.small(from: data) }) else { throw CocoaError(.fileReadCorruptFile) }
+        guard previewTickets[ref] == ticket, isCurrent() else { return false }
+        try writeSmallPreview(small, for: ref)
+        let full = fullPreviewURL(for: ref)
+        if keepFull || keepsEveryFullPreview {
+            try data.write(to: full, options: .atomic)
+            touchFullPreview(full, size: Int64(data.count))
+        } else {
+            removeFullPreview(full)
+        }
+        return true
+    }
+
+    /// The last preview of each variant begun (stored, fetched): one that began earlier and
+    /// finishes later never replaces it (`writePreview`).
+    private var previewTickets: [VariantRef: Int] = [:]
+    private var lastPreviewTicket = 0
+
+    private func previewTicket(_ ref: VariantRef) -> Int {
+        lastPreviewTicket += 1
+        previewTickets[ref] = lastPreviewTicket
+        return lastPreviewTicket
+    }
+
+    private func writeSmallPreview(_ small: Data, for ref: VariantRef) throws {
+        try FileManager.default.createDirectory(at: previewFolder(ref.key), withIntermediateDirectories: true)
+        try small.write(to: previewURL(for: ref), options: .atomic)
+    }
+
+    /// The full previews here under `PreviewTiers.fullBytes`, by file name (a variant's id):
+    /// where each is, when it was last used, and its size. Read from the folder once, then kept
+    /// up to date; the files' dates keep the use across launches.
+    private var fullPreviews: [String: (url: URL, used: Date, size: Int64)]?
+
+    private func fullPreviewIndex() -> [String: (url: URL, used: Date, size: Int64)] {
+        if let fullPreviews { return fullPreviews }
+        var found: [String: (url: URL, used: Date, size: Int64)] = [:]
+        let keys: [URLResourceKey] = [.contentModificationDateKey, .fileSizeKey]
+        let root = catalogDirectory.appendingPathComponent("Previews")
+        for case let url as URL in FileManager.default.enumerator(at: root, includingPropertiesForKeys: keys) ?? .init()
+        where url.pathExtension == "heic" && !url.lastPathComponent.hasSuffix(".small.heic") {
+            let values = try? url.resourceValues(forKeys: Set(keys))
+            found[url.lastPathComponent] = (url, values?.contentModificationDate ?? .distantPast, Int64(values?.fileSize ?? 0))
+        }
+        fullPreviews = found
+        return found
+    }
+
+    /// A full preview was shown (`size` nil) or written: it's the last to go (`trimFullPreviews`).
+    private func touchFullPreview(_ url: URL, size: Int64? = nil) {
+        guard !keepsEveryFullPreview else { return }
+        var index = fullPreviewIndex()
+        let date = now()
+        try? FileManager.default.setAttributes([.modificationDate: date], ofItemAtPath: url.path)
+        index[url.lastPathComponent] = (url, date, size ?? index[url.lastPathComponent]?.size ?? 0)
+        fullPreviews = index
+        trimFullPreviews()
+    }
+
+    /// Past `PreviewTiers.fullBytes`, the least recently used full previews go.
+    private func trimFullPreviews() {
+        guard let cap = tiers.fullBytes else { return }
+        var index = fullPreviewIndex()
+        var total = index.values.reduce(0) { $0 + $1.size }
+        for (name, entry) in index.sorted(by: { $0.value.used < $1.value.used }) where total > cap {
+            try? FileManager.default.removeItem(at: entry.url)
+            index[name] = nil
+            total -= entry.size
+        }
+        fullPreviews = index
+    }
+
+    private func removeFullPreview(_ url: URL) {
+        try? FileManager.default.removeItem(at: url)
+        fullPreviews?[url.lastPathComponent] = nil
+    }
+
+    /// A photo's previews, all of them (it's gone from the library).
+    private func removePreviews(of key: String) {
+        let folder = previewFolder(key)
+        try? FileManager.default.removeItem(at: folder)
+        fullPreviews = fullPreviews?.filter { $0.value.url.deletingLastPathComponent().lastPathComponent != folder.lastPathComponent }
+    }
+
+    /// Once per library: makes the small preview of every variant that has only its full one
+    /// (a library from before small previews), then keeps the full ones under
+    /// `PreviewTiers.fullBytes`. Returns how many were made.
+    @discardableResult
+    public func makeSmallPreviews() async -> Int {
+        let done = catalogDirectory.appendingPathComponent("Previews/small-made")
+        guard !FileManager.default.fileExists(atPath: done.path) else { return 0 }
+        var made = 0
+        for (key, entry) in entries {
+            for (id, variant) in entry.variants where !variant.deleted {
+                let ref = VariantRef(key: key, id: id)
+                let full = fullPreviewURL(for: ref), small = previewURL(for: ref)
+                guard !FileManager.default.fileExists(atPath: small.path),
+                      FileManager.default.fileExists(atPath: full.path) else { continue }
+                let data = await Background.decode { PreviewTiers.small(of: full) }
+                // One stored while this decoded is newer.
+                guard let data, !FileManager.default.fileExists(atPath: small.path) else { continue }
+                if (try? data.write(to: small, options: .atomic)) != nil { made += 1 }
+            }
+        }
+        trimFullPreviews()
+        try? FileManager.default.createDirectory(at: done.deletingLastPathComponent(), withIntermediateDirectories: true)
+        FileManager.default.createFile(atPath: done.path, contents: nil)
+        return made
     }
 
     /// Stores a rendered preview locally and sends it as the variant's own preview, so other
@@ -557,13 +721,26 @@ public actor LightsmithLibrary {
     /// `flush` false: queued for the store but not waited for, as for `updateVariant`.
     /// `onlyIfCurrent`: nothing is stored unless the variant is still at `version`, so a picture
     /// that took a while never replaces the preview of an edit made since. True if stored.
+    /// A picture made here keeps its full preview here too (where only some are kept, under
+    /// their cap: `tiers`).
     @discardableResult
     public func storePreview(_ data: Data, for ref: VariantRef, share: Bool = true,
                              version: String? = nil, flush: Bool = true, onlyIfCurrent: Bool = false) async throws -> Bool {
-        if onlyIfCurrent, let version, entries[ref.key]?.variants[ref.id]?.settingsHash != version { return false }
-        let url = previewURL(for: ref)
-        try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
-        try data.write(to: url, options: .atomic)
+        try await keepPreview(data, for: ref, share: share, version: version, flush: flush, onlyIfCurrent: onlyIfCurrent,
+                              keepFull: true, ticket: previewTicket(ref))
+    }
+
+    /// `storePreview`, for a picture made here or (`keepFull` false: fetched, the store has its
+    /// full one) not. `ticket`: taken when the picture was begun (`previewTicket`).
+    private func keepPreview(_ data: Data, for ref: VariantRef, share: Bool, version: String?, flush: Bool,
+                             onlyIfCurrent: Bool, keepFull: Bool, ticket: Int) async throws -> Bool {
+        func isCurrent() -> Bool {
+            !(onlyIfCurrent && version != nil && entries[ref.key]?.variants[ref.id]?.settingsHash != version)
+        }
+        guard isCurrent() else { return false }
+        guard try await writePreview(data, for: ref, keepFull: keepFull, ticket: ticket, isCurrent: isCurrent) else {
+            return false
+        }
         previewsDue.remove(ref)
         var queued = false
         if share, let variant = entries[ref.key]?.variants[ref.id], !variant.deleted, !variant.isReadOnly,
@@ -613,14 +790,17 @@ public actor LightsmithLibrary {
 
     /// The variant's own preview from the store, for its recipe as it is now. True if it
     /// arrived (it's then this device's preview, and no longer due).
+    /// `keepFull`: as `storePreview`'s.
     @discardableResult
-    public func fetchVariantPreview(_ ref: VariantRef) async -> Bool {
+    public func fetchVariantPreview(_ ref: VariantRef, keepFull: Bool = false) async -> Bool {
         // Only when the store has one for this recipe (the feed says so): no request otherwise.
         guard let entry = entries[ref.key], let variant = entry.variants[ref.id], !variant.deleted,
               case let version = previewVersion(variant, of: ref.key), entry.variantPreviews[ref.id] == version,
+              case let ticket = previewTicket(ref),
               let data = try? await store.readVariantPreview(variant: ref.id, version: version, of: entry.item),
               entries[ref.key]?.variants[ref.id] == variant else { return false }
-        return (try? await storePreview(data, for: ref, share: false)) ?? false
+        return (try? await keepPreview(data, for: ref, share: false, version: nil, flush: true, onlyIfCurrent: false,
+                                       keepFull: keepFull, ticket: ticket)) ?? false
     }
 
     /// Photos whose main variant has no preview on this device but whose store has a shared
@@ -689,6 +869,9 @@ public actor LightsmithLibrary {
     /// Photos with no preview anywhere (none here, none in the store: kept somewhere that never
     /// sent one). They're marked as owing the store its shared preview, so the first one
     /// rendered here (`storePreview`) goes up for other devices too.
+    /// A device keeping only some full previews (`tiers`) whose send was lost has only the small
+    /// one, not one to send again (`sendMissingSharedPreviews`): a device that keeps every full
+    /// one (the Mac) has none of that photo, so it makes it.
     public func previewlessPhotos() -> [String] {
         let keys = entries.compactMap { key, entry -> String? in
             guard entry.previewTag == nil, let main = mainVariant(of: key) else { return nil }
@@ -706,7 +889,7 @@ public actor LightsmithLibrary {
         var sent = 0
         for (key, entry) in entries where entry.previewTag == nil {
             guard let main = mainVariant(of: key), !hasPending(key, .putPreview(Data())),
-                  let data = try? Data(contentsOf: previewURL(for: VariantRef(key: key, id: main.id))) else { continue }
+                  let data = try? Data(contentsOf: fullPreviewURL(for: VariantRef(key: key, id: main.id))) else { continue }
             sharedPreviewsDue.remove(key)
             enqueue(key, .putPreview(data))
             sent += 1
@@ -716,19 +899,57 @@ public actor LightsmithLibrary {
     }
 
     /// Downloads the photo's shared preview as its main variant's local one (until a preview
-    /// is rendered here, if one is due). True if it arrived.
+    /// is rendered here, if one is due): its small copy where this device keeps only some full
+    /// previews and the store has one, else the full one. True if it arrived.
     @discardableResult
     public func fetchSharedPreview(of key: String) async -> Bool {
-        guard let item = entries[key]?.item, let main = mainVariant(of: key),
-              let data = try? await store.readPreview(of: item) else { return false }
-        let url = previewURL(for: VariantRef(key: key, id: main.id))
-        do {
-            try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
-            try data.write(to: url, options: .atomic)
+        guard let entry = entries[key], let main = mainVariant(of: key) else { return false }
+        let ref = VariantRef(key: key, id: main.id)
+        let ticket = previewTicket(ref)
+        if !keepsEveryFullPreview, entry.smallPreviewTag != nil, let small = try? await store.readSmallPreview(of: entry.item) {
+            guard previewTickets[ref] == ticket, (try? writeSmallPreview(small, for: ref)) != nil else { return false }
+            removeFullPreview(fullPreviewURL(for: ref))
             return true
-        } catch {
-            return false
         }
+        guard let data = try? await store.readPreview(of: entry.item) else { return false }
+        return (try? await writePreview(data, for: ref, keepFull: false, ticket: ticket)) ?? false
+    }
+
+    /// Photos whose store has the shared preview but not its small copy (shared before small
+    /// ones were): sends the main variant's small preview from here, at most `limit`, a few at
+    /// once. Only a device that keeps every full preview (the Mac) does, so the phone never
+    /// spends its data on it. Returns how many were sent.
+    @discardableResult
+    public func sendMissingSmallPreviews(limit: Int = 500) async -> Int {
+        guard keepsEveryFullPreview else { return 0 }
+        let due = entries.compactMap { key, entry -> (item: LibraryPhotoItem, url: URL)? in
+            guard entry.previewTag != nil, entry.smallPreviewTag == nil, !sharedPreviewsDue.contains(key),
+                  !hasPending(key, .putPreview(Data())), let main = mainVariant(of: key),
+                  case let ref = VariantRef(key: key, id: main.id), !previewsDue.contains(ref),
+                  FileManager.default.fileExists(atPath: previewURL(for: ref).path) else { return nil }
+            return (entry.item, previewURL(for: ref))
+        }.prefix(limit)
+        let store = store
+        var sent = 0
+        await withTaskGroup(of: String?.self) { group in
+            var next = due.makeIterator()
+            func start() {
+                guard let (item, url) = next.next() else { return }
+                group.addTask {
+                    guard let data = try? Data(contentsOf: url), (try? await store.putSmallPreview(data, of: item)) != nil else { return nil }
+                    return item.key
+                }
+            }
+            for _ in 0..<4 { start() }
+            for await key in group {
+                if let key, entries[key] != nil {
+                    entries[key]?.smallPreviewTag = "sent"
+                    sent += 1
+                }
+                start()
+            }
+        }
+        return sent
     }
 
     /// Renders every due preview with `renderer`, one at a time.
@@ -766,7 +987,7 @@ public actor LightsmithLibrary {
         }
     }
 
-    private func previewFolder(_ key: String) -> URL {
+    private nonisolated func previewFolder(_ key: String) -> URL {
         catalogDirectory.appendingPathComponent("Previews").appendingPathComponent(LibraryCoding.digest(key))
     }
 
@@ -1239,7 +1460,8 @@ public actor LightsmithLibrary {
             StoredEntry(itemData: $0.itemData,
                         variantData: Dictionary(uniqueKeysWithValues: $0.variantData.map { ($0.key.uuidString, $0.value) }),
                         previewTag: $0.previewTag, originalSeen: $0.originalSeen, firstSeen: $0.firstSeen,
-                        variantPreviews: Dictionary(uniqueKeysWithValues: $0.variantPreviews.map { ($0.key.uuidString, $0.value) }))
+                        variantPreviews: Dictionary(uniqueKeysWithValues: $0.variantPreviews.map { ($0.key.uuidString, $0.value) }),
+                        smallPreviewTag: $0.smallPreviewTag)
         }, sharedPreviewsDue: sharedPreviewsDue.sorted(),
            presets: presetRecords.values.sorted { $0.preset.id.uuidString < $1.preset.id.uuidString }.map(\.data),
            refinedStocks: refinedStockRecords.values.sorted { $0.stock.id.uuidString < $1.stock.id.uuidString }.map(\.data),
@@ -1283,8 +1505,8 @@ public actor LightsmithLibrary {
             var previews: [UUID: String] = [:]
             for (id, version) in s.variantPreviews ?? [:] { if let uuid = UUID(uuidString: id) { previews[uuid] = version } }
             entries[item.key] = Entry(item: item, itemData: s.itemData, variants: variants, variantData: variantData,
-                                      previewTag: s.previewTag, originalSeen: s.originalSeen, firstSeen: s.firstSeen,
-                                      variantPreviews: previews)
+                                      previewTag: s.previewTag, smallPreviewTag: s.smallPreviewTag, originalSeen: s.originalSeen,
+                                      firstSeen: s.firstSeen, variantPreviews: previews)
         }
         var presets: [UUID: (preset: Preset, data: Data)] = [:]
         for data in stored.presets ?? [] {
@@ -1462,6 +1684,12 @@ public actor LightsmithLibrary {
             }
         case .putPreview(let data):
             guard let item = entries[key]?.item ?? queuedItem else { return }
+            // Its small copy first, so a device that sees the shared one change finds a small
+            // one at least as new.
+            if let small = await Background.decode({ PreviewTiers.small(from: data) }) {
+                try await store.putSmallPreview(small, of: item)
+                if entries[key] != nil { entries[key]?.smallPreviewTag = "sent" }
+            }
             try await store.putPreview(data, of: item)
             // The store has one now (its own tag arrives with a later sync, if the store
             // reports its own writes): don't count it as missing meanwhile.
@@ -1483,7 +1711,7 @@ public actor LightsmithLibrary {
                 entries[key] = nil
                 previewsDue = previewsDue.filter { $0.key != key }
                 sharedPreviewsDue.remove(key)
-                try? FileManager.default.removeItem(at: previewFolder(key))
+                removePreviews(of: key)
                 try? FileManager.default.removeItem(at: measurementFolder(key))
             }
         }
@@ -1774,6 +2002,7 @@ public actor LightsmithLibrary {
         let ref = VariantRef(key: key, id: variant.id)
         if variant.deleted {
             previewsDue.remove(ref)
+            removeFullPreview(fullPreviewURL(for: ref))
             try? FileManager.default.removeItem(at: previewURL(for: ref))
         } else {
             previewsDue.insert(ref)
@@ -1839,7 +2068,7 @@ public actor LightsmithLibrary {
             entries[key] = nil
             previewsDue = previewsDue.filter { $0.key != key }
             sharedPreviewsDue.remove(key)
-            try? FileManager.default.removeItem(at: previewFolder(key))
+            removePreviews(of: key)
             try? FileManager.default.removeItem(at: measurementFolder(key))
             tally.removed.append(key)
         }
@@ -1935,7 +2164,7 @@ public actor LightsmithLibrary {
         }
 
         let entry = Entry(item: item, itemData: itemData, variants: variants, variantData: variantData,
-                          previewTag: stored.previewTag, originalSeen: old?.originalSeen ?? false,
+                          previewTag: stored.previewTag, smallPreviewTag: stored.smallPreviewTag, originalSeen: old?.originalSeen ?? false,
                           firstSeen: old?.firstSeen ?? now(), variantPreviews: stored.variantPreviews)
         entries[key] = entry
         if let old, old.item.measurements != entry.item.measurements { masksChanged(key) }
@@ -1978,6 +2207,8 @@ public actor LightsmithLibrary {
         var variants: [UUID: Variant]
         var variantData: [UUID: Data]
         var previewTag: String?
+        /// The store's small copy of the shared preview (`StoredPhoto.smallPreviewTag`).
+        var smallPreviewTag: String? = nil
         /// This device has seen the original in the store (or kept it).
         var originalSeen: Bool
         /// When this device first had the record.
@@ -1994,6 +2225,7 @@ public actor LightsmithLibrary {
         var firstSeen: Date
         /// Added later, so optional.
         var variantPreviews: [String: String]?
+        var smallPreviewTag: String?
     }
 
     struct StoredCatalog: Codable {

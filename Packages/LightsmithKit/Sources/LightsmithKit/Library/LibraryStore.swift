@@ -21,16 +21,20 @@ public struct StoredPhoto: Sendable, Equatable {
     public var variants: [UUID: Data]
     /// Changes whenever the shared preview does; nil while there's none.
     public var previewTag: String?
+    /// Changes whenever the shared preview's small copy does (`putSmallPreview`); nil while
+    /// there's none (a photo whose preview was shared before small ones were).
+    public var smallPreviewTag: String?
     /// The variants whose own preview the store has, and the recipe (`settingsHash`) each was
     /// made from, so a device knows what it can fetch without asking.
     public var variantPreviews: [UUID: String]
 
     public init(item: LibraryPhotoItem, itemData: Data, variants: [UUID: Data], previewTag: String? = nil,
-                variantPreviews: [UUID: String] = [:]) {
+                smallPreviewTag: String? = nil, variantPreviews: [UUID: String] = [:]) {
         self.item = item
         self.itemData = itemData
         self.variants = variants
         self.previewTag = previewTag
+        self.smallPreviewTag = smallPreviewTag
         self.variantPreviews = variantPreviews
     }
 }
@@ -135,6 +139,13 @@ public protocol LibraryStore: Sendable {
     /// The shared preview, if the photo has one: how a device that didn't make it (a new one,
     /// a reinstall) shows the photo without its original.
     func readPreview(of item: LibraryPhotoItem) async throws -> Data?
+    /// The shared preview's small copy (`PreviewTiers.smallPixels`), made from it: what a
+    /// device that doesn't keep every full preview (the phone) fetches instead. The library
+    /// writes it before the shared preview, so a device that sees the shared one change finds
+    /// a small one at least as new.
+    func putSmallPreview(_ data: Data, of item: LibraryPhotoItem) async throws
+    /// The small copy of the shared preview, if the photo has one.
+    func readSmallPreview(of item: LibraryPhotoItem) async throws -> Data?
     /// A variant's own preview, made for its recipe as `version` (its settings hash), so any
     /// device can show any variant without the original. Replaces the variant's earlier one.
     func putVariantPreview(_ data: Data, variant: UUID, version: String, of item: LibraryPhotoItem) async throws
