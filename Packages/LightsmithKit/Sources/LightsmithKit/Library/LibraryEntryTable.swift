@@ -13,7 +13,7 @@ extension LightsmithLibrary {
     /// mirror rewrites only those photos (`LibraryMirror.swift`). Keys the mirror hasn't caught
     /// up with are saved with the catalog (`due`), so a catalog read again starts with them; a
     /// photo missing from the database is found by the mirror's full check.
-    struct EntryTable: Sequence {
+    struct EntryTable {
         /// Where the saved entries are read from; nil: there are none (tests).
         private let database: LibraryDatabase?
         /// Every photo in the catalog.
@@ -105,23 +105,32 @@ extension LightsmithLibrary {
             if entry != nil { keys.insert(key) } else { keys.remove(key) }
         }
 
-        /// Every entry, read whole (across the cores): what a scan of the whole catalog costs
-        /// until it's a query.
-        var all: [String: Entry] {
-            var found = pinned
-            guard let database, keys.count > pinned.count else { return found }
-            let rows: [(key: String, data: Data)]
-            do {
-                rows = try database.catalogEntries().filter { keys.contains($0.key) && pinned[$0.key] == nil }.map { ($0.key, $0.value) }
-            } catch {
-                LightsmithLibrary.log.error("Catalog unreadable: \(error.localizedDescription, privacy: .public)")
-                return found
+        /// What the scans read of the photos `scan` asks for (docs/LIBRARY-DATA-PLAN.md, step 3):
+        /// the database's columns, the entries written since the last save in their place.
+        /// Throws if the database can't be read, so a scan never takes part of the catalog for
+        /// the whole.
+        func photos(_ scan: CatalogScan = .every) throws -> [String: LibraryDatabase.CatalogPhoto] {
+            var found: [String: LibraryDatabase.CatalogPhoto] = [:]
+            for (key, entry) in pinned {
+                let photo = LibraryDatabase.CatalogPhoto(key: key, entry: entry)
+                if scan.test(photo) { found[key] = photo }
             }
+            guard let database, keys.count > pinned.count else { return found }
+            for (key, photo) in try database.catalogPhotos(scan) where isSaved(key) { found[key] = photo }
+            return found
+        }
+
+        /// The item records of `keys` (every photo if nil), from their column, decoded across
+        /// the cores, rather than from their entries. Throws as `photos(_:)` does.
+        func items(_ keys: Set<String>? = nil) throws -> [String: LibraryPhotoItem] {
+            var found = pinned.filter { keys?.contains($0.key) ?? true }.mapValues(\.item)
+            guard let database, self.keys.count > pinned.count, keys.map({ $0.count > found.count }) ?? true else { return found }
+            let rows = try database.catalogItems(keys).filter { isSaved($0.key) }.map { ($0.key, $0.value) }
             let decoded = parallelChunks(rows.count) { indices in
                 let decoder = LibraryCoding.decoder()
-                var made: [String: Entry] = [:]
+                var made: [String: LibraryPhotoItem] = [:]
                 for index in indices {
-                    if let entry = Self.decode(rows[index].data, decoder: decoder) { made[rows[index].key] = entry }
+                    if let item = try? decoder.decode(LibraryPhotoItem.self, from: rows[index].1) { made[rows[index].0] = item }
                 }
                 return made
             }
@@ -129,9 +138,8 @@ extension LightsmithLibrary {
             return found
         }
 
-        var values: Dictionary<String, Entry>.Values { all.values }
-
-        func makeIterator() -> Dictionary<String, Entry>.Iterator { all.makeIterator() }
+        /// A photo whose database row is its entry (not written since, nor gone).
+        private func isSaved(_ key: String) -> Bool { keys.contains(key) && pinned[key] == nil }
 
         /// The keys changed since last asked, and forgets them once `mirrored()` says they're
         /// written (until then they still count as `due`).

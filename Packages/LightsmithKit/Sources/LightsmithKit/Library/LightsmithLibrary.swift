@@ -252,9 +252,25 @@ public actor LightsmithLibrary {
 
     public var count: Int { entries.count }
 
-    /// Photos by capture date.
+    /// Photos by capture date; none if the catalog can't be read.
     public var items: [LibraryPhotoItem] {
-        entries.values.map(\.item).sorted { ($0.captureDate ?? .distantPast, $0.key) < ($1.captureDate ?? .distantPast, $1.key) }
+        scan { try entries.items() }?.values.sorted { ($0.captureDate ?? .distantPast, $0.key) < ($1.captureDate ?? .distantPast, $1.key) } ?? []
+    }
+
+    /// A scan of the catalog (`EntryTable.photos(_:)`, `items(_:)`), or nil (logged) if the
+    /// database can't be read: the scan does nothing this time.
+    func scan<T>(_ read: () throws -> T) -> T? {
+        do {
+            return try read()
+        } catch {
+            Self.log.error("Catalog unreadable: \(error.localizedDescription, privacy: .public)")
+            return nil
+        }
+    }
+
+    /// The photos `scan` asks for; none if the database can't be read.
+    private func scanned(_ scan: CatalogScan) -> [LibraryDatabase.CatalogPhoto] {
+        self.scan { try entries.photos(scan) }.map { Array($0.values) } ?? []
     }
 
     public func item(_ key: String) -> LibraryPhotoItem? { entries[key]?.item }
@@ -299,15 +315,20 @@ public actor LightsmithLibrary {
 
     public func originalStatus(of key: String) async -> OriginalStatus {
         guard let entry = entries[key] else { return .missing }
-        let name = entry.item.original.fileName
-        let state = await store.originalState(named: name, of: entry.item)
+        return await originalStatus(of: entry.item, seen: entry.originalSeen, firstSeen: entry.firstSeen)
+    }
+
+    /// `originalStatus(of:)` for a photo whose record and bookkeeping are read already (a scan).
+    func originalStatus(of item: LibraryPhotoItem, seen: Bool, firstSeen: Date) async -> OriginalStatus {
+        let key = item.key, name = item.original.fileName
+        let state = await store.originalState(named: name, of: item)
         if staging.has(key: key, fileName: name), !(state.exists && state.isStored) { return .waitingToUpload }
         if state.exists {
-            if entries[key]?.originalSeen == false { entries.untracked(key) { $0.originalSeen = true } }
+            if !seen, entries[key]?.originalSeen == false { entries.untracked(key) { $0.originalSeen = true } }
             return state.isDownloaded ? .onDevice : .inCloud
         }
         // Never seen here and the record is recent: still coming from the device that kept it.
-        if !entry.originalSeen, now().timeIntervalSince(entry.firstSeen) < arrivalGrace { return .notArrivedYet }
+        if !seen, now().timeIntervalSince(firstSeen) < arrivalGrace { return .notArrivedYet }
         return .missing
     }
 
@@ -514,7 +535,7 @@ public actor LightsmithLibrary {
 
     /// Every live variant marked an Auto miss, oldest mark first.
     public func autoMisses() -> [(item: LibraryPhotoItem, variant: Variant, miss: AutoMiss)] {
-        entries.values.flatMap { entry in
+        scanned(.autoMissed).compactMap { entries[$0.key] }.flatMap { entry in
             entry.variants.values.compactMap { v in
                 v.deleted ? nil : v.autoMiss.map { (item: entry.item, variant: v, miss: $0) }
             }
@@ -730,10 +751,11 @@ public actor LightsmithLibrary {
     public func makeSmallPreviews() async -> Int {
         let done = catalogDirectory.appendingPathComponent("Previews/small-made")
         guard !FileManager.default.fileExists(atPath: done.path) else { return 0 }
+        guard let photos = scan({ try entries.photos() }) else { return 0 }
         var made = 0
-        for (key, entry) in entries {
-            for (id, variant) in entry.variants where !variant.deleted {
-                let ref = VariantRef(key: key, id: id)
+        for (key, photo) in photos {
+            for variant in photo.variants {
+                let ref = VariantRef(key: key, id: variant.id)
                 let full = fullPreviewURL(for: ref), small = previewURL(for: ref)
                 guard !FileManager.default.fileExists(atPath: small.path),
                       FileManager.default.fileExists(atPath: full.path) else { continue }
@@ -845,13 +867,11 @@ public actor LightsmithLibrary {
     /// one: a new device, a reinstall, or keeps from another device. Fetch them with
     /// `fetchSharedPreview`.
     public func missingPreviews() -> [String] {
-        // Each entry as the scan read it: not read again per photo (or per comparison).
-        entries.compactMap { key, entry -> (key: String, date: Date)? in
-            guard entry.previewTag != nil, let main = entry.liveMain else { return nil }
-            let url = previewURL(for: VariantRef(key: key, id: main.id))
-            return FileManager.default.fileExists(atPath: url.path) ? nil : (key, entry.item.captureDate ?? .distantPast)
+        scanned(.previewShared).filter { photo in
+            guard let main = photo.mainRef else { return false }
+            return !FileManager.default.fileExists(atPath: previewURL(for: main).path)
         }
-        .sorted { $0.date > $1.date }
+        .sorted { ($0.captureDate ?? -.infinity) > ($1.captureDate ?? -.infinity) }
         .map(\.key)
     }
 
@@ -859,9 +879,9 @@ public actor LightsmithLibrary {
     /// preview is shared through the store; the others are rendered from the original (a new
     /// device, a reinstall, a variant made elsewhere whose original isn't here yet).
     public func variantsMissingPreviews() -> [VariantRef] {
-        entries.sorted { $0.key < $1.key }.flatMap { key, entry -> [VariantRef] in
-            guard let main = entry.liveMain else { return [] }
-            return entry.sortedVariants(includingDeleted: false).filter { $0.id != main.id }.map { VariantRef(key: key, id: $0.id) }
+        scanned(.every).sorted { $0.key < $1.key }.flatMap { photo -> [VariantRef] in
+            guard let main = photo.liveMain else { return [] }
+            return photo.variants.filter { $0.id != main.id }.map { VariantRef(key: photo.key, id: $0.id) }
                 .filter { !FileManager.default.fileExists(atPath: previewURL(for: $0).path) }
         }
     }
@@ -913,10 +933,9 @@ public actor LightsmithLibrary {
     /// one, not one to send again (`sendMissingSharedPreviews`): a device that keeps every full
     /// one (the Mac) has none of that photo, so it makes it.
     public func previewlessPhotos() -> [String] {
-        let keys = entries.compactMap { key, entry -> String? in
-            guard entry.previewTag == nil, let main = entry.liveMain else { return nil }
-            let url = previewURL(for: VariantRef(key: key, id: main.id))
-            return FileManager.default.fileExists(atPath: url.path) ? nil : key
+        let keys = scanned(.previewNotShared).compactMap { photo -> String? in
+            guard let main = photo.mainRef else { return nil }
+            return FileManager.default.fileExists(atPath: previewURL(for: main).path) ? nil : photo.key
         }
         sharedPreviewsDue.formUnion(keys)
         return keys.sorted()
@@ -927,9 +946,10 @@ public actor LightsmithLibrary {
     @discardableResult
     public func sendMissingSharedPreviews() async -> Int {
         var sent = 0
-        for (key, entry) in entries where entry.previewTag == nil {
-            guard let main = entry.liveMain, !hasPending(key, .putPreview(Data())),
-                  let data = try? Data(contentsOf: fullPreviewURL(for: VariantRef(key: key, id: main.id))) else { continue }
+        for photo in scanned(.previewNotShared) {
+            let key = photo.key
+            guard let main = photo.mainRef, !hasPending(key, .putPreview(Data())),
+                  let data = try? Data(contentsOf: fullPreviewURL(for: main)) else { continue }
             sharedPreviewsDue.remove(key)
             enqueue(key, .putPreview(data))
             sent += 1
@@ -962,19 +982,21 @@ public actor LightsmithLibrary {
     @discardableResult
     public func sendMissingSmallPreviews(limit: Int = 500) async -> Int {
         guard keepsEveryFullPreview else { return 0 }
-        let due = entries.compactMap { key, entry -> (item: LibraryPhotoItem, url: URL)? in
-            guard entry.previewTag != nil, entry.smallPreviewTag == nil, !sharedPreviewsDue.contains(key),
-                  !hasPending(key, .putPreview(Data())), let main = entry.liveMain,
-                  case let ref = VariantRef(key: key, id: main.id), !previewsDue.contains(ref),
-                  FileManager.default.fileExists(atPath: previewURL(for: ref).path) else { return nil }
-            return (entry.item, previewURL(for: ref))
-        }.prefix(limit)
+        let due = Array(scanned(.smallPreviewNotShared).compactMap { photo -> (key: String, url: URL)? in
+            let key = photo.key
+            guard !sharedPreviewsDue.contains(key), !hasPending(key, .putPreview(Data())), let ref = photo.mainRef,
+                  !previewsDue.contains(ref), FileManager.default.fileExists(atPath: previewURL(for: ref).path) else { return nil }
+            return (key, previewURL(for: ref))
+        }.prefix(limit))
+        // Only these photos' records, not their entries.
+        let items = scan { try entries.items(Set(due.map(\.key))) } ?? [:]
         let store = store
         var sent = 0
         await withTaskGroup(of: String?.self) { group in
             var next = due.makeIterator()
             func start() {
-                guard let (item, url) = next.next() else { return }
+                guard let (key, url) = next.next() else { return }
+                guard let item = items[key] else { return start() }
                 group.addTask {
                     guard let data = try? Data(contentsOf: url), (try? await store.putSmallPreview(data, of: item)) != nil else { return nil }
                     return item.key
@@ -1978,10 +2000,12 @@ public actor LightsmithLibrary {
     public func onOlderVersions(of stock: UUID) -> (variants: [VariantRef], presets: [UUID]) {
         guard let latest = refinedStockRecords[stock]?.stock.version else { return ([], []) }
         let older = { (s: EditSettings) in self.isOlderVersion(s, of: stock, latest: latest) }
+        // The stock's other versions, as the columns name them.
+        let versions = Set(stockVersionRecords.keys.filter { isOlderVersion($0, of: stock, latest: latest) })
         var variants: [VariantRef] = []
-        for (key, entry) in entries {
-            for (id, variant) in entry.variants where !variant.deleted && older(variant.settings) {
-                variants.append(VariantRef(key: key, id: id))
+        for photo in versions.isEmpty ? [] : scanned(.onVersions(versions)) {
+            for row in photo.variants where isOlderVersion(row.refinedVersion, of: stock, latest: latest) {
+                variants.append(VariantRef(key: photo.key, id: row.id))
             }
         }
         let presets = presetRecords.values.map(\.preset).filter { !$0.deleted && older($0.edit.settings) }.map(\.id)
@@ -2022,7 +2046,11 @@ public actor LightsmithLibrary {
     }
 
     private func isOlderVersion(_ s: EditSettings, of stock: UUID, latest: String) -> Bool {
-        guard let version = s.refinedVersion, version != latest else { return false }
+        isOlderVersion(s.refinedVersion, of: stock, latest: latest)
+    }
+
+    private func isOlderVersion(_ version: String?, of stock: UUID, latest: String) -> Bool {
+        guard let version, version != latest else { return false }
         return stockVersionRecords[version]?.version.stock == stock
     }
 
@@ -2129,10 +2157,9 @@ public actor LightsmithLibrary {
     /// their previews are made again.
     private func stockVersionsArrived(_ ids: Set<String>) {
         guard !ids.isEmpty else { return }
-        for (key, entry) in entries {
-            for (variantID, variant) in entry.variants
-            where !variant.deleted && variant.settings.refinedVersion.map(ids.contains) == true {
-                let ref = VariantRef(key: key, id: variantID)
+        for photo in scanned(.onVersions(ids)) {
+            for row in photo.variants where row.refinedVersion.map(ids.contains) == true {
+                let ref = VariantRef(key: photo.key, id: row.id)
                 previewsDue.insert(ref)
                 tally.changedVariants.append(ref)
             }
@@ -2233,8 +2260,9 @@ public actor LightsmithLibrary {
         }
 
         // Originals this device hasn't seen yet: have they arrived?
-        for (key, entry) in entries where !entry.originalSeen {
-            if await store.originalState(named: entry.item.original.fileName, of: entry.item).exists {
+        let unseen = Set(scanned(.originalNotSeen).map(\.key))
+        for (key, item) in unseen.isEmpty ? [:] : scan({ try entries.items(unseen) }) ?? [:] {
+            if await store.originalState(named: item.original.fileName, of: item).exists {
                 entries[key]?.originalSeen = true
             }
         }

@@ -23,10 +23,18 @@ extension LightsmithLibrary {
                 for key in rebuild { entries.touch(key) }
                 return []
             }
+            // Every photo's record and bookkeeping as the scans read them, not each entry.
+            guard let photos = scan({ try entries.photos() }), let items = scan({ try entries.items() }) else {
+                for key in rebuild { entries.touch(key) }
+                return []
+            }
             removed = Set(statuses.keys).filter { !entries.contains($0) }
             for key in entries.keys where !rebuild.contains(key) {
                 guard let stored = statuses[key] else { rebuild.insert(key); continue }
-                if await originalStatus(of: key).rawValue != stored { rebuild.insert(key) }
+                guard let item = items[key], let photo = photos[key] else { continue }
+                let status = await originalStatus(of: item, seen: photo.originalSeen,
+                                                  firstSeen: Date(timeIntervalSince1970: photo.firstSeen))
+                if status.rawValue != stored { rebuild.insert(key) }
             }
         }
         let stored: [String: LibraryDatabase.Mirrored]

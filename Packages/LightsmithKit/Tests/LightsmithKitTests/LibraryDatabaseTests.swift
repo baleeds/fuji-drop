@@ -178,13 +178,18 @@ final class LibraryDatabaseTests: XCTestCase {
         var photos = try phone.database.catalogPhotos()
         XCTAssertEqual(Set(photos.keys), [a.key, b.key])
         let one = try XCTUnwrap(photos[a.key])
-        XCTAssertEqual(one.variants.map(\.id), [a.mainVariant.uuidString, warm.id.uuidString])
+        XCTAssertEqual(one.variants.map(\.id), [a.mainVariant, warm.id])
         XCTAssertEqual(one.variants.map(\.refinedVersion), [nil, "v-older"])
         XCTAssertEqual(one.variants.map(\.autoMissed), [true, false])
-        XCTAssertEqual(one.liveMain?.id, a.mainVariant.uuidString)
+        XCTAssertEqual(one.liveMain?.id, a.mainVariant)
         XCTAssertEqual(one.captureDate, a.captureDate?.timeIntervalSince1970)
         XCTAssertTrue(one.originalSeen)
-        XCTAssertEqual(photos[b.key]?.variants.map(\.id), [b.mainVariant.uuidString], "the deleted variant isn't listed")
+        XCTAssertEqual(photos[b.key]?.variants.map(\.id), [b.mainVariant], "the deleted variant isn't listed")
+        XCTAssertEqual(Set(try phone.database.catalogPhotos(.onVersions(["v-older"])).keys), [a.key])
+        XCTAssertEqual(try phone.database.catalogPhotos(.onVersions(["v-older"]))[a.key]?.variants.count, 2,
+                       "every live variant of the photos found")
+        XCTAssertEqual(Set(try phone.database.catalogPhotos(.autoMissed).keys), [a.key])
+        XCTAssertEqual(try phone.database.catalogPhotos(.originalNotSeen).count, 0)
         for key in [a.key, b.key] {
             let entry = await phone.entries[key]
             XCTAssertEqual(photos[key], LibraryDatabase.CatalogPhoto(key: key, entry: try XCTUnwrap(entry)))
@@ -286,9 +291,46 @@ final class LibraryDatabaseTests: XCTestCase {
         table[keys[1]] = nil
         XCTAssertFalse(table.contains(keys[1]))
         XCTAssertNil(table[keys[1]])
-        XCTAssertEqual(table.all.count, 7)
-        XCTAssertEqual(table.all[keys[0]]?.originalSeen, false)
+        let photos = try table.photos()
+        XCTAssertEqual(photos.count, 7)
+        XCTAssertEqual(photos[keys[0]]?.originalSeen, false, "the held write, not the saved row")
+        XCTAssertEqual(Set(try table.items().keys), Set(photos.keys))
         XCTAssertEqual(table.takeUnsaved(), [keys[0], keys[1]])
+    }
+
+    /// The scans read the database's columns (step 3), with what's written since the last save
+    /// in their place: a relaunched library finds the same as the one that wrote it.
+    func testScansReadTheColumnsAndHeldWrites() async throws {
+        var keys: [String] = []
+        let miss = AutoMiss(auto: EditSettings(), fixed: EditSettings(), counted: [], note: "", marked: clock.now, app: "test")
+        do {
+            let phone = try library("iPhone")
+            for n in 1...3 { keys.append(try await phone.keep(try keepRequest(n)).key) }
+            let found = await phone.item(keys[0])
+            let first = try XCTUnwrap(found)
+            try await phone.storePreview(previewBytes("one"), for: VariantRef(key: keys[0], id: first.mainVariant))
+            clock.advance(1)
+            try await phone.updateVariant(first.mainVariant, of: keys[0], autoMiss: .some(miss))
+            try await phone.save()
+        }
+        let phone = try library("iPhone")
+        let previewless = await phone.previewlessPhotos()
+        XCTAssertEqual(previewless, [keys[1], keys[2]].sorted())
+        var misses = await phone.autoMisses()
+        XCTAssertEqual(misses.map(\.item.key), [keys[0]])
+        let items = await phone.items
+        XCTAssertEqual(Set(items.map(\.key)), Set(keys))
+
+        // Held, not saved: the scans see it.
+        let found = await phone.item(keys[1])
+        let second = try XCTUnwrap(found)
+        clock.advance(1)
+        try await phone.updateVariant(second.mainVariant, of: keys[1], autoMiss: .some(miss))
+        misses = await phone.autoMisses()
+        XCTAssertEqual(Set(misses.map(\.item.key)), [keys[0], keys[1]])
+        try await phone.deletePhoto(keys[2])
+        let left = await phone.previewlessPhotos()
+        XCTAssertEqual(left, [keys[1]])
     }
 
     /// A catalog from before it moved into the database (`catalog.plist`) is taken in once,

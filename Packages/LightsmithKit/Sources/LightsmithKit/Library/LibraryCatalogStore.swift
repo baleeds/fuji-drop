@@ -26,7 +26,7 @@ extension LibraryDatabase {
         /// Seconds since 1970, as `PhotoRow.captureDate`.
         var captureDate: Double?
         /// As the record names it: it may be deleted (`liveMain`).
-        var mainVariant: String
+        var mainVariant: UUID?
         var previewTag: String?
         var smallPreviewTag: String?
         var originalSeen: Bool
@@ -40,11 +40,14 @@ extension LibraryDatabase {
         var liveMain: CatalogVariant? {
             variants.first { $0.id == mainVariant } ?? variants.first
         }
+
+        /// `liveMain`, as a variant of this photo.
+        var mainRef: VariantRef? { liveMain.map { VariantRef(key: key, id: $0.id) } }
     }
 
     /// A live variant as the scans read it.
     struct CatalogVariant: Equatable, Sendable {
-        var id: String
+        var id: UUID
         /// Seconds since 1970.
         var created: Double
         /// The refined stock version its recipe is on (`EditSettings.refinedVersion`).
@@ -103,22 +106,25 @@ extension LibraryDatabase {
         }
     }
 
-    /// The columns of every photo in the catalog, by key.
-    func catalogPhotos() throws -> [String: CatalogPhoto] {
+    /// The columns of the photos `scan` asks for, by key.
+    func catalogPhotos(_ scan: CatalogScan = .every) throws -> [String: CatalogPhoto] {
         try pool.read { db in
+            let condition = scan.condition.map { "WHERE \($0)" } ?? ""
             var photos: [String: CatalogPhoto] = [:]
             for row in try Row.fetchAll(db, sql: """
-                SELECT key, captureDate, mainVariant, previewTag, smallPreviewTag, originalSeen, firstSeen FROM catalogEntry
-                """) {
+                SELECT key, captureDate, mainVariant, previewTag, smallPreviewTag, originalSeen, firstSeen FROM catalogEntry e \(condition)
+                """, arguments: scan.arguments) {
                 let key: String = row["key"]
-                photos[key] = CatalogPhoto(key: key, captureDate: row["captureDate"], mainVariant: row["mainVariant"],
+                photos[key] = CatalogPhoto(key: key, captureDate: row["captureDate"], mainVariant: UUID(uuidString: row["mainVariant"]),
                                            previewTag: row["previewTag"], smallPreviewTag: row["smallPreviewTag"],
                                            originalSeen: row["originalSeen"], firstSeen: row["firstSeen"], variants: [])
             }
+            let ofThose = scan.condition.map { " WHERE key IN (SELECT key FROM catalogEntry e WHERE \($0))" } ?? ""
             for row in try Row.fetchAll(db, sql: """
-                SELECT key, id, created, refinedVersion, autoMissed FROM catalogVariant ORDER BY key, created, id
-                """) {
-                photos[row["key"]]?.variants.append(CatalogVariant(id: row["id"], created: row["created"],
+                SELECT key, id, created, refinedVersion, autoMissed FROM catalogVariant\(ofThose) ORDER BY key, created, id
+                """, arguments: scan.arguments) {
+                guard let id = UUID(uuidString: row["id"]) else { continue }
+                photos[row["key"]]?.variants.append(CatalogVariant(id: id, created: row["created"],
                                                                    refinedVersion: row["refinedVersion"], autoMissed: row["autoMissed"]))
             }
             return photos
@@ -159,7 +165,7 @@ extension LibraryDatabase {
             INSERT OR REPLACE INTO catalogEntry
             (key, entry, item, captureDate, mainVariant, previewTag, smallPreviewTag, originalSeen, firstSeen)
             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
-            """).execute(arguments: [photo.key, row.entry, row.item, photo.captureDate, photo.mainVariant, photo.previewTag,
+            """).execute(arguments: [photo.key, row.entry, row.item, photo.captureDate, photo.mainVariant?.uuidString ?? "", photo.previewTag,
                                      photo.smallPreviewTag, photo.originalSeen, photo.firstSeen])
         try insertVariants(of: photo, db)
     }
@@ -169,7 +175,7 @@ extension LibraryDatabase {
             INSERT INTO catalogVariant (key, id, created, refinedVersion, autoMissed) VALUES (?, ?, ?, ?, ?)
             """)
         for variant in photo.variants {
-            try insert.execute(arguments: [photo.key, variant.id, variant.created, variant.refinedVersion, variant.autoMissed])
+            try insert.execute(arguments: [photo.key, variant.id.uuidString, variant.created, variant.refinedVersion, variant.autoMissed])
         }
     }
 
@@ -221,7 +227,7 @@ extension LibraryDatabase {
             """)
         for (key, _) in stored {
             guard let photo = rows[key]?.photo, let item = rows[key]?.item else { try deleteCatalogRow(key, db); continue }
-            try update.execute(arguments: [item, photo.captureDate, photo.mainVariant, photo.previewTag, photo.smallPreviewTag,
+            try update.execute(arguments: [item, photo.captureDate, photo.mainVariant?.uuidString ?? "", photo.previewTag, photo.smallPreviewTag,
                                            photo.originalSeen, photo.firstSeen, key])
             try db.cachedStatement(sql: "DELETE FROM catalogVariant WHERE key = ?").execute(arguments: [key])
             try insertVariants(of: photo, db)
@@ -246,11 +252,43 @@ extension LibraryDatabase.CatalogPhoto {
     init(key: String, entry: LightsmithLibrary.Entry) {
         let live = entry.liveVariants
         self.init(key: key, captureDate: entry.item.captureDate?.timeIntervalSince1970,
-                  mainVariant: entry.item.mainVariant.uuidString, previewTag: entry.previewTag,
+                  mainVariant: entry.item.mainVariant, previewTag: entry.previewTag,
                   smallPreviewTag: entry.smallPreviewTag, originalSeen: entry.originalSeen,
                   firstSeen: entry.firstSeen.timeIntervalSince1970,
-                  variants: live.map { LibraryDatabase.CatalogVariant(id: $0.id.uuidString, created: $0.created.timeIntervalSince1970,
+                  variants: live.map { LibraryDatabase.CatalogVariant(id: $0.id, created: $0.created.timeIntervalSince1970,
                                                                       refinedVersion: $0.settings.refinedVersion,
                                                                       autoMissed: $0.autoMiss != nil) })
+    }
+}
+
+/// Which photos a scan reads (`LibraryDatabase.catalogPhotos(_:)`): a condition on the stored
+/// rows (`catalogEntry e`), and the same test of a photo written since the last save
+/// (`LightsmithLibrary.EntryTable.photos(_:)`).
+struct CatalogScan {
+    var condition: String?
+    var arguments: StatementArguments = []
+    var test: (LibraryDatabase.CatalogPhoto) -> Bool
+
+    static var every: CatalogScan { CatalogScan(condition: nil) { _ in true } }
+    /// The store has the photo's shared preview.
+    static var previewShared: CatalogScan { CatalogScan(condition: "e.previewTag IS NOT NULL") { $0.previewTag != nil } }
+    static var previewNotShared: CatalogScan { CatalogScan(condition: "e.previewTag IS NULL") { $0.previewTag == nil } }
+    /// The store has the shared preview but not its small copy.
+    static var smallPreviewNotShared: CatalogScan {
+        CatalogScan(condition: "e.previewTag IS NOT NULL AND e.smallPreviewTag IS NULL") { $0.previewTag != nil && $0.smallPreviewTag == nil }
+    }
+    static var originalNotSeen: CatalogScan { CatalogScan(condition: "NOT e.originalSeen") { !$0.originalSeen } }
+    static var autoMissed: CatalogScan {
+        CatalogScan(condition: "EXISTS (SELECT 1 FROM catalogVariant v WHERE v.key = e.key AND v.autoMissed)") {
+            $0.variants.contains(where: \.autoMissed)
+        }
+    }
+
+    /// Photos with a live variant on one of these refined stock versions.
+    static func onVersions(_ ids: Set<String>) -> CatalogScan {
+        let json = String(decoding: (try? JSONEncoder().encode(Array(ids))) ?? Data("[]".utf8), as: UTF8.self)
+        return CatalogScan(condition: """
+            EXISTS (SELECT 1 FROM catalogVariant v WHERE v.key = e.key AND v.refinedVersion IN (SELECT value FROM json_each(?)))
+            """, arguments: [json]) { $0.variants.contains { $0.refinedVersion.map(ids.contains) == true } }
     }
 }
