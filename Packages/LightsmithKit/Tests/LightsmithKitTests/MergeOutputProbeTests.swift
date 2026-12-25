@@ -25,7 +25,9 @@ final class MergeOutputProbeTests: XCTestCase {
             throw XCTSkip("Set LIGHTSMITH_SAMPLES=1 with RAF folders in samples/bracket/.")
         }
         let fm = FileManager.default
-        let groupsDir = FilmPathProbeTests.repoRoot.appendingPathComponent("samples/bracket", isDirectory: true)
+        // LIGHTSMITH_GROUPS: another folder of groups (relative to the repo), e.g. "samples".
+        let groupsDir = FilmPathProbeTests.repoRoot.appendingPathComponent(
+            ProcessInfo.processInfo.environment["LIGHTSMITH_GROUPS"] ?? "samples/bracket", isDirectory: true).resolvingSymlinksInPath()
         let only = ProcessInfo.processInfo.environment["LIGHTSMITH_ONLY"]
         guard fm.fileExists(atPath: groupsDir.path) else { throw XCTSkip("No samples/bracket/ folder.") }
         let groups = try fm.contentsOfDirectory(at: groupsDir, includingPropertiesForKeys: [.isDirectoryKey])

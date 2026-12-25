@@ -157,9 +157,14 @@ Not yet measured: an X-T4 backing on the phone.
   6.2 / 7.2 / 12.9 / 5.3 / 9.4 / 9.2; X-T4 5.4 / 7.2 / 23.8 / 6.8 / 73.0 / 10.6 / 6.6 / 8.0.
 - Brightness (G) matches within 0.01 stops on the X-T1 and X-E2. The X-T4 is 0.15 stops darker
   and X-E1 DSCF0003 0.11 stops darker.
+- **Merges and DNG saves carry the profile too (Dec 25).** `LinearOutput` had written LibRaw's
+  single matrix, so their saturated reds rendered bluer and lighter than the RAF's. X-T1 burst
+  (`samples/merge-reds-work`), mean sRGB of red pixels in the editor: RAF 102/23/13; merge
+  107/25/28 before, 102/22/14 after. The merged data itself matched the reference frame. ΔE2000
+  mean against the RAF: single-frame DNG save 2.3 → 0.9, merge 3.6 → 2.7.
+- **Bodies (Dec 25):** the owner shoots only the X-T1, X-E2, X-E1 and X-T4; no fits for others.
 - **Open:** the X-E1 and X-T4 at warm white balances (14–24 % at 3000 K). Warm-lit RAFs from
-  those bodies would show whether a Standard A fit can work. Other X-Trans bodies (X-T2, X-T3,
-  X-Pro, …) have no fit yet and use LibRaw's matrix.
+  those bodies would show whether a Standard A fit can work.
 
 ### 2. LibRaw for every RAF edit: built (Dec 14)
 

@@ -29,6 +29,9 @@ enum LinearOutput {
                       metadataFrom raw: URL, name: String, into directory: URL, jpegLongEdge: Double? = nil,
                       compression: DNGWriter.Compression) throws -> Files {
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        // The camera's own matrices, as the editor's RAF backing has them (`LibRawBacking`):
+        // with LibRaw's single Adobe matrix, saturated reds render bluer and lighter than the RAF.
+        let profile = DCPProfile(model: image.model)
         // A smaller DNG to render the preview from: half size when it also makes the JPEG.
         let small = downsample(image, factor: jpegLongEdge == nil ? 4 : 2)
         let probe = directory.appendingPathComponent("\(name)-probe.dng")
@@ -47,7 +50,7 @@ enum LinearOutput {
             // Its own file: the render below mustn't read Core Image's cache of this one.
             let unmatched = directory.appendingPathComponent("\(name)-unmatched.dng")
             defer { try? FileManager.default.removeItem(at: unmatched) }
-            try DNGWriter.write(small, to: unmatched, baselineExposure: 0, preview: nil)
+            try DNGWriter.write(small, to: unmatched, baselineExposure: 0, preview: nil, profile: profile)
             if let filter = CIRAWFilter(imageURL: unmatched) {
                 baseline = Double(RAWRenderer.matchExposure(filter, to: camera, passes: 3, range: -4...8, draft: false))
                 from = "camera JPEG"
@@ -56,14 +59,15 @@ enum LinearOutput {
 
         // The preview (and a small JPEG) rendered from the smaller DNG as the JPEG is: one
         // editor render. A full-size JPEG is rendered from the DNG itself.
-        try DNGWriter.write(small, to: probe, baselineExposure: baseline, preview: nil)
+        try DNGWriter.write(small, to: probe, baselineExposure: baseline, preview: nil, profile: profile)
         var rendered: CGImage?, note = ""
         do { rendered = try RAWRenderer.renderImage(from: probe, longEdge: jpegLongEdge) } catch {
             note = "; preview render failed: \(error.localizedDescription)"
         }
         let preview = rendered.flatMap { Self.preview($0, maxSide: 1024) }
         let dng = directory.appendingPathComponent("\(name).DNG")
-        try DNGWriter.write(image, to: dng, baselineExposure: baseline, preview: preview, compression: compression)
+        try DNGWriter.write(image, to: dng, baselineExposure: baseline, preview: preview, compression: compression,
+                            profile: profile)
         let jpeg = directory.appendingPathComponent("\(name).JPG")
         // The probe's render when it's the JPEG's size, else from the DNG (at the asked size).
         let shown = try (jpegLongEdge == nil ? nil : rendered) ?? RAWRenderer.renderImage(from: dng, longEdge: jpegLongEdge)
