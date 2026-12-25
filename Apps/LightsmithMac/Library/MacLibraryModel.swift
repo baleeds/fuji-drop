@@ -27,6 +27,20 @@ final class MacLibraryModel: ObservableObject {
     /// The toolbar's filters (`LibraryFeed.filter`), in every scope: what they let through shows
     /// with the feed's next revision.
     @Published var filter = LibraryFilter() { didSet { session.feed.filter = filter } }
+
+    /// More Like This: the photos most like `key` (with the other filters), in the grid of all
+    /// photos, `key` current.
+    func moreLikeThis(_ key: String) {
+        filter.similar = key
+        choose(.all)
+        showGrid()
+        gridTop = key
+    }
+
+    /// The photo More Like This is showing photos like, by name.
+    var similarName: String? {
+        filter.similar.map { listing.libraryPhotos[$0]?.name ?? CullingModel.Shot.name(fromKey: $0) }
+    }
     /// The days `scope` covers, newest first, and every photo in them in time order: what the
     /// grid shows, the gallery pages through and its film strip holds. Kept here, not worked
     /// out on each redraw.

@@ -16,13 +16,20 @@ public struct LibraryFilter: Hashable, Codable, Sendable {
         }
     }
 
+    /// How the main variant is edited.
     public enum Edited: String, Codable, Sendable, CaseIterable {
         case any, edited, unedited
+        /// Exactly as Auto set it.
+        case autoOnly
+        /// Edited, and not only by Auto.
+        case byHand
         public var title: String {
             switch self {
             case .any: "Any"
             case .edited: "Edited"
             case .unedited: "Not edited"
+            case .autoOnly: "Auto only"
+            case .byHand: "By hand"
             }
         }
     }
@@ -108,6 +115,16 @@ public struct LibraryFilter: Hashable, Codable, Sendable {
     public var edited = Edited.any
     /// Leaves out what Vision calls a utility shot (receipts, screenshots, documents).
     public var hideUtility = false
+    /// The main variant's edit uses masks.
+    public var hasMasks = false
+    /// A variant is marked an Auto Miss.
+    public var autoMissed = false
+    /// More than one variant.
+    public var hasVariants = false
+    /// More Like This: the photo (by key) whose nearest photos by feature print
+    /// (`LibraryDatabase.similarCount` of them, itself among them) are let through, among those
+    /// the other filters let through.
+    public var similar: String?
 
     public init() {}
 
@@ -121,7 +138,7 @@ public struct LibraryFilter: Hashable, Codable, Sendable {
 
     /// Whether it asks anything of the index (so photos not measured yet can't match).
     public var usesIndex: Bool {
-        !keywords.isEmpty || quality != .any || sharpOnly || faces != .any || hideUtility
+        !keywords.isEmpty || quality != .any || sharpOnly || faces != .any || hideUtility || similar != nil
     }
 }
 
@@ -181,6 +198,7 @@ extension LibraryDatabase {
     /// The photos `filter` lets through, by key, judged by each photo's best index row
     /// (`PhotoAnalysis.isBetter`); nil when it asks nothing.
     public func keys(matching filter: LibraryFilter) throws -> Set<String>? {
+        if filter.similar == nil { forgetPrints() }
         guard !filter.isEmpty else { return nil }
         return try pool.read { db in
             var clauses: [String] = []
@@ -222,24 +240,37 @@ extension LibraryDatabase {
             }
             switch filter.edited {
             case .any: break
-            case .edited: add("v.isEdited = 1")
-            case .unedited: add("v.isEdited = 0")
+            case .edited: add("v.edit != ?", [LibraryListing.VariantEntry.Edit.unedited.rawValue])
+            case .unedited: add("v.edit = ?", [LibraryListing.VariantEntry.Edit.unedited.rawValue])
+            case .autoOnly: add("v.edit = ?", [LibraryListing.VariantEntry.Edit.auto.rawValue])
+            case .byHand: add("v.edit = ?", [LibraryListing.VariantEntry.Edit.hand.rawValue])
             }
+            if filter.hasMasks { add("v.hasMasks = 1") }
+            if filter.autoMissed { add("EXISTS (SELECT 1 FROM variant w WHERE w.key = p.key AND w.autoMissed = 1)") }
+            if filter.hasVariants { add("EXISTS (SELECT 1 FROM variant w WHERE w.key = p.key AND w.isMain = 0)") }
             if filter.hideUtility { add("COALESCE(a.isUtility, 0) = 0") }
             if filter.usesIndex { add("a.key IS NOT NULL") }
             let sql = """
-                SELECT p.key, a.previewPixels, a.sharpness FROM photo p
+                SELECT p.key, a.previewPixels, a.sharpness, a.device, a.analysedAt FROM photo p
                 LEFT JOIN best a ON a.key = p.key
                 LEFT JOIN variant v ON v.key = p.key AND v.isMain = 1
                 WHERE \(clauses.isEmpty ? "1" : clauses.joined(separator: " AND "))
                 """
-            let rows = try Row.fetchAll(db, sql: sql, arguments: StatementArguments(arguments.map { $0.databaseValue }))
-            guard filter.sharpOnly else { return Set(rows.map { $0[0] as String }) }
-            let floors = try softestQuarter(db)
-            return Set(rows.compactMap { row -> String? in
-                guard let sharpness = row[2] as Double?, let pixels = row[1] as Int? else { return nil }
-                return sharpness >= (floors[Self.previewSize(pixels)] ?? -.infinity) ? row[0] : nil
-            })
+            var rows = try Row.fetchAll(db, sql: sql, arguments: StatementArguments(arguments.map { $0.databaseValue }))
+            if filter.sharpOnly {
+                let floors = try softestQuarter(db)
+                rows = rows.filter { row in
+                    guard let sharpness = row[2] as Double?, let pixels = row[1] as Int? else { return false }
+                    return sharpness >= (floors[Self.previewSize(pixels)] ?? -.infinity)
+                }
+            }
+            guard let similar = filter.similar else { return Set(rows.map { $0[0] as String }) }
+            // Each candidate's best row, from this query: the prints are read by it.
+            var candidates: [String: PrintSource] = [:]
+            for row in rows {
+                if let device = row[3] as String?, let at = row[4] as Double? { candidates[row[0]] = PrintSource(device: device, analysedAt: at) }
+            }
+            return Set(try nearest(to: similar, among: candidates, limit: Self.similarCount, db))
         }
     }
 

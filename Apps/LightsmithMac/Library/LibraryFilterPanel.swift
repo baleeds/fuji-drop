@@ -30,6 +30,18 @@ private struct LibraryFilterPanel: View {
 
     var body: some View {
         Form {
+            if let name = model.similarName {
+                Section {
+                    LabeledContent("Like \(name)") {
+                        Button("Remove") { model.filter.similar = nil }
+                    }
+                } header: {
+                    Text("More Like This")
+                } footer: {
+                    Text(LibraryDatabase.similarExplanation)
+                        .foregroundStyle(.secondary)
+                }
+            }
             Section("Date") {
                 optionalDate("From", \.from)
                 optionalDate("To", \.to)
@@ -68,6 +80,10 @@ private struct LibraryFilterPanel: View {
                 Picker("Edited", selection: $model.filter.edited) {
                     ForEach(LibraryFilter.Edited.allCases, id: \.self) { Text($0.title) }
                 }
+                .help("Auto only: exactly as Auto set it. By hand: anything else edited.")
+                Toggle("With masks", isOn: $model.filter.hasMasks)
+                Toggle("Marked Auto Miss", isOn: $model.filter.autoMissed)
+                Toggle("With variants", isOn: $model.filter.hasVariants)
             }
             HStack {
                 Spacer()

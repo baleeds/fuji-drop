@@ -30,6 +30,8 @@ public final class LibraryIndexer: ObservableObject {
     private var runID = 0
     private nonisolated static let batch = 8
     private static let revisionBatches = 8
+    /// Batches in a row with nothing written before a run gives up.
+    private static let fruitlessBatches = 4
 
     public init() {}
 
@@ -98,25 +100,38 @@ public final class LibraryIndexer: ObservableObject {
         defer { if runID == id { running = false } }
         let device = library?.device.id.uuidString ?? ""
         var batches = 0
+        // Photos this run couldn't measure (preview not ready or not fetchable): passed over, so
+        // a few stuck newest photos don't hold back every older one.
+        var skipped: Set<String> = []
+        var fruitless = 0
         while let library, allowed, !paused, !Task.isCancelled {
             let pixels = library.keepsEveryFullPreview ? LibraryKeeping.previewPixels : PreviewTiers.smallPixels
             let seen = changes
-            let due = await Task.detached { try? library.database.dueAnalyses(limit: Self.batch, device: device, pixels: pixels) }.value ?? []
+            let limit = Self.batch + skipped.count, passedOver = skipped
+            let due = (await Task.detached { try? library.database.dueAnalyses(limit: limit, device: device, pixels: pixels) }.value ?? [])
+                .filter { !passedOver.contains($0.key) }
             if due.isEmpty {
                 // The library changed while it looked (the change found this run going): again.
                 if changes != seen { continue }
-                // Nothing left until the library changes again.
-                if runID == id { caughtUp = true }
+                // Nothing left until the library changes again (photos passed over: the next
+                // change tries them again).
+                if runID == id, skipped.isEmpty { caughtUp = true }
                 break
             }
             var progressed = false
             for item in due {
                 guard self.library === library, allowed, !paused, !Task.isCancelled else { break }
-                if await Self.index(item, in: library, device: device) { progressed = true }
+                if await Self.index(item, in: library, device: device) { progressed = true } else { skipped.insert(item.key) }
             }
-            // Nothing written (previews not ready, or the database refusing): stop rather than
-            // look at the same photos again at once, forever; the next change tries again.
-            if !progressed { break }
+            // Nothing written this batch: the next one looks past these photos, but a few such
+            // batches in a row end the run (offline with many previews missing, or the database
+            // refusing writes); the next change tries again.
+            if !progressed {
+                fruitless += 1
+                if fruitless >= Self.fruitlessBatches { break }
+                continue
+            }
+            fruitless = 0
             batches += 1
             if batches % Self.revisionBatches == 0 {
                 await refreshProgress()

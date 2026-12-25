@@ -1,3 +1,4 @@
+import GRDB
 @testable import LightsmithKit
 import XCTest
 
@@ -175,6 +176,91 @@ final class LibraryIndexTests: XCTestCase {
         let listing = LibraryListing(libraryPhotos: photos)
         let filtered = try keys { $0.keywords = ["dog"] }
         XCTAssertEqual(listing.days(matching: LibraryQuery(), filtered: filtered).flatMap(\.libraryPhotos), [b.key])
+    }
+
+    /// Edit state from the records (step 6): Auto only or by hand, masks, Auto Miss, variants.
+    func testFiltersByEditState() async throws {
+        let phone = try library("iPhone")
+        let plain = try await phone.keep(try keepRequest(1))
+        let auto = try await phone.keep(try keepRequest(2))
+        let hand = try await phone.keep(try keepRequest(3))
+        var autoSettings = EditSettings()
+        autoSettings.exposure = 0.4
+        clock.advance(1)
+        try await phone.updateVariant(auto.mainVariant, of: auto.key, settings: autoSettings, auto: .some(autoSettings))
+        var handSettings = autoSettings
+        handSettings.contrast = 0.2
+        handSettings.layers.append(Mask(id: UUID(), mask: AutoMaskRef(.sky), adjustments: .init(temperature: 0.3)))
+        let miss = AutoMiss(auto: autoSettings, fixed: handSettings, counted: [], note: "", marked: clock.now, app: "test")
+        try await phone.updateVariant(hand.mainVariant, of: hand.key, settings: handSettings, auto: .some(autoSettings),
+                                      autoMiss: .some(miss))
+        try await phone.createVariant(of: plain.key, name: "B&W", settings: EditSettings())
+        await phone.updateMirror()
+
+        func keys(_ change: (inout LibraryFilter) -> Void) throws -> Set<String>? {
+            var filter = LibraryFilter()
+            change(&filter)
+            return try phone.database.keys(matching: filter)
+        }
+        XCTAssertEqual(try keys { $0.edited = .autoOnly }, [auto.key])
+        XCTAssertEqual(try keys { $0.edited = .byHand }, [hand.key])
+        XCTAssertEqual(try keys { $0.edited = .edited }, [auto.key, hand.key])
+        XCTAssertEqual(try keys { $0.hasMasks = true }, [hand.key])
+        XCTAssertEqual(try keys { $0.autoMissed = true }, [hand.key])
+        XCTAssertEqual(try keys { $0.hasVariants = true }, [plain.key])
+    }
+
+    /// More Like This (step 6): the nearest photos by feature print, the photo itself first.
+    func testMoreLikeThisRanksByFeaturePrint() async throws {
+        let phone = try library("iPhone")
+        let items = [try await phone.keep(try keepRequest(1)), try await phone.keep(try keepRequest(2)),
+                     try await phone.keep(try keepRequest(3)), try await phone.keep(try keepRequest(4))]
+        await phone.updateMirror()
+        let photos = try phone.mirroredPhotos()
+        // Two near-alike pictures, one unlike them; the fourth photo isn't measured.
+        let pictures = [try picture(red: 0.8, split: 32), try picture(red: 0.78, split: 34), try picture(red: 0.1, split: 8, checks: true)]
+        for (item, image) in zip(items, pictures) {
+            let print = try FeaturePrinter.featurePrint(of: image)
+            var row = analysis(item.key, change: photos[item.key]!.main!.change, pixels: 640, at: 1)
+            row.printRevision = print.revision
+            row.print = print.archived()
+            try phone.database.write(row)
+        }
+        let all = try await phone.database.pool.read { db in
+            try Row.fetchAll(db, sql: "SELECT key, device, analysedAt FROM best").reduce(into: [String: LibraryDatabase.PrintSource]()) {
+                $0[$1[0]] = LibraryDatabase.PrintSource(device: $1[1], analysedAt: $1[2])
+            }
+        }
+        let nearest = try await phone.database.pool.read { try phone.database.nearest(to: items[0].key, among: all, limit: 2, $0) }
+        XCTAssertEqual(nearest, [items[0].key, items[1].key])
+        // Again: from the decoded prints kept since.
+        let again = try await phone.database.pool.read { try phone.database.nearest(to: items[0].key, among: all, limit: 3, $0) }
+        XCTAssertEqual(again, [items[0].key, items[1].key, items[2].key])
+
+        var filter = LibraryFilter()
+        filter.similar = items[0].key
+        XCTAssertEqual(try phone.database.keys(matching: filter), Set(items.prefix(3).map(\.key)), "not the unmeasured photo")
+        filter.similar = items[3].key
+        XCTAssertEqual(try phone.database.keys(matching: filter), [], "unmeasured: the index filter leaves it out too")
+    }
+
+    private func picture(red: CGFloat, split: Int, checks: Bool = false) throws -> CGImage {
+        let ctx = try XCTUnwrap(CGContext(data: nil, width: 64, height: 64, bitsPerComponent: 8, bytesPerRow: 0,
+                                          space: CGColorSpaceCreateDeviceRGB(),
+                                          bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+        ctx.setFillColor(CGColor(red: 1 - red, green: 0.9, blue: red, alpha: 1))
+        ctx.fill(CGRect(x: 0, y: 0, width: 64, height: 64))
+        ctx.setFillColor(CGColor(red: red, green: 0.2, blue: 0.1, alpha: 1))
+        if checks {
+            for x in stride(from: 0, to: 64, by: split) {
+                for y in stride(from: 0, to: 64, by: split) where (x / split + y / split) % 2 == 0 {
+                    ctx.fill(CGRect(x: x, y: y, width: split, height: split))
+                }
+            }
+        } else {
+            ctx.fill(CGRect(x: 0, y: 0, width: split, height: 64))
+        }
+        return try XCTUnwrap(ctx.makeImage())
     }
 
     /// The feed answers its filters, and asks again after any change (an edit: Edited) and as

@@ -133,6 +133,7 @@ private struct RootContent: View {
             libraryPath = library.restorePlace(over: libraryPath)
         }
         .onChange(of: scenePhase) { if scenePhase == .background { library.savePlace(libraryPath) } }
+        .onChange(of: library.toDays) { libraryPath = [] }
     }
 
     @ToolbarContentBuilder private var toolbar: some ToolbarContent {

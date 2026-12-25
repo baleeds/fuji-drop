@@ -39,11 +39,28 @@ public struct LibraryListing: Sendable {
         public let change: String
         public let state: ExportState
         public let isMain: Bool
-        public let isEdited: Bool
+        /// How it's edited: not at all, only by Auto, or by hand.
+        public let edit: Edit
+        /// Its edit uses masks (drawn, smart or the portrait tool's).
+        public let hasMasks: Bool
+        /// The owner marked it an Auto Miss.
+        public let autoMissed: Bool
+        public var isEdited: Bool { edit != .unedited }
         /// The preview's width over height, read from its header; nil until it's here.
         public let aspect: Double?
 
         public var ref: VariantRef { VariantRef(key: key, id: id) }
+
+        public enum Edit: String, Sendable {
+            case unedited
+            /// Exactly as Auto set it, nothing moved since.
+            case auto
+            case hand
+
+            init(_ variant: Variant) {
+                if variant.isUnedited { self = .unedited } else { self = variant.auto == variant.settings ? .auto : .hand }
+            }
+        }
 
         private static let aspects = AspectCache()
 
@@ -67,7 +84,9 @@ public struct LibraryListing: Sendable {
             aspect = here ? Self.aspects.value(for: previewVersion) { ImageLoading.aspect(at: url) } : nil
             state = variant.exportState
             self.isMain = isMain
-            isEdited = !variant.isUnedited
+            edit = Edit(variant)
+            hasMasks = variant.settings.usesMasks
+            autoMissed = variant.autoMiss != nil
         }
 
         /// A variant as the database mirrored it (`LibraryDatabase.VariantRow`).
@@ -80,7 +99,9 @@ public struct LibraryListing: Sendable {
             change = row.change
             state = ExportState(rawValue: row.exportState) ?? .never
             isMain = row.isMain
-            isEdited = row.isEdited
+            edit = Edit(rawValue: row.edit) ?? .unedited
+            hasMasks = row.hasMasks
+            autoMissed = row.autoMissed
             aspect = row.aspect
         }
 

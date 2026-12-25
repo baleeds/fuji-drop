@@ -64,6 +64,11 @@ extension LibraryDatabase {
 
     private static let emptyDigest = "0"
 
+    /// Whether the mirror holds any photo (it's empty while a migration's rebuild is due).
+    func hasMirroredPhotos() throws -> Bool {
+        try pool.read { db in try Bool.fetchOne(db, sql: "SELECT EXISTS (SELECT 1 FROM photo)") ?? false }
+    }
+
     /// `month`'s file went to the store as `digest` says.
     func indexMonthSent(_ month: String, digest: String) throws {
         try pool.write { db in

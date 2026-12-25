@@ -2059,6 +2059,9 @@ public actor LightsmithLibrary {
     /// says what's due.
     private func sendIndexMonths() async {
         let database = database, device = device.id
+        // The mirror cleared to be rebuilt (a migration) and not filled yet: every month would
+        // go out empty, and other devices would drop this device's rows. Sent once it's filled.
+        guard entries.keys.isEmpty || (try? database.hasMirroredPhotos()) == true else { return }
         guard let due = try? await Task.detached(operation: { try database.indexMonthsToSend() }).value else { return }
         for (month, digest) in due {
             do {

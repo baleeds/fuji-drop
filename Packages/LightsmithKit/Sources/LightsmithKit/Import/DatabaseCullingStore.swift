@@ -38,10 +38,22 @@ public final class DatabaseCullingStore: CullingStore {
             queue = try Self.open(url)
         } catch let error as DatabaseError where [.SQLITE_BUSY, .SQLITE_LOCKED].contains(error.resultCode.primaryResultCode) {
             // In use (another window's store writing): not broken, so not deleted. In memory for
-            // this launch; the file and UserDefaults keep what they hold.
+            // this launch, starting from what the file holds (read only), so culling still shows
+            // its picks; this launch's changes aren't saved.
             LightsmithLibrary.log.error("Culling store busy, in memory this launch: \(error.localizedDescription, privacy: .public)")
             queue = try! DatabaseQueue()
             try? Self.migrator.migrate(queue)
+            var readOnly = Configuration()
+            readOnly.readonly = true
+            if let file = try? DatabaseQueue(path: url.path, configuration: readOnly),
+               let rows = try? file.read({ db in try Row.fetchAll(db, sql: "SELECT kind, key, value FROM entry") }) {
+                try? queue.write { db in
+                    for row in rows {
+                        try db.execute(sql: "INSERT OR REPLACE INTO entry (kind, key, value) VALUES (?, ?, ?)",
+                                       arguments: [row["kind"] as String, row["key"] as String, row["value"] as String?])
+                    }
+                }
+            }
             persistent = false
         } catch {
             LightsmithLibrary.log.error("Culling store unusable, made again: \(error.localizedDescription, privacy: .public)")

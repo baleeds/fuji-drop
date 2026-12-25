@@ -71,7 +71,8 @@ extension LightsmithLibrary {
             LibraryDatabase.VariantRow(
                 id: entry.id.uuidString, key: photo.id, position: position, name: entry.name, change: entry.change,
                 previewVersion: entry.previewVersion, previewIsStandIn: entry.previewURL != previewURL(for: entry.ref),
-                exportState: entry.state.rawValue, isMain: entry.isMain, isEdited: entry.isEdited, aspect: entry.aspect)
+                exportState: entry.state.rawValue, isMain: entry.isMain, isEdited: entry.isEdited, aspect: entry.aspect,
+                edit: entry.edit.rawValue, hasMasks: entry.hasMasks, autoMissed: entry.autoMissed)
         }
         let row = LibraryDatabase.PhotoRow(
             key: photo.id, name: photo.name, captureDate: photo.date?.timeIntervalSince1970,

@@ -232,7 +232,9 @@ public final class LibraryFeed: ObservableObject {
 
     /// The photos `filter` lets through (nil: it asks nothing), read off the main actor.
     private static func keys(_ library: LightsmithLibrary, _ filter: LibraryFilter) async -> Set<String>? {
-        guard !filter.isEmpty else { return nil }
+        // More Like This off with nothing else asked: the database isn't asked, so its decoded
+        // prints are let go here.
+        guard !filter.isEmpty else { library.database.forgetPrints(); return nil }
         return await Task.detached { try? library.database.keys(matching: filter) }.value ?? []
     }
 

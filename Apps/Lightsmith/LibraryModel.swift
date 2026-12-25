@@ -57,6 +57,19 @@ final class LibraryModel: ObservableObject {
     /// The days screen's filters (`LibraryFeed.filter`): what they let through shows with the
     /// feed's next revision.
     @Published var filter = LibraryFilter() { didSet { AppLibrary.shared.feed.filter = filter } }
+    /// Changes when the Library should go back to its days (More Like This shows its photos there).
+    @Published private(set) var toDays = 0
+
+    /// More Like This: the photos most like `key` (with the other filters), on the days screen.
+    func moreLikeThis(_ key: String) {
+        filter.similar = key
+        toDays += 1
+    }
+
+    /// The photo More Like This is showing photos like, by name.
+    var similarName: String? {
+        filter.similar.map { libraryPhotos[$0]?.name ?? CullingModel.Shot.name(fromKey: $0) }
+    }
     /// The library as the feed last gave it (`LibrarySession.feed`), before the search.
     private var listing = LibraryListing()
     /// Something the owner asked for failed (a delete, a variant change): shown, then cleared.

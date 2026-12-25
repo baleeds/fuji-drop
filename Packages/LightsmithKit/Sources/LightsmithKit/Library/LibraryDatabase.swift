@@ -1,5 +1,6 @@
 import Foundation
 import GRDB
+import Synchronization
 
 /// The library's database on this device (docs/LIBRARY-INDEX-PLAN.md): a cache, never the
 /// truth. It mirrors what the Library screens need from the catalog's records (each photo and
@@ -20,6 +21,8 @@ public final class LibraryDatabase: Sendable {
     /// Made now (there was none, or it was unusable): what came from other devices (their
     /// index files) must be read again.
     let isNew: Bool
+    /// Feature prints decoded for More Like This (`LibrarySimilar.swift`), kept between searches.
+    let prints = Mutex<[String: LibraryDatabase.CachedPrint]>([:])
 
     /// Opens (or makes) the database at `url`. One that can't be opened or brought up to date
     /// is deleted and made again: it holds nothing that isn't elsewhere.
@@ -99,6 +102,8 @@ public final class LibraryDatabase: Sendable {
         }
         migrator.registerMigration("v2: index by device") { db in
             // Camera fields as columns, for filters. The mirror is rebuilt to fill them.
+            // (Variants first: foreign keys are off in migrations, so nothing cascades.)
+            try db.execute(sql: "DELETE FROM variant")
             try db.execute(sql: "DELETE FROM photo")
             try db.alter(table: "photo") { t in
                 t.add(column: "cameraModel", .text)
@@ -199,6 +204,20 @@ public final class LibraryDatabase: Sendable {
                 t.primaryKey(["kind", "id"])
             }
         }
+        migrator.registerMigration("v5: edit state") { db in
+            // For the edit-state filters. The mirror is rebuilt to fill them (the catalog is
+            // untouched: deleting photos removes only their mirrored rows).
+            try db.alter(table: "variant") { t in
+                t.add(column: "edit", .text).notNull().defaults(to: "")
+                t.add(column: "hasMasks", .boolean).notNull().defaults(to: false)
+                t.add(column: "autoMissed", .boolean).notNull().defaults(to: false)
+            }
+            // Variants first: migrations run with foreign keys off, so deleting photos doesn't
+            // cascade, and rows left pointing at no photo fail the check at the end (the whole
+            // database, catalog and all, would be deleted and made again).
+            try db.execute(sql: "DELETE FROM variant")
+            try db.execute(sql: "DELETE FROM photo")
+        }
         return migrator
     }
 
@@ -237,8 +256,13 @@ public final class LibraryDatabase: Sendable {
         var previewIsStandIn: Bool
         var exportState: String
         var isMain: Bool
+        /// Written as ever (v1's column); `edit` says more and is what's read.
         var isEdited: Bool
         var aspect: Double?
+        /// `LibraryListing.VariantEntry.Edit`.
+        var edit: String
+        var hasMasks: Bool
+        var autoMissed: Bool
     }
 
     /// One photo's rows.

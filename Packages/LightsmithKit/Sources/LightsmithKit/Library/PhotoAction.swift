@@ -5,7 +5,7 @@ import Foundation
 /// applies. The apps only draw it (a menu, a toolbar, a bar), so every screen on both offers the
 /// same things in the same order. What doesn't apply is greyed, never hidden.
 public enum PhotoAction: String, CaseIterable, Sendable {
-    case edit, export
+    case edit, export, moreLikeThis
     case copyEdit, choosePaste, pasteEdit
     case applyAuto, applyPreset, newPreset
     case rename, makeMain, findOriginal
@@ -13,7 +13,7 @@ public enum PhotoAction: String, CaseIterable, Sendable {
 
     /// The menu, section by section (a divider between each).
     public static let menu: [[PhotoAction]] = [
-        [.edit, .export],
+        [.edit, .export, .moreLikeThis],
         [.copyEdit, .choosePaste, .pasteEdit],
         [.applyAuto, .applyPreset, .newPreset],
         [.rename, .makeMain, .findOriginal],
@@ -66,6 +66,7 @@ public enum PhotoAction: String, CaseIterable, Sendable {
         switch self {
         case .edit: return some || s.editing
         case .export: return some && !s.exporting
+        case .moreLikeThis: return s.one != nil
         case .copyEdit: return some
         case .choosePaste, .pasteEdit: return some && s.canPaste && !s.busy
         case .applyAuto: return some && !s.busy
@@ -84,6 +85,7 @@ public enum PhotoAction: String, CaseIterable, Sendable {
         switch self {
         case .edit: return s.editing ? "Done" : "Edit"
         case .export: return "Export…"
+        case .moreLikeThis: return "More Like This"
         case .copyEdit: return "Copy Edit"
         case .choosePaste: return "Choose What to Paste…"
         case .pasteEdit: return Self.counted("Paste Edit", s.count)
@@ -110,6 +112,7 @@ public enum PhotoAction: String, CaseIterable, Sendable {
         switch self {
         case .edit: return s.editing ? "checkmark" : "slider.horizontal.3"
         case .export: return "square.and.arrow.up"
+        case .moreLikeThis: return "sparkle.magnifyingglass"
         case .copyEdit: return "doc.on.doc"
         case .choosePaste: return "doc.on.clipboard"
         case .pasteEdit: return "clipboard"
@@ -151,6 +154,7 @@ public enum PhotoAction: String, CaseIterable, Sendable {
         case .choosePaste:
             return s.clipName.map { "Choose what to paste from \($0) first" } ?? "Copy an edit first"
         case .pasteEdit: return "Paste at once, with the last choices"
+        case .moreLikeThis: return "The \(LibraryDatabase.similarCount) photos most like this one, by what Vision sees in them (photos indexed so far)"
         case .applyAuto: return "Set each photo to its own Auto, as the editor's Auto button does. Undo takes it back."
         default: return nil
         }

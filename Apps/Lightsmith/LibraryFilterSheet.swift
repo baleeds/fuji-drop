@@ -14,6 +14,21 @@ struct LibraryFilterSheet: View {
     var body: some View {
         NavigationStack {
             Form {
+                if let name = library.similarName {
+                    Section {
+                        HStack {
+                            Label("Like \(name)", systemImage: PhotoAction.moreLikeThis.symbol(.init(count: 1)))
+                            Spacer()
+                            Button("Remove", systemImage: "xmark.circle.fill") { library.filter.similar = nil }
+                                .labelStyle(.iconOnly)
+                                .foregroundStyle(.secondary)
+                        }
+                    } header: {
+                        Text("More Like This")
+                    } footer: {
+                        Text(LibraryDatabase.similarExplanation)
+                    }
+                }
                 Section("Date") {
                     optionalDate("From", \.from)
                     optionalDate("To", \.to)
@@ -50,6 +65,9 @@ struct LibraryFilterSheet: View {
                     Picker("Edited", selection: $library.filter.edited) {
                         ForEach(LibraryFilter.Edited.allCases, id: \.self) { Text($0.title) }
                     }
+                    Toggle("With masks", isOn: $library.filter.hasMasks)
+                    Toggle("Marked Auto Miss", isOn: $library.filter.autoMissed)
+                    Toggle("With variants", isOn: $library.filter.hasVariants)
                 }
             }
             .navigationTitle("Filters")

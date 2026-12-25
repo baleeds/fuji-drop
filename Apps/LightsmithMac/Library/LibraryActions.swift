@@ -81,6 +81,8 @@ final class LibraryActions: ObservableObject {
             model.makeMain(one.variant.id, of: one.libraryPhoto.id)
         case .findOriginal:
             if let one = single(keys) { model.findOriginal(of: one.libraryPhoto.id) }
+        case .moreLikeThis:
+            if let key = keys.first { model.moreLikeThis(key) }
         case .deleteVariant:
             guard let one = single(keys, variant: variant), one.libraryPhoto.variants.count > 1 else { return }
             confirmDelete = .variant(NamedVariant(ref: VariantRef(key: one.libraryPhoto.id, id: one.variant.id), name: one.variant.name))

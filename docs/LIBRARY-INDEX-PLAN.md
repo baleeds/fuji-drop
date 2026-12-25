@@ -408,15 +408,35 @@ times against iPhone photos would need those photos, which live only in Google P
   as a lost `catalog.plist` did. The outbox stays in its own files. The database is still kept
   out of device backups.
 
+### As built in step 6 (first part: More Like This, edit state)
+
+- **More Like This** is an action in the photo menu on both apps (`PhotoAction.moreLikeThis`,
+  one photo). It sets a filter (`LibraryFilter.similar`) that lets through the 60 photos
+  nearest it by feature print (the photo itself first), among those the other filters let
+  through, shown in the library's usual order: All Photos on the Mac, the days on the iPhone.
+  The filters show "Like DSCF2731" with Remove. A photo not indexed yet has no print, so it
+  finds nothing until it is. Prints are compared with Vision's distance; decoded prints are
+  kept between searches, so a search reads only rows written since the last.
+- **Edit state** comes from the records, mirrored per variant (`variant.edit`, `hasMasks`,
+  `autoMissed`): Edited gains Auto only (exactly as Auto set it) and By hand; and With masks
+  (the main variant's edit), Marked Auto Miss (any variant), With variants.
+- **Fixed on the way:** a migration that empties the mirror (v2, v5) now deletes its variants
+  first. Migrations run without foreign keys, so the photos' variants were left behind, the
+  check failed, and the whole database was made again (since step 5, the catalog and the index
+  with it). Index month files aren't sent while the mirror is empty (they'd go out empty and
+  other devices would drop this device's rows). The indexer passes over photos it can't
+  measure yet, rather than stopping at the newest few, and gives up a run after four batches
+  in a row write nothing.
+- **Preset used** isn't a filter: a variant doesn't record which preset was applied (applying
+  one only changes its settings). It would need a new field on the variant record.
+
 ## Other uses of the database, long term
 
 **Problems at 10,000 photos:**
 
-1. **The catalog.** Move records from `catalog.plist` into the same SQLite file, so a change
-   writes one row instead of the whole file and opening the library doesn't load everything.
-   The store stays the truth; only the local cache changes format. This touches the sync
-   engine, so it needs its own milestone and tests, and should follow a measurement at 10,000.
-2. **Culling state** out of UserDefaults into the database.
+1. **The catalog.** Done in step 5: records in the same SQLite file, a change writes its own
+   rows. Opening the library still loads every record.
+2. **Culling state** out of UserDefaults: done in step 4 (its own database file).
 3. **The library grid:** paged, sorted queries.
 
 **Features built on the index:**

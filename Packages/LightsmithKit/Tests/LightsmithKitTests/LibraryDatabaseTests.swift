@@ -1,3 +1,4 @@
+import GRDB
 @testable import LightsmithKit
 import XCTest
 
@@ -106,6 +107,28 @@ final class LibraryDatabaseTests: XCTestCase {
         let rebuilt = await phone.updateMirror(everything: true)
         XCTAssertEqual(rebuilt, [item.key])
         XCTAssertNotNil(try phone.mirroredPhotos()[item.key])
+    }
+
+    /// A migration that rebuilds the mirror (v5) keeps the rest of the database: the catalog
+    /// and the index aren't lost with it.
+    func testAMirrorRebuildKeepsTheCatalog() async throws {
+        let url = temp.appendingPathComponent("old.sqlite")
+        do {
+            let queue = try DatabaseQueue(path: url.path)
+            try LibraryDatabase.migrator.migrate(queue, upTo: "v4: catalog")
+            try await queue.write { db in
+                try db.execute(sql: "INSERT INTO photo (key, name, mainVariant, originalStatus) VALUES ('k', 'DSCF1', 'v', 'here')")
+                try db.execute(sql: """
+                    INSERT INTO variant (id, key, position, name, change, previewVersion, previewIsStandIn, exportState, isMain, isEdited)
+                    VALUES ('v', 'k', 0, 'Auto', 'c', 'p', 0, 'never', 1, 0)
+                    """)
+                try db.execute(sql: "INSERT INTO catalogList (kind, id) VALUES ('stored', '')")
+            }
+        }
+        let database = try LibraryDatabase(url: url, device: "Test")
+        XCTAssertFalse(database.isNew, "not deleted and made again")
+        XCTAssertNotNil(try database.catalog())
+        XCTAssertEqual(try database.mirrored(nil).count, 0, "the mirror is rebuilt from the catalog")
     }
 
     /// The catalog in the database (step 5): a save writes what changed, deletes included.
