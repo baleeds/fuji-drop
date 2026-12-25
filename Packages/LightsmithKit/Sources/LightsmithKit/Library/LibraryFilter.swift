@@ -194,10 +194,27 @@ public struct LibraryFacets: Sendable {
     public init() {}
 }
 
+/// What a filter lets through (`LibraryDatabase.matches(_:)`).
+public struct LibraryMatches: Equatable, Sendable {
+    public var keys: Set<String>
+    /// More Like This: the same photos, closest first (the photo itself first).
+    public var ranked: [String]?
+
+    public init(keys: Set<String>, ranked: [String]? = nil) {
+        self.keys = keys
+        self.ranked = ranked
+    }
+}
+
 extension LibraryDatabase {
-    /// The photos `filter` lets through, by key, judged by each photo's best index row
-    /// (`PhotoAnalysis.isBetter`); nil when it asks nothing.
+    /// The photos `filter` lets through, by key; nil when it asks nothing.
     public func keys(matching filter: LibraryFilter) throws -> Set<String>? {
+        try matches(filter)?.keys
+    }
+
+    /// The photos `filter` lets through, judged by each photo's best index row
+    /// (`PhotoAnalysis.isBetter`), ranked when it's More Like This; nil when it asks nothing.
+    public func matches(_ filter: LibraryFilter) throws -> LibraryMatches? {
         if filter.similar == nil { forgetPrints() }
         guard !filter.isEmpty else { return nil }
         return try pool.read { db in
@@ -227,7 +244,7 @@ extension LibraryDatabase {
             between("aperture", filter.aperture.bounds)
             for keyword in filter.keywords {
                 let labels = try Self.labels(for: keyword, db)
-                guard !labels.isEmpty else { return [] }
+                guard !labels.isEmpty else { return LibraryMatches(keys: []) }
                 add("EXISTS (SELECT 1 FROM keyword k WHERE k.key = a.key AND k.device = a.device AND k.label IN (\(placeholders(labels.count))))",
                     labels)
             }
@@ -264,13 +281,14 @@ extension LibraryDatabase {
                     return sharpness >= (floors[Self.previewSize(pixels)] ?? -.infinity)
                 }
             }
-            guard let similar = filter.similar else { return Set(rows.map { $0[0] as String }) }
+            guard let similar = filter.similar else { return LibraryMatches(keys: Set(rows.map { $0[0] as String })) }
             // Each candidate's best row, from this query: the prints are read by it.
             var candidates: [String: PrintSource] = [:]
             for row in rows {
                 if let device = row[3] as String?, let at = row[4] as Double? { candidates[row[0]] = PrintSource(device: device, analysedAt: at) }
             }
-            return Set(try nearest(to: similar, among: candidates, limit: Self.similarCount, db))
+            let ranked = try nearest(to: similar, among: candidates, limit: Self.similarCount, db)
+            return LibraryMatches(keys: Set(ranked), ranked: ranked)
         }
     }
 

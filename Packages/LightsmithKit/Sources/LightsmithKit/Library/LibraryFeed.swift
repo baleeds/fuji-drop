@@ -47,8 +47,10 @@ extension LibraryListing {
 
     /// The days `query` shows, newest first. The photos the filters let through
     /// (`filtered`: `LibraryFeed.filtered`; nil lets everything through) regroup
-    /// them to those photos (with `samples` per day); days left with none drop out.
-    public func days(matching query: LibraryQuery, filtered: Set<String>? = nil, samples: Int = 0) -> [Day] {
+    /// them to those photos (with `samples` per day); days left with none drop out. `ranked`
+    /// (More Like This, `LibraryFeed.ranked`): one group instead, in its order, closest first.
+    public func days(matching query: LibraryQuery, filtered: Set<String>? = nil, ranked: [String]? = nil,
+                     samples: Int = 0) -> [Day] {
         let calendar = Calendar.current
         let inScope = days.filter { day in
             switch query.scope {
@@ -58,6 +60,11 @@ extension LibraryListing {
                 guard let date = day.date else { return false }
                 return calendar.component(.year, from: date) == year && calendar.component(.month, from: date) == month
             }
+        }
+        if let ranked {
+            let shown = Set(inScope.flatMap(\.libraryPhotos))
+            return Self.similarDay(ranked.filter { shown.contains($0) }, like: ranked.first.flatMap { libraryPhotos[$0]?.name },
+                                   samples: samples)
         }
         guard let filtered else { return inScope }
         let found = inScope.flatMap(\.libraryPhotos).compactMap { libraryPhotos[$0] }.filter { filtered.contains($0.id) }
@@ -86,6 +93,8 @@ public final class LibraryFeed: ObservableObject {
     /// The photos `filter` lets through, from the database (nil lets everything through): asked
     /// again whenever the library or the index changes, and shown with a revision.
     public private(set) var filtered: Set<String>?
+    /// More Like This: `filtered`, closest first (`LibraryListing.days(matching:filtered:ranked:)`).
+    public private(set) var ranked: [String]?
 
     /// What a revision changed.
     public struct Change: Sendable {
@@ -120,6 +129,7 @@ public final class LibraryFeed: ObservableObject {
         listing = LibraryListing()
         filtering?.cancel()
         filtered = nil
+        ranked = nil
         loaded = false
         due = false
         dueEverything = false
@@ -160,9 +170,9 @@ public final class LibraryFeed: ObservableObject {
                 LaunchTimeline.mark("feed reading the mirror")
                 let photos = await Self.read(library, nil)
                 LaunchTimeline.mark("feed read \(photos?.count ?? 0) photos")
-                let keys = await Self.keys(library, filter)
+                let matches = await Self.matches(library, filter)
                 guard generation == self.generation else { break }
-                if let photos, !photos.isEmpty { showAll(photos, keys, filter) }
+                if let photos, !photos.isEmpty { showAll(photos, matches, filter) }
                 LaunchTimeline.mark("feed shown")
             }
             due = false
@@ -174,20 +184,20 @@ public final class LibraryFeed: ObservableObject {
             if !loaded {
                 let filter = filter
                 guard let photos = await Self.read(library, nil) else { break }
-                let keys = await Self.keys(library, filter)
+                let matches = await Self.matches(library, filter)
                 guard generation == self.generation else { break }
-                showAll(photos, keys, filter)
+                showAll(photos, matches, filter)
                 continue
             }
             guard !changed.isEmpty, let fetched = await Self.read(library, changed) else { continue }
             // Any change can change what the filters let through (an edit: Edited).
             let filter = filter
-            let keys = await Self.keys(library, filter)
+            let matches = await Self.matches(library, filter)
             guard generation == self.generation else { break }
             if filter == self.filter {
                 // Newer than any refilter still reading from before the mirror was written.
                 filtering?.cancel()
-                filtered = keys
+                take(matches)
             }
             var photos = listing.libraryPhotos
             var regrouped = false
@@ -217,19 +227,20 @@ public final class LibraryFeed: ObservableObject {
         guard let library, loaded else { return }
         let filter = filter, generation = generation
         filtering = Task {
-            let keys = await Self.keys(library, filter)
-            guard !Task.isCancelled, generation == self.generation, filter == self.filter, keys != filtered else { return }
-            filtered = keys
+            let matches = await Self.matches(library, filter)
+            guard !Task.isCancelled, generation == self.generation, filter == self.filter,
+                  matches?.keys != filtered || matches?.ranked != ranked else { return }
+            take(matches)
             show(listing, Change(keys: [], regrouped: false, refiltered: true))
         }
     }
 
     /// The photos `filter` lets through (nil: it asks nothing), read off the main actor.
-    private static func keys(_ library: LightsmithLibrary, _ filter: LibraryFilter) async -> Set<String>? {
+    private static func matches(_ library: LightsmithLibrary, _ filter: LibraryFilter) async -> LibraryMatches? {
         // More Like This off with nothing else asked: the database isn't asked, so its decoded
         // prints are let go here.
         guard !filter.isEmpty else { library.database.forgetPrints(); return nil }
-        return await Task.detached { try? library.database.keys(matching: filter) }.value ?? []
+        return await Task.detached { try? library.database.matches(filter) }.value ?? LibraryMatches(keys: [])
     }
 
     /// The values the library has for each filter.
@@ -238,12 +249,17 @@ public final class LibraryFeed: ObservableObject {
         return await Task.detached { (try? library.database.facets()) ?? LibraryFacets() }.value
     }
 
-    /// `keys`: what `filter` let through; the filters changed meanwhile ask again.
-    private func showAll(_ photos: [String: LibraryListing.LibraryPhoto], _ keys: Set<String>?, _ filter: LibraryFilter) {
+    /// `matches`: what `filter` let through; the filters changed meanwhile ask again.
+    private func showAll(_ photos: [String: LibraryListing.LibraryPhoto], _ matches: LibraryMatches?, _ filter: LibraryFilter) {
         loaded = true
-        filtered = keys
+        take(matches)
         show(LibraryListing(libraryPhotos: photos), .everything)
         if filter != self.filter { refilter() }
+    }
+
+    private func take(_ matches: LibraryMatches?) {
+        filtered = matches?.keys
+        ranked = matches?.ranked
     }
 
     private func show(_ next: LibraryListing, _ change: Change) {

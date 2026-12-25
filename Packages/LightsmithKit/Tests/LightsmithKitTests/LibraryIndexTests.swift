@@ -251,6 +251,23 @@ final class LibraryIndexTests: XCTestCase {
         var filter = LibraryFilter()
         filter.similar = items[0].key
         XCTAssertEqual(try phone.database.keys(matching: filter), Set(items.prefix(3).map(\.key)), "not the unmeasured photo")
+        // Shown as one group, closest first rather than by date.
+        let matches = try XCTUnwrap(try phone.database.matches(filter))
+        let ranked = items.prefix(3).map(\.key)
+        XCTAssertEqual(matches.ranked, ranked)
+        let shown = LibraryListing(libraryPhotos: photos).days(matching: LibraryQuery(), filtered: matches.keys,
+                                                               ranked: matches.ranked, samples: 2)
+        XCTAssertEqual(shown.map(\.id), [LibraryListing.similarDayID])
+        XCTAssertEqual(shown.first?.libraryPhotos, ranked)
+        XCTAssertEqual(shown.first?.sampleIDs, Array(ranked.prefix(2)))
+        XCTAssertEqual(shown.first?.title, "Like \(photos[items[0].key]!.name)")
+        // From the last-taken photo: it comes first, though by date it would be last.
+        filter.similar = items[2].key
+        let fromLast = try XCTUnwrap(try phone.database.matches(filter)?.ranked)
+        XCTAssertEqual(fromLast.first, items[2].key)
+        XCTAssertEqual(LibraryListing(libraryPhotos: photos).days(matching: LibraryQuery(), filtered: Set(fromLast), ranked: fromLast)
+                        .first?.libraryPhotos, fromLast)
+        filter.similar = items[0].key
         filter.similar = items[3].key
         XCTAssertEqual(try phone.database.keys(matching: filter), [], "unmeasured: the index filter leaves it out too")
     }

@@ -7,7 +7,7 @@ extension LibraryDatabase {
     /// How many photos More Like This lets through, the photo itself among them.
     public static let similarCount = 60
     /// What More Like This shows, for the filters.
-    public static let similarExplanation = "The \(similarCount) photos most like it, among those the other filters let through."
+    public static let similarExplanation = "The \(similarCount) photos most like it, closest first, among those the other filters let through."
 
     /// Whether the photo has a print to search with (a best index row with one): More Like This
     /// finds nothing for a photo not indexed yet.

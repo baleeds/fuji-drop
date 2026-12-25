@@ -202,7 +202,7 @@ final class MacLibraryModel: ObservableObject {
     }
 
     private func refreshShown() {
-        shownDays = listing.days(matching: LibraryQuery(scope: scope), filtered: session.feed.filtered)
+        shownDays = listing.days(matching: LibraryQuery(scope: scope), filtered: session.feed.filtered, ranked: session.feed.ranked)
         pageOrder = shownDays.flatMap(\.libraryPhotos)
         pageIndex = Dictionary(pageOrder.enumerated().map { ($1, $0) }, uniquingKeysWith: { a, _ in a })
         dayOf = Dictionary(shownDays.flatMap { day in day.libraryPhotos.map { ($0, day.id) } }, uniquingKeysWith: { a, _ in a })

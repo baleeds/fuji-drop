@@ -194,6 +194,7 @@ final class LibraryModel: ObservableObject {
     private func regroup() {
         var index: [String: String] = [:]
         let grouped = listing.days(matching: LibraryQuery(), filtered: AppLibrary.shared.feed.filtered,
+                                   ranked: AppLibrary.shared.feed.ranked,
                                    samples: DayCollageLayout.samples).map { day in
             for id in day.libraryPhotos { index[id] = day.id }
             return Day(id: day.id, title: day.title, libraryPhotos: day.libraryPhotos, sampleIDs: day.sampleIDs, subtitle: day.subtitle)

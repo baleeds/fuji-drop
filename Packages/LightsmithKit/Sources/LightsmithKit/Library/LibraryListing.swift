@@ -118,7 +118,8 @@ public struct LibraryListing: Sendable {
 
     /// A day of photos.
     public struct Day: Identifiable, Sendable {
-        /// `DayGroup.id`: the day's start in seconds, or "undated".
+        /// `DayGroup.id`: the day's start in seconds, or "undated"; More Like This's group:
+        /// `similarDayID`.
         public let id: String
         /// Start of the day; nil for undated photos.
         public let date: Date?
@@ -177,6 +178,18 @@ public struct LibraryListing: Sendable {
     }
 
     /// Days of `items` (newest first), each in time order, as both Libraries show them.
+    /// More Like This's one group (`Day.id`).
+    public static let similarDayID = "similar"
+
+    /// More Like This's photos as one group, in `ranked`'s order (closest first), its collage
+    /// the closest; none when there are none.
+    static func similarDay(_ ranked: [String], like name: String?, samples: Int) -> [Day] {
+        guard !ranked.isEmpty else { return [] }
+        let count = ranked.count == 1 ? "1 photo" : "\(ranked.count) photos"
+        return [Day(id: similarDayID, date: nil, title: name.map { "Like \($0)" } ?? "More Like This",
+                    libraryPhotos: ranked, sampleIDs: Array(ranked.prefix(samples)), subtitle: "\(count) · closest first")]
+    }
+
     public static func days<T>(_ items: [T], samples: Int, fields: (T) -> (date: Date?, id: String)) -> [Day] {
         DayGrouping.days(items, date: { fields($0).date }, id: { fields($0).id }, samples: samples).map { day in
             let count = day.items.count == 1 ? "1 kept" : "\(day.items.count) kept"
