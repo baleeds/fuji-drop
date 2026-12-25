@@ -212,7 +212,12 @@ final class MacLibraryModel: ObservableObject {
         pageIndex = Dictionary(pageOrder.enumerated().map { ($1, $0) }, uniquingKeysWith: { a, _ in a })
         dayOf = Dictionary(shownDays.flatMap { day in day.libraryPhotos.map { ($0, day.id) } }, uniquingKeysWith: { a, _ in a })
         picked.show(pageOrder)
+        shownVersion += 1
     }
+
+    /// Goes up whenever `shownDays` (or the photos in them) are worked out again: what the
+    /// grid's scrubber is laid out from.
+    private(set) var shownVersion = 0
 
     var scopeTitle: String {
         switch scope {

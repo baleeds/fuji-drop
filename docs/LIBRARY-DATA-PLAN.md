@@ -69,6 +69,18 @@ A commit each, with timings and memory on the phone before and after.
 4. **A first page at launch:** the newest photos first, the rest after.
 5. **The scrubber,** on both apps, from the layout level.
 
+## The scrubber (owner, Dec 25)
+
+- A track on the right edge, its handle following the scroll position; year labels along it,
+  the month in a bubble while dragging, the list moving to that day as it's dragged.
+- **By scroll length:** each day takes the track its height takes in the list (busy months
+  more, quiet years less), so the handle and the scroll agree.
+- **Mac:** it replaces the grid's scroll bar: always there, year labels on hover.
+- **iPhone:** over the days list only (a day's grid is short); shows while scrolling, fades.
+- Shared: the timeline (`LibraryTimeline`, in the kit) and the track (`Apps/Shared`); each app
+  gives its days' heights (iPhone: one card height; Mac: the day's rows from its photos' shapes)
+  and scrolls to a day.
+
 ## As built (Dec 25)
 
 1. 6f9e0cd. `catalogEntry` gained the item record, capture date, main variant, preview tags,

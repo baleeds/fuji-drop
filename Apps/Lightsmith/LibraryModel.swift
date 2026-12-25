@@ -37,6 +37,8 @@ final class LibraryModel: ObservableObject {
 
     struct Day: Identifiable {
         let id: String
+        /// Its start; nil for undated photos (and More Like This's group).
+        let date: Date?
         let title: String
         /// Photo ids in time order.
         let libraryPhotos: [String]
@@ -47,6 +49,8 @@ final class LibraryModel: ObservableObject {
 
     @Published private(set) var libraryPhotos: [String: LibraryPhoto] = [:]
     @Published private(set) var days: [Day] = []
+    /// The days along the scrubber (`LibraryTimeline`).
+    private(set) var timeline = LibraryTimeline()
     /// False until the library's first look finishes, so the empty state doesn't flash.
     @Published private(set) var loaded = false
     /// Every photo is in, not the feed's first page alone (`LibraryFeed.partial`): the place
@@ -201,9 +205,11 @@ final class LibraryModel: ObservableObject {
                                    ranked: AppLibrary.shared.feed.ranked,
                                    samples: DayCollageLayout.samples).map { day in
             for id in day.libraryPhotos { index[id] = day.id }
-            return Day(id: day.id, title: day.title, libraryPhotos: day.libraryPhotos, sampleIDs: day.sampleIDs, subtitle: day.subtitle)
+            return Day(id: day.id, date: day.date, title: day.title, libraryPhotos: day.libraryPhotos, sampleIDs: day.sampleIDs, subtitle: day.subtitle)
         }
         days = grouped
+        // Every day card is the same height (`DayCollage`, the stack's spacing).
+        timeline = LibraryTimeline(grouped.map { ($0.id, $0.date, 1) })
         dayOf = index
         dayIndex = Dictionary(grouped.enumerated().map { ($1.id, $0) }, uniquingKeysWith: { a, _ in a })
         // What's gone leaves the selection.
