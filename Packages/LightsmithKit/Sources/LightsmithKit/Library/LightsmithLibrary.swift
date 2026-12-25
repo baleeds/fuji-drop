@@ -207,8 +207,10 @@ public actor LightsmithLibrary {
         let database = try LibraryDatabase(url: catalogDirectory.appendingPathComponent("Library.sqlite"), device: device.id.uuidString)
         self.database = database
         let plist = catalogDirectory.appendingPathComponent("catalog.plist")
+        let loading = Date()
         let catalog = Self.loadCatalog(from: database, plist: plist)
         catalogRead = catalog.read
+        Self.log.notice("Catalog read: \(catalog.entries.count, privacy: .public) photos \(catalog.plistEntries != nil ? "from catalog.plist" : catalog.fromDatabase ? "from the database" : "(none: a full sync follows)", privacy: .public) in \(Date().timeIntervalSince(loading), format: .fixed(precision: 2), privacy: .public) s")
         // A new database has none of the other devices' index files: the store reports the
         // library-wide records again.
         indexFilesRead = !database.isNew
@@ -225,9 +227,11 @@ public actor LightsmithLibrary {
             // The catalog from before it moved into the database: taken in whole, then the
             // file goes. If the database refuses it, the next save tries again.
             do {
+                let started = Date()
                 try database.saveCatalog(moving, lists: lists, replacing: true)
                 try? fm.removeItem(at: plist)
                 rewriteCatalog = false
+                Self.log.notice("Catalog moved into the database: \(moving.count, privacy: .public) photos in \(Date().timeIntervalSince(started), format: .fixed(precision: 2), privacy: .public) s")
             } catch {
                 Self.log.error("Catalog not moved into the database: \(error.localizedDescription, privacy: .public)")
             }

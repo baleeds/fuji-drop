@@ -33,6 +33,7 @@ public final class LibraryDatabase: Sendable {
         do {
             pool = try Self.open(url)
             isNew = !existed
+            if isNew { LightsmithLibrary.log.notice("Library database made: \(url.lastPathComponent, privacy: .public)") }
         } catch let error as DatabaseError where [.SQLITE_BUSY, .SQLITE_LOCKED].contains(error.resultCode.primaryResultCode) {
             // In use (a library on the same catalog still closing): not broken, so not deleted
             // from under the connection that holds it.

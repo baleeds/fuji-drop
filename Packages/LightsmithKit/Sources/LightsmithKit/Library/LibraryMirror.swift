@@ -54,6 +54,9 @@ extension LightsmithLibrary {
             for key in changes.keys { entries.touch(key) }
             return []
         }
+        if everything, changes.count > 100 {
+            Self.log.notice("Mirror rebuilt: \(changes.count, privacy: .public) photos written")
+        }
         return Set(changes.keys)
     }
 
