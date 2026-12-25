@@ -191,12 +191,17 @@ struct PresetActions: View {
 struct LibraryToolbar: ToolbarContent {
     let actions: LibraryActions
     @ObservedObject var model: MacLibraryModel
+    /// Between the layout switch and ‹ ›: the toolbar's own gap between capsules, 13.5 pt as
+    /// measured on screen (each control's glass sits 2.5 pt inside its frame).
+    private static let capsuleGap: CGFloat = 8.5
 
     var body: some ToolbarContent {
-        // Hidden while editing: switching layout would close the editor.
-        if !model.editing {
-            ToolbarItem(placement: .navigation) {
-                HStack(spacing: 0) {
+        // One item, both capsules drawn here: as two items in the leading area the toolbar ran
+        // them together (a fixed spacer was ignored) or spaced them unpredictably.
+        ToolbarItem(placement: .navigation) {
+            HStack(spacing: Self.capsuleGap) {
+                // Hidden while editing: switching layout would close the editor.
+                if !model.editing {
                     Picker("View", selection: Binding(get: { model.layout }, set: { $0 == .grid ? model.showGrid() : model.showGallery() })) {
                         Label("Grid", systemImage: "square.grid.2x2").tag(MacLibraryModel.Layout.grid)
                         Label("Gallery", systemImage: "rectangle.split.1x2").tag(MacLibraryModel.Layout.gallery)
@@ -204,18 +209,13 @@ struct LibraryToolbar: ToolbarContent {
                     .pickerStyle(.segmented)
                     .help("Grid: every photo. Gallery: one photo large, over the film strip (↵ and Esc switch).")
                     .glassEffect(in: .capsule)
-                    // The gap before ‹ › (padding alone was mostly taken back by the toolbar).
-                    Color.clear.frame(width: 8, height: 1)
                 }
+                PagingButtons(canPrevious: model.canPage(-1), canNext: model.canPage(1)) { model.page($0) }
+                    .modifier(OffWhileTabsCovered(editor: actions.editor))
+                    .glassEffect(in: .capsule)
             }
-            // Its own glass: in the leading area the toolbar's shared glass ran it into ‹ ›'s,
-            // with or without a fixed spacer between them.
-            .sharedBackgroundVisibility(.hidden)
         }
-        ToolbarItem(placement: .navigation) {
-            PagingButtons(canPrevious: model.canPage(-1), canNext: model.canPage(1)) { model.page($0) }
-                .modifier(OffWhileTabsCovered(editor: actions.editor))
-        }
+        .sharedBackgroundVisibility(.hidden)
         if model.editing {
             ToolbarItemGroup {
                 EditorToolbarButton(kind: .undo, editor: actions.editor)
