@@ -432,8 +432,16 @@ times against iPhone photos would need those photos, which live only in Google P
   were already revision 2, so nothing was measured again. A row whose print has another
   revision is due again and doesn't count as done; a culling print of another revision isn't
   used as the seed.
-- **Preset used** isn't a filter: a variant doesn't record which preset was applied (applying
-  one only changes its settings). It would need a new field on the variant record.
+- **Preset used** isn't a filter, and won't be (owner, Dec 25: not needed). A variant
+  doesn't record which preset was applied.
+- **Closest first** (owner, Dec 25): More Like This shows its photos as one group, "Like
+  DSCF2731", in ranked order, on both apps. Searches are fast enough (owner), so prints stay
+  archived as they are.
+- **Launch on the iPhone** (Dec 25, 11,230 photos): from 7 s to 2.8 s before the days show.
+  Measured with a launch timeline in `render.log` (`LaunchTimeline`). The Drive store read a
+  file per photo in `init` on the main thread (2.4 s, now on first use); the catalog decode
+  (2.9 s, now 1.7 s) and the mirror's photos (1.6 s, now 0.8 s) run across the cores. Still on
+  the main thread: the catalog read, before the days screen can show.
 
 ## Other uses of the database, long term
 
