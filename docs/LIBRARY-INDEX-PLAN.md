@@ -6,8 +6,10 @@ devices. With about 10,000 photos in the library, finding things has started to 
 index is the base for library filters first, and later for other features that need to ask
 questions of the whole library.
 
-Status: **proposal** (Dec 24, 2026), with the owner's first decisions below. Anything else is
-a proposal unless it says so. The open decisions are listed at the end.
+Status: **done** (Dec 25, 2026): steps 1–5 and the first part of step 6 are built (see the
+"As built" sections), merged into main. What's left of step 6 and step 7 is under "Later
+additions". The library's next work, the data access layer, has its own plan:
+docs/LIBRARY-DATA-PLAN.md.
 
 ## What the owner asked for (Dec 24)
 
@@ -482,55 +484,7 @@ work**; it will be its own enhancement. What the index should allow so Shuffle c
   index rows. The index only needs to be able to join to them.
 - **Challenge briefs** can use keywords, light classes and capture date.
 
-## The library as a data access layer (owner, Dec 25)
-
-**Owner's direction:** not to be rushed. Eventually: jump quickly through the feed to a point
-in time, like Google Photos' scrubber. That needs a very fast load of counts and the details
-that arrange the feed (dates, shapes), with thumbnails pulled in as slots need them. The
-library becomes the data access layer: it reads from the database and the other sources
-(preview files, the store), behind a cache layer that can't go wrong.
-
-**Where it stands (measured Dec 25, iPhone, 11,230 photos):**
-
-- Opening the library decodes the whole catalog into memory: 1.7 s across the cores
-  (2.9 s on one), on the main thread, before the days screen can show. Free memory fell
-  ~175 MB while it loaded (3,282 to 3,107 MB in `render.log`).
-- The screens already read only the mirror. Fetching every mirror row (photos and variants)
-  took 0.09 s; building the listing from them 0.8 s across the cores.
-- Each variant row already holds its picture's shape (`variant.aspect`), so a layout of the
-  whole library needs only the mirror's dates and shapes.
-
-**What reads the whole in-memory catalog today:** 85 places look up one photo by key; these
-are the ones that read every photo, by the data they need:
-
-| Need | Where (`LightsmithLibrary` unless named) | Data |
-|---|---|---|
-| Every key, the count, every item by date | `keys`, `count`, `items` (editor, edit export, `LibraryListing`), `sendIndexMonths` | key, capture date: in the mirror |
-| Preview upkeep, each sync pass | `makeSmallPreviews`, `missingPreviews`, `variantsMissingPreviews`, `previewlessPhotos`, `sendMissingSharedPreviews`, `sendMissingSmallPreviews` | preview tags, main and other variants, then a file check per photo |
-| What's in the edits | `autoMisses` (Export Auto Misses), `onOlderVersions` and `stockVersionsArrived` (refined stocks) | each variant's Auto Miss (in the mirror), its refined stock version (not) |
-| Originals | `reconcile` (originals not seen yet), `originalsChanged` | `originalSeen` (not in the mirror) |
-| Mirror upkeep | `updateMirror` (full check: every key against its row) | keys, original status |
-| Saving | `save()`: only the changed entries; every entry only when rewriting | changed keys |
-
-Some of these also run per sync pass over all 11,230 photos (the preview upkeep checks a file
-for each), which this change would turn into queries.
-
-**Settled (owner, Dec 25):**
-
-- **Three levels of data.** The layout: every photo's key, date and shape, from the mirror,
-  for the whole library at once. Photo details (name, variants, edit state): read for the
-  slots on screen and near it. The full entry (the record, every variant's settings): read
-  when acting on a photo, through the cache.
-- **The cache.** Every write goes through the library, which updates the cache and the
-  database together; anything cached is checked against the change token the records already
-  carry (a variant's change, a preview's version); each cache has a size limit and one owner.
-  Thumbnails keep the image cache, keyed by preview version.
-- **Both apps, the same logic,** as much of it in the kit as possible, the scrubber included.
-- **Order:** the columns the scans need; the catalog table backed by the database and the
-  cache; the scans as queries; a first page at launch; then the scrubber. A commit each, with
-  timings on the phone.
-
-## Build plan (proposed)
+## Build plan (as built)
 
 1. **The library in the kit.** `LibraryDatabase` (GRDB) with the record mirror, `LibraryQuery`
    and `LibraryFeed`; both apps' library models moved onto the feed, so a change rewrites and
@@ -544,12 +498,19 @@ for each), which this change would turn into queries.
 5. **The catalog into the database** (owner, Dec 24: without measuring first, as the natural
    long-term home).
 6. **Easy additions** above, then edit summaries, Auto queries, presets and Claude.
-6b. **The library as a data access layer** (owner, Dec 25; above): entries read from the
-   database when needed, behind a cache, not the whole catalog in memory; then a first page at
-   launch, and later the scrubber. Not to be rushed.
 7. **Face search** last.
 
 Shuffle comes after step 3 at the earliest, as its own enhancement.
+
+## Later additions
+
+Not built, independent of each other, to pick up any time (from step 6's easy additions and
+step 7): bursts and duplicates from feature prints; light (golden hour, night); tone and
+colour (high-key, low-key, near-monochrome, dominant hue); more face filters (number of
+people, close-ups, eyes open); smart albums (saved filters); search in plain words (Claude
+through `LightsmithMCP`, or MobileCLIP); edit summaries as columns; Auto training queries;
+preset suggestions; similar edited photos as context for Claude; face search. Under the data
+access layer they read through the library like everything else.
 
 ## Open decisions
 
