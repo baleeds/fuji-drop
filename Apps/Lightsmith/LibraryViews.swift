@@ -63,11 +63,25 @@ struct LibraryDaysFeed: View {
     let connect: () -> Void
     let showCard: () -> Void
     @ObservedObject private var appLibrary = AppLibrary.shared
+    @State private var showFilters = false
 
     var body: some View {
         ScrollView {
             LibraryStoreBanner()
             content
+        }
+        .pausesIndexingWhileScrolling(AppLibrary.shared)
+        .toolbar {
+            ToolbarItem(placement: .topBarTrailing) {
+                Button("Filter", systemImage: library.filter.isEmpty ? "line.3.horizontal.decrease.circle"
+                                                                     : "line.3.horizontal.decrease.circle.fill") {
+                    showFilters = true
+                }
+            }
+        }
+        .sheet(isPresented: $showFilters) {
+            LibraryFilterSheet(library: library)
+                .presentationDetents([.medium, .large])
         }
         // Its own view: it follows every camera and import change, the feed doesn't need to.
         .safeAreaInset(edge: .top, spacing: 0) {
@@ -75,12 +89,18 @@ struct LibraryDaysFeed: View {
         }
         .navigationBarTitleDisplayMode(.inline)
         // Back at the days: opening a day again starts at its top, not at the photo last viewed.
-        .onAppear { library.lastViewed = nil }
+        .onAppear {
+            library.lastViewed = nil
+            LaunchTimeline.mark("days screen appeared")
+        }
     }
 
     @ViewBuilder private var content: some View {
-        if library.days.isEmpty, !library.loaded || library.reloading, !appLibrary.firstSyncPending {
-            // Opening: usually a moment. Calm, with a spinner only if it takes a while.
+        if library.days.isEmpty, !library.loaded || (library.reloading && library.libraryPhotos.isEmpty),
+           !appLibrary.firstSyncPending {
+            // Opening: usually a moment. Calm, with a spinner only if it takes a while. Not when
+            // the library has photos and the filters let none through: the feed is often busy
+            // (previews arriving), and No Matches would keep giving way to the spinner.
             DelayedProgress().padding(.top, 120)
         } else if library.days.isEmpty, appLibrary.firstSyncPending {
             // Nothing here yet, but the first sync is still bringing the library down.
@@ -91,6 +111,19 @@ struct LibraryDaysFeed: View {
                     .foregroundStyle(.secondary)
             }
             .padding(.top, 120)
+        } else if library.days.isEmpty, !library.filter.isEmpty {
+            ContentUnavailableView {
+                Label("No Matches", systemImage: "line.3.horizontal.decrease.circle")
+            } description: {
+                if let name = library.similarName, !library.similarIndexed {
+                    Text("More Like This needs \(name) indexed, and it isn't yet. This iPhone indexes while it charges; the Mac's index arrives as it syncs.")
+                } else {
+                    Text("No photos match the filters.")
+                }
+            } actions: {
+                Button("Clear Filters") { library.filter = LibraryFilter() }
+            }
+            .padding(.top, 80)
         } else if library.days.isEmpty {
             LibraryWelcome(connect: connect)
         } else {
@@ -273,6 +306,7 @@ struct LibraryDayGrid: View {
                         }
                     }
                 }
+                .pausesIndexingWhileScrolling(AppLibrary.shared)
             }
             .navigationTitle(selecting ? "Select Photos" : day.title)
             .navigationBarTitleDisplayMode(.inline)

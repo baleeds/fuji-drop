@@ -54,7 +54,6 @@ struct LibraryBrowser: View {
                 LibraryFooter(session: session, exports: exports, paste: actions.paste, saves: culling.saves)
             }
             .background(Neutral.window)
-            .modifier(LibrarySearch(model: model, shown: item.isLibrary))
             .navigationTitle(title)
             .navigationSubtitle(subtitle)
             .toolbar {
@@ -114,25 +113,6 @@ struct LibraryBrowser: View {
         if culling.saves.progress?.phase == .saving { confirmEject = true } else { ImportActions.eject(culling) }
     }
 
-}
-
-
-extension SidebarItem {
-    var isLibrary: Bool { if case .library = self { true } else { false } }
-}
-
-/// The toolbar's search field, over the library only (not Import): finds photos by name.
-private struct LibrarySearch: ViewModifier {
-    @ObservedObject var model: MacLibraryModel
-    let shown: Bool
-
-    func body(content: Content) -> some View {
-        if shown {
-            content.searchable(text: $model.search, placement: .toolbar, prompt: "Name")
-        } else {
-            content
-        }
-    }
 }
 
 // MARK: - Sidebar
@@ -245,8 +225,18 @@ private struct LibraryPhotoGrid: View {
         Group {
             if !model.loaded && model.session.library != nil {
                 ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity)
-            } else if days.isEmpty, !model.search.isEmpty {
-                ContentUnavailableView.search(text: model.search)
+            } else if days.isEmpty, !model.filter.isEmpty {
+                ContentUnavailableView {
+                    Label("No Matches", systemImage: "line.3.horizontal.decrease.circle")
+                } description: {
+                    if let name = model.similarName, !model.similarIndexed {
+                        Text("More Like This needs \(name) indexed, and it isn't yet. The footer shows how far indexing has got.")
+                    } else {
+                        Text("No photos match the filters.")
+                    }
+                } actions: {
+                    Button("Clear Filters") { model.filter = LibraryFilter() }
+                }
             } else if days.isEmpty {
                 ContentUnavailableView(model.session.firstSyncPending ? "Getting your library…" : "No Photos",
                                        systemImage: "photo.on.rectangle",
@@ -285,6 +275,7 @@ private struct LibraryPhotoGrid: View {
                         .padding(.horizontal, margin)
                         .padding(.bottom, margin)
                     }
+                    .pausesIndexingWhileScrolling(model.session)
                     // Opens where this scope was last scrolled to (or on the photo just
                     // viewed, after Back), and keeps that up to date as it scrolls. The row
                     // holding it is looked up, as rows regroup with the width.
@@ -409,6 +400,39 @@ private struct LibraryPhotoTile: View, Equatable {
 
 // MARK: - Footer
 
+/// "Indexing 3,200 of 10,000" while the index is catching up.
+private struct IndexFooterItem: View {
+    @ObservedObject var indexer: LibraryIndexer
+
+    var body: some View {
+        if indexer.done < indexer.total {
+            Divider().frame(height: 12)
+            HStack(spacing: 8) {
+                ProgressView(value: Double(indexer.done), total: Double(max(indexer.total, 1))).frame(width: 60)
+                Text("\(indexer.running ? "Indexing" : "Indexed") \(indexer.done.formatted()) of \(indexer.total.formatted())")
+                if !indexer.running, !indexer.passedOver.isEmpty {
+                    Text("· \(left) left for later")
+                        .foregroundStyle(.secondary)
+                }
+            }
+            .help(help)
+        }
+    }
+
+    private var left: String {
+        indexer.passedOver.values.reduce(0, +).formatted()
+    }
+
+    private var help: String {
+        var lines = ["Lightsmith reads what's in each photo for the filters and More Like This. It waits while you edit or scroll."]
+        if !indexer.passedOver.isEmpty {
+            lines.append("Left for later, tried again in a couple of minutes: "
+                         + indexer.passedOver.sorted { $0.value > $1.value }.map { $0.key.describe($0.value) }.joined(separator: ", ") + ".")
+        }
+        return lines.joined(separator: "\n")
+    }
+}
+
 /// A job (`Activity`) in the footer, after a divider: progress, its line, what failed (the
 /// tooltip says which), and its buttons as links. It stays until closed.
 struct ActivityFooterItem: View {
@@ -449,6 +473,7 @@ struct LibraryFooter: View {
             Text(storeLine).lineLimit(1)
             if let keeping = saves.progress { ActivityFooterItem(activity: keeping.activity(saves)) }
             if let progress = exports.progress { ExportFooterItem(queue: exports, progress: progress) }
+            IndexFooterItem(indexer: session.indexer)
             PasteFooterItem(paste: paste)
             Spacer()
             Text("● changed since export   ✓ exported").foregroundStyle(.secondary)

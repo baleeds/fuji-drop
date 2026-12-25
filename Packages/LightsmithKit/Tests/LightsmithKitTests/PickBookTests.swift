@@ -141,3 +141,107 @@ final class ShotKeyTests: XCTestCase {
         XCTAssertEqual(CullingModel.filesID, "Phone")
     }
 }
+
+/// Culling's lists in their own database (`DatabaseCullingStore`).
+final class DatabaseCullingStoreTests: XCTestCase {
+    private var defaults: UserDefaults!
+    private let suite = "DatabaseCullingStoreTests"
+    private var url: URL!
+
+    override func setUp() {
+        defaults = UserDefaults(suiteName: suite)
+        defaults.removePersistentDomain(forName: suite)
+        url = FileManager.default.temporaryDirectory.appendingPathComponent("Culling-\(UUID().uuidString).sqlite")
+    }
+
+    override func tearDown() {
+        defaults.removePersistentDomain(forName: suite)
+        for suffix in ["", "-wal", "-shm", "-journal"] { try? FileManager.default.removeItem(atPath: url.path + suffix) }
+    }
+
+    /// An install from before: its lists come in once, and leave UserDefaults (the Moments
+    /// setting stays there).
+    func testTakesInWhatUserDefaultsHad() throws {
+        let old = UserDefaultsCullingStore(defaults: defaults)
+        old.picks = ["a", "b"]
+        old.saved = ["a": "lib-a"]
+        old.savedFormats = ["a": "dng"]
+        old.libraryPhotos = ["a": LibraryPhotoRecord(name: "DSCF0001", date: Date(timeIntervalSince1970: 5), moment: "m")]
+        old.merges = ["m1"]
+        var grouper = MomentGrouper()
+        grouper.burstGap = 5
+        old.grouper = grouper
+
+        let store = DatabaseCullingStore(url: url, defaults: defaults)
+        XCTAssertEqual(store.picks, ["a", "b"])
+        XCTAssertEqual(store.saved, ["a": "lib-a"])
+        XCTAssertEqual(store.savedFormats, ["a": "dng"])
+        XCTAssertEqual(store.libraryPhotos["a"]?.name, "DSCF0001")
+        XCTAssertEqual(store.merges, ["m1"])
+        XCTAssertEqual(store.grouper, grouper)
+        XCTAssertNil(defaults.object(forKey: UserDefaultsCullingStore.picksKey))
+        XCTAssertNil(defaults.object(forKey: UserDefaultsCullingStore.photosKey))
+        XCTAssertNotNil(defaults.object(forKey: UserDefaultsCullingStore.grouperKey))
+
+        let reopened = DatabaseCullingStore(url: url, defaults: defaults)
+        XCTAssertEqual(reopened.picks, ["a", "b"])
+        XCTAssertEqual(reopened.libraryPhotos, store.libraryPhotos)
+    }
+
+    /// Changes, removals included, outlive a relaunch.
+    func testChangesAreKept() {
+        let store = DatabaseCullingStore(url: url, defaults: defaults)
+        var book = PickBook(store: store)
+        let before = book
+        book.select("k")
+        book.remember("k", name: "DSCF0002", date: nil, moment: nil)
+        book.markSaved("k", id: "lib-k", format: .dng)
+        book.select("j")
+        book.persist(since: before, to: store)
+        let again = book
+        book.forget(["j"])
+        book.persist(since: again, to: store)
+
+        let reopened = DatabaseCullingStore(url: url, defaults: defaults)
+        XCTAssertEqual(PickBook(store: reopened), book)
+        XCTAssertEqual(reopened.picks, ["k"])
+        XCTAssertEqual(reopened.savedFormats, ["k": "dng"])
+    }
+}
+
+/// The export runner both apps use (`LibraryExportRunner`).
+@MainActor
+final class LibraryExportRunnerTests: XCTestCase {
+    func testFailuresAreReportedAndRetried() async throws {
+        let temp = FileManager.default.temporaryDirectory.appendingPathComponent("ExportRunnerTests-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: temp) }
+        try FileManager.default.createDirectory(at: temp, withIntermediateDirectories: true)
+        let library = try LightsmithLibrary(store: MemoryStore().device(), catalogDirectory: temp.appendingPathComponent("catalog"),
+                                            device: DeviceID(name: "Mac"))
+        var changes = 0
+        let runner = LibraryExportRunner(library: { library },
+                                         originalFile: { _, _ in throw LibraryOriginalError.originalMissing },
+                                         changed: { changes += 1 })
+        var delivered = 0, finished = 0
+        let jobs = [LibraryExportRunner.Job(key: "missing", variant: UUID())]
+        runner.start(jobs, preset: .standard, into: temp, deliver: { _ in delivered += 1; return nil },
+                     finished: { _ in finished += 1 })
+        for _ in 0..<200 where runner.isRunning { try await Task.sleep(for: .milliseconds(10)) }
+        let progress = try XCTUnwrap(runner.progress)
+        XCTAssertEqual(progress.phase, .partial)
+        XCTAssertEqual(progress.done, 1)
+        XCTAssertEqual(progress.failures.count, 1)
+        XCTAssertEqual(progress.exported, 0)
+        XCTAssertEqual(delivered, 0)
+        XCTAssertEqual(changes, 1)
+
+        XCTAssertEqual(runner.failed, jobs, "for the app to start again")
+        runner.start(runner.failed, preset: .standard, into: temp, deliver: { _ in delivered += 1; return nil },
+                     finished: { _ in finished += 1 })
+        for _ in 0..<200 where runner.isRunning || finished < 2 { try await Task.sleep(for: .milliseconds(10)) }
+        XCTAssertEqual(finished, 2, "the retry ends the same way")
+        XCTAssertEqual(runner.progress?.failures.count, 1)
+        runner.dismiss()
+        XCTAssertNil(runner.progress)
+    }
+}

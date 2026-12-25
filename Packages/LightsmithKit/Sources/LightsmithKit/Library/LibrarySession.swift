@@ -26,6 +26,9 @@ public protocol LibrarySessionHost: AnyObject {
     func takeBackUploads() async
     /// Asks for time to finish leaving the foreground; call what it returns when done.
     func beginBackgroundWork(_ name: String) -> () -> Void
+    /// This device may measure photos for the index now (`LibraryIndexer`). Ask again with
+    /// `LibrarySession.indexingChanged()` when it changes.
+    var indexesLibrary: Bool { get }
 }
 
 public extension LibrarySessionHost {
@@ -33,6 +36,7 @@ public extension LibrarySessionHost {
     func handOverUploads(from store: DriveStore) async {}
     func takeBackUploads() async {}
     func beginBackgroundWork(_ name: String) -> () -> Void { {} }
+    var indexesLibrary: Bool { false }
 }
 
 /// The Lightsmith Library open on this device (docs/LIBRARY-FORMAT-PLAN.md): where keeps go.
@@ -60,12 +64,27 @@ public final class LibrarySession: ObservableObject {
     private let host: LibrarySessionHost
 
     /// Open while the library is on (and, for Google Drive, signed in).
-    @Published public private(set) var library: LightsmithLibrary?
+    @Published public private(set) var library: LightsmithLibrary? {
+        didSet {
+            guard library !== oldValue else { return }
+            feed.open(library)
+            indexer.open(library)
+        }
+    }
+    /// The library as the Library screens show it, from the database's mirror.
+    public let feed = LibraryFeed()
+    /// Measures the library's photos for the index.
+    public let indexer = LibraryIndexer()
     @Published public private(set) var storeKind: StoreKind
     /// Why it couldn't open or sync, for Settings.
     @Published public private(set) var openError: String?
     /// Bumped whenever the library changes here (a keep, a delete, a sync), for views.
-    @Published public private(set) var revision = 0
+    @Published public private(set) var revision = 0 {
+        didSet {
+            feed.changed()
+            indexer.changed()
+        }
+    }
     /// Goes up when a sync brings presets another device changed (the Presets lists reload).
     @Published public private(set) var presetsRevision = 0
     /// Goes up when a sync brings refined stocks another device made, changed or deleted (the
@@ -202,6 +221,9 @@ public final class LibrarySession: ObservableObject {
         let builtIn = (Bundle.main.object(forInfoDictionaryKey: "GoogleClientID") as? String) ?? ""
         driveClientID = pasted.isEmpty ? builtIn : pasted
         makeAuth()
+        indexer.setAllowed(host.indexesLibrary)
+        // Photos measured: the feed's filters on what the index knows ask again.
+        indexer.written = { [weak feed] in feed?.indexChanged() }
         if isEnabled { open() }
         watchNetwork()
     }
@@ -311,7 +333,9 @@ public final class LibrarySession: ObservableObject {
                 driveStore = drive
                 store = drive
             }
+            LaunchTimeline.mark("library opening")
             library = try LightsmithLibrary(store: store, catalogDirectory: catalog, device: device, tiers: Self.previewTiers)
+            LaunchTimeline.mark("library open")
             if editorsOpen > 0 { renderHold = library?.holdPreviewRenders() }
             firstSyncPending = true
             openError = nil
@@ -412,6 +436,11 @@ public final class LibrarySession: ObservableObject {
             }
             if !report.changedPresets.isEmpty { presetsRevision += 1 }
             if !report.changedRefinedStocks.isEmpty { refinedStocksRevision += 1 }
+            if report.indexRowsRead > 0 {
+                // Another device's index rows: filters ask again, and fewer photos may be due here.
+                feed.indexChanged()
+                indexer.changed()
+            }
             fetchMissingPreviews(library)
             renderDuePreviews(library)
             lastSync = Date()
@@ -433,7 +462,10 @@ public final class LibrarySession: ObservableObject {
         await updateDriveStatus()
         await updateStoreState()
         // Uploads that finished change the viewer's original status too.
-        if changed || originalsWaiting != waiting { revision += 1 }
+        if changed || originalsWaiting != waiting {
+            feed.changed(everything: true)
+            revision += 1
+        }
         // Still "getting your library" while a failed first sync is being tried again.
         if firstSyncPending, !syncIsRetrying, library === self.library { firstSyncPending = false }
     }
@@ -503,6 +535,7 @@ public final class LibrarySession: ObservableObject {
         let scoped = file.startAccessingSecurityScopedResource()
         defer { if scoped { file.stopAccessingSecurityScopedResource() } }
         try await library.relinkOriginal(of: key, from: file)
+        await library.originalChanged(of: key)
         await updateStoreState()
         revision += 1
     }
@@ -626,6 +659,7 @@ public final class LibrarySession: ObservableObject {
     /// An editor opened (`editorOpen`). Pair with `editorClosed`.
     public func editorOpened() {
         editorsOpen += 1
+        pauseIndexing()
         if renderHold == nil { renderHold = library?.holdPreviewRenders() }
         if !editorOpen { editorOpen = true }
     }
@@ -634,16 +668,45 @@ public final class LibrarySession: ObservableObject {
     /// until `catchUpPreviews` (the editor may still be storing its own: `storingPreview`).
     public func editorClosed() {
         editorsOpen = max(0, editorsOpen - 1)
-        if editorsOpen == 0 { editorOpen = false }
+        if editorsOpen == 0 {
+            editorOpen = false
+            pauseIndexing()
+        }
+    }
+
+    /// Whether this device may index changed (`LibrarySessionHost.indexesLibrary`).
+    public func indexingChanged() {
+        indexer.setAllowed(host.indexesLibrary)
     }
 
     /// Closed editors still storing their previews: the hold lasts until every one has.
     private var previewsStoring = 0
 
     /// A closed editor is storing its preview. Pair with `previewStored`, then `catchUpPreviews`.
-    public func storingPreview() { previewsStoring += 1 }
+    public func storingPreview() {
+        previewsStoring += 1
+        pauseIndexing()
+    }
 
-    public func previewStored() { previewsStoring = max(0, previewsStoring - 1) }
+    public func previewStored() {
+        previewsStoring = max(0, previewsStoring - 1)
+        pauseIndexing()
+    }
+
+    /// A Library grid or feed (`scroller`, one per view) started or stopped scrolling: indexing
+    /// waits while any scrolls, so it never costs a frame.
+    public func libraryScrolling(_ scrolling: Bool, scroller: UUID) {
+        let changed = scrolling ? scrollers.insert(scroller).inserted : scrollers.remove(scroller) != nil
+        if changed { pauseIndexing() }
+    }
+
+    private var scrollers = Set<UUID>()
+
+    /// Indexing waits while an editor is open, while a closed one stores its preview (the
+    /// photo's preview isn't yet its edit's), and while a Library grid scrolls.
+    private func pauseIndexing() {
+        indexer.setPaused(editorsOpen > 0 || previewsStoring > 0 || !scrollers.isEmpty)
+    }
 
     /// The editors are done: the previews held back render now rather than at the next sync.
     public func catchUpPreviews() {
@@ -673,6 +736,7 @@ public final class LibrarySession: ObservableObject {
         guard let driveStore else { throw LibraryOriginalError.originalMissing }
         let url = try await driveStore.downloadOriginal(named: item.original.fileName, of: item, asked: asked, progress: progress)
         recordCamera(item, from: url, in: library)
+        await library.originalChanged(of: key)
         if refreshing { revision += 1 }
         return url
     }
@@ -724,6 +788,7 @@ public final class LibrarySession: ObservableObject {
         let count = (FileManager.default.enumerator(at: folder, includingPropertiesForKeys: nil)?.allObjects
             .compactMap { $0 as? URL }.filter { !$0.hasDirectoryPath && $0.pathExtension.lowercased() != "part" }.count) ?? 0
         try? FileManager.default.removeItem(at: folder)
+        if let library { Task { await library.originalsChanged(); revision += 1 } }
         revision += 1
         return count
     }
@@ -778,6 +843,7 @@ public final class LibrarySession: ObservableObject {
         await save()
         await updateDriveStatus()
         await updateStoreState()
+        feed.changed(everything: true)
         revision += 1
     }
 
@@ -821,6 +887,12 @@ public enum LibraryKeeping {
                                   original: frame.raw, kind: kind, keptRAF: frame.keptRAF,
                                   settings: EditSettings(), variantName: "Original")
         let item = try await library.keep(request)
+        // What culling measured, as the index's first row of the photo.
+        if let seed = frame.seed, let main = await library.variant(item.mainVariant, of: item.key),
+           let row = PhotoAnalysis.seed(key: item.key, change: LibraryListing.VariantEntry.change(of: main),
+                                        device: library.device.id.uuidString, score: seed.score, print: seed.print) {
+            try? library.database.write(row)
+        }
         if let preview = await Background.decode({ () -> Data? in previewHEIC(from: frame.jpeg) }) {
             _ = try? await library.storePreview(preview, for: VariantRef(key: item.key, id: item.mainVariant))
         }

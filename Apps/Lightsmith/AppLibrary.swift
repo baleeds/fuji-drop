@@ -54,6 +54,24 @@ final class PhoneLibraryHost: LibrarySessionHost {
     var isInBackground: Bool { UIApplication.shared.applicationState == .background }
     var deviceName: String { UIDevice.current.name }
 
+    /// The iPhone indexes the library (`LibraryIndexer`) only while charging, and not in Low
+    /// Power Mode: Vision on thousands of photos is heavy on the battery. The Mac's rows come
+    /// through the store meanwhile.
+    var indexesLibrary: Bool {
+        let battery = UIDevice.current.batteryState
+        return (battery == .charging || battery == .full) && !ProcessInfo.processInfo.isLowPowerModeEnabled
+    }
+
+    init() {
+        UIDevice.current.isBatteryMonitoringEnabled = true
+        // For the app's life, as the host is.
+        for name in [UIDevice.batteryStateDidChangeNotification, Notification.Name.NSProcessInfoPowerStateDidChange] {
+            _ = NotificationCenter.default.addObserver(forName: name, object: nil, queue: .main) { _ in
+                MainActor.assumeIsolated { AppLibrary.shared.indexingChanged() }
+            }
+        }
+    }
+
     func localFolder() throws -> URL? {
         var folder = LibrarySession.folderURL
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
@@ -77,19 +95,6 @@ final class PhoneLibraryHost: LibrarySessionHost {
         var id = UIBackgroundTaskIdentifier.invalid
         id = app.beginBackgroundTask(withName: name) { app.endBackgroundTask(id) }
         return { app.endBackgroundTask(id) }
-    }
-}
-
-/// Export records from the Lightsmith Library (the export itself is `LibraryExportQueue`). Each
-/// export is recorded on the variant (✓, or ● once it changes).
-@MainActor
-enum LibraryExporting {
-    typealias ExportError = LibraryOriginalError
-
-    /// Records one export; the caller refreshes the Library (`AppLibrary.changed`) once for a batch.
-    static func record(_ key: String, variant: UUID, destination: Destination, preset: ExportPreset) async throws {
-        guard let library = AppLibrary.shared.library else { return }
-        try await library.recordExport(of: key, variant: variant, destination: destination, preset: preset)
     }
 }
 

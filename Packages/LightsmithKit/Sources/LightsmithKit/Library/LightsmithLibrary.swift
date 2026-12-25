@@ -17,7 +17,7 @@ public struct VariantRef: Hashable, Sendable {
 /// Where a photo's original is, as the viewer's info line shows it (plan: "Original status").
 /// The Library-wide "store unavailable" state is `LibraryError.folderUnavailable` from
 /// `reconcile()`.
-public enum OriginalStatus: Sendable, Equatable {
+public enum OriginalStatus: String, Sendable, Equatable {
     /// On this device: everything works.
     case onDevice
     /// In the store's cloud, not downloaded: editing and full-size export download it first.
@@ -91,6 +91,8 @@ public struct ReconcileReport: Sendable {
     public var changedRefinedStocks: [UUID] = []
     /// Refined stock versions that arrived (their photos' previews are due again).
     public var arrivedStockVersions: [String] = []
+    /// Index rows another device's files changed here (`IndexMonthFile`).
+    public var indexRowsRead = 0
     public var duration: TimeInterval = 0
 }
 
@@ -113,8 +115,9 @@ public protocol LibraryPreviewRendering: Sendable {
 /// it the same way: the newest `Stamp` wins per variant, and export histories are merged.
 ///
 /// Local layout (`catalogDirectory`, normally `Application Support/Library/`):
-/// `catalog.plist` (copies of the records, presets included), `Outbox/`, `Staging/` (excluded from backup),
-/// `Previews/`, and `Sync/` for the store's own state.
+/// `Library.sqlite` (the catalog: copies of the records, presets included, with the mirror and
+/// index; excluded from backup), `Outbox/`, `Staging/` (excluded from backup), `Previews/`, and
+/// `Sync/` for the store's own state.
 public actor LightsmithLibrary {
     public nonisolated let store: LibraryStore
     public nonisolated let device: DeviceID
@@ -123,6 +126,9 @@ public actor LightsmithLibrary {
     /// nil keeps the full preview of every photo (the Mac).
     /// Which full previews this device keeps (`PreviewTiers`).
     public nonisolated let tiers: PreviewTiers
+    /// The database on this device (`LibraryDatabase`): the mirror the Library screens list
+    /// from, kept up to date by `updateMirror`.
+    public nonisolated let database: LibraryDatabase
 
     /// How long a record's original may take to arrive from another device before it counts
     /// as missing.
@@ -146,7 +152,8 @@ public actor LightsmithLibrary {
     private let encoder = LibraryCoding.encoder()
     private let decoder = LibraryCoding.decoder()
 
-    private var entries: [String: Entry] = [:]
+    /// Internal for the mirror (`LibraryMirror.swift`); nothing else outside this file uses it.
+    var entries = EntryTable()
     /// The library's presets, deleted ones included (their markers), with their bytes as in
     /// the store.
     private var presetRecords: [UUID: (preset: Preset, data: Data)] = [:]
@@ -157,6 +164,16 @@ public actor LightsmithLibrary {
     /// The catalog was read at open. False until the first reconcile has had the store forget
     /// what it read (`LibraryStore.forgetReads`), so nothing the catalog lost stays missing.
     private var catalogRead: Bool
+    /// False until the first reconcile has had the store forget which library-wide records it
+    /// read (`LibraryStore.forgetSharedReads`), when the database was made anew.
+    private var indexFilesRead: Bool
+    /// The catalog's lists as last saved (or read), so a save rewrites only those that changed.
+    private var savedLists: [LibraryDatabase.CatalogList: LibraryDatabase.CatalogListRows] = [:]
+    /// The catalog wasn't read from the database (none there, unreadable, or `catalog.plist`
+    /// not yet taken in): the next save writes it whole, replacing whatever rows are there
+    /// (never just what changed, which would mark a partial catalog stored or keep photos
+    /// gone since), then removes `catalog.plist`.
+    private var rewriteCatalog: Bool
     private var outbox: [String: OutboxEntry] = [:]
     private var nextSequence = 1
     private var flushing = false
@@ -187,13 +204,39 @@ public actor LightsmithLibrary {
         let fm = FileManager.default
         try fm.createDirectory(at: catalogDirectory.appendingPathComponent("Outbox"), withIntermediateDirectories: true)
         staging = LibraryStaging(directory: catalogDirectory.appendingPathComponent("Staging"))
-        let catalog = Self.loadCatalog(catalogDirectory.appendingPathComponent("catalog.plist"))
+        let database = try LibraryDatabase(url: catalogDirectory.appendingPathComponent("Library.sqlite"), device: device.id.uuidString)
+        self.database = database
+        let plist = catalogDirectory.appendingPathComponent("catalog.plist")
+        let loading = Date()
+        let catalog = Self.loadCatalog(from: database, plist: plist)
+        LaunchTimeline.mark("catalog read: \(catalog.entries.count) photos")
         catalogRead = catalog.read
-        entries = catalog.entries
+        Self.log.notice("Catalog read: \(catalog.entries.count, privacy: .public) photos \(catalog.plistEntries != nil ? "from catalog.plist" : catalog.fromDatabase ? "from the database" : "(none: a full sync follows)", privacy: .public) in \(Date().timeIntervalSince(loading), format: .fixed(precision: 2), privacy: .public) s")
+        // A new database has none of the other devices' index files: the store reports the
+        // library-wide records again.
+        indexFilesRead = !database.isNew
+        entries = EntryTable(catalog.entries, due: catalog.mirrorDue)
         sharedPreviewsDue = catalog.sharedPreviewsDue
         presetRecords = catalog.presets
         refinedStockRecords = catalog.refinedStocks
         stockVersionRecords = catalog.stockVersions
+        let lists = Self.catalogLists(presets: presetRecords, refinedStocks: refinedStockRecords, stockVersions: stockVersionRecords,
+                                      sharedPreviewsDue: sharedPreviewsDue, mirrorDue: entries.due)
+        savedLists = lists
+        rewriteCatalog = !catalog.fromDatabase
+        if let moving = catalog.plistEntries {
+            // The catalog from before it moved into the database: taken in whole, then the
+            // file goes. If the database refuses it, the next save tries again.
+            do {
+                let started = Date()
+                try database.saveCatalog(moving, lists: lists, replacing: true)
+                try? fm.removeItem(at: plist)
+                rewriteCatalog = false
+                Self.log.notice("Catalog moved into the database: \(moving.count, privacy: .public) photos in \(Date().timeIntervalSince(started), format: .fixed(precision: 2), privacy: .public) s")
+            } catch {
+                Self.log.error("Catalog not moved into the database: \(error.localizedDescription, privacy: .public)")
+            }
+        }
         let pending = Self.loadOutbox(catalogDirectory.appendingPathComponent("Outbox"))
         outbox = pending
         nextSequence = (pending.values.map(\.sequence).max() ?? 0) + 1
@@ -274,7 +317,7 @@ public actor LightsmithLibrary {
         let state = await store.originalState(named: name, of: entry.item)
         if staging.has(key: key, fileName: name), !(state.exists && state.isStored) { return .waitingToUpload }
         if state.exists {
-            if entries[key]?.originalSeen == false { entries[key]?.originalSeen = true }
+            if entries[key]?.originalSeen == false { entries.untracked(key) { $0.originalSeen = true } }
             return state.isDownloaded ? .onDevice : .inCloud
         }
         // Never seen here and the record is recent: still coming from the device that kept it.
@@ -438,6 +481,8 @@ public actor LightsmithLibrary {
         where FileManager.default.fileExists(atPath: a.path) {
             try? FileManager.default.copyItem(at: a, to: b)
         }
+        // The mirror may have taken the new variant while the outbox flushed, before its preview.
+        entries.touch(key)
         return copy
     }
 
@@ -555,13 +600,18 @@ public actor LightsmithLibrary {
     /// once its preview arrived or was made: what grids and tiles show, and what tells whether
     /// a photo's preview is here. Anything bigger: `picture(of:…)`, or `fullPreview(for:)`.
     public nonisolated func previewURL(for ref: VariantRef) -> URL {
-        previewFolder(ref.key).appendingPathComponent("\(ref.id.uuidString).small.heic")
+        Self.previewURL(of: ref.id, full: false, in: previewFolder(ref.key))
+    }
+
+    /// A variant's small or full preview in its photo's preview folder (`previewFolder`).
+    nonisolated static func previewURL(of variant: UUID, full: Bool, in folder: URL) -> URL {
+        folder.appendingPathComponent(full ? "\(variant.uuidString).heic" : "\(variant.uuidString).small.heic")
     }
 
     /// Where the variant's full preview (~1920 px) is kept, when it's here (`tiers`): ask
     /// `fullPreview(for:)`, which fetches it when it isn't.
     nonisolated func fullPreviewURL(for ref: VariantRef) -> URL {
-        previewFolder(ref.key).appendingPathComponent("\(ref.id.uuidString).heic")
+        Self.previewURL(of: ref.id, full: true, in: previewFolder(ref.key))
     }
 
     /// This device keeps every variant's full preview (the Mac), not only those looked at lately.
@@ -591,6 +641,7 @@ public actor LightsmithLibrary {
               (try? FileManager.default.createDirectory(at: previewFolder(ref.key), withIntermediateDirectories: true)) != nil,
               (try? data.write(to: url, options: .atomic)) != nil else { return nil }
         touchFullPreview(url, size: Int64(data.count))
+        entries.touch(ref.key)
         return url
     }
 
@@ -628,6 +679,7 @@ public actor LightsmithLibrary {
     private func writeSmallPreview(_ small: Data, for ref: VariantRef) throws {
         try FileManager.default.createDirectory(at: previewFolder(ref.key), withIntermediateDirectories: true)
         try small.write(to: previewURL(for: ref), options: .atomic)
+        entries.touch(ref.key)
     }
 
     /// The full previews here under `PreviewTiers.fullBytes`, by file name (a variant's id):
@@ -702,7 +754,7 @@ public actor LightsmithLibrary {
                 let data = await Background.decode { PreviewTiers.small(of: full) }
                 // One stored while this decoded is newer.
                 guard let data, !FileManager.default.fileExists(atPath: small.path) else { continue }
-                if (try? data.write(to: small, options: .atomic)) != nil { made += 1 }
+                if (try? data.write(to: small, options: .atomic)) != nil { made += 1; entries.touch(key) }
             }
         }
         trimFullPreviews()
@@ -943,7 +995,7 @@ public actor LightsmithLibrary {
             for _ in 0..<4 { start() }
             for await key in group {
                 if let key, entries[key] != nil {
-                    entries[key]?.smallPreviewTag = "sent"
+                    entries.untracked(key) { $0.smallPreviewTag = "sent" }
                     sent += 1
                 }
                 start()
@@ -987,7 +1039,7 @@ public actor LightsmithLibrary {
         }
     }
 
-    private nonisolated func previewFolder(_ key: String) -> URL {
+    nonisolated func previewFolder(_ key: String) -> URL {
         catalogDirectory.appendingPathComponent("Previews").appendingPathComponent(LibraryCoding.digest(key))
     }
 
@@ -1452,78 +1504,152 @@ public actor LightsmithLibrary {
 
     // MARK: Saving the catalog
 
-    /// Writes the catalog and the store's sync state. Losing them costs only a full sync (the
-    /// store and the outbox hold everything), so they're saved after reconcile and when the
-    /// app asks (going to the background), not after every change.
+    /// Writes the catalog's photos that changed since the last save, its lists, and the
+    /// store's sync state. Losing them costs only a full sync (the store and the outbox hold
+    /// everything), so they're saved after reconcile and when the app asks (going to the
+    /// background), not after every change.
     public func save() async throws {
-        let stored = StoredCatalog(entries: entries.values.map {
-            StoredEntry(itemData: $0.itemData,
-                        variantData: Dictionary(uniqueKeysWithValues: $0.variantData.map { ($0.key.uuidString, $0.value) }),
-                        previewTag: $0.previewTag, originalSeen: $0.originalSeen, firstSeen: $0.firstSeen,
-                        variantPreviews: Dictionary(uniqueKeysWithValues: $0.variantPreviews.map { ($0.key.uuidString, $0.value) }),
-                        smallPreviewTag: $0.smallPreviewTag)
-        }, sharedPreviewsDue: sharedPreviewsDue.sorted(),
-           presets: presetRecords.values.sorted { $0.preset.id.uuidString < $1.preset.id.uuidString }.map(\.data),
-           refinedStocks: refinedStockRecords.values.sorted { $0.stock.id.uuidString < $1.stock.id.uuidString }.map(\.data),
-           stockVersions: stockVersionRecords.values.sorted { $0.version.id < $1.version.id }.map(\.data))
-        let encoder = PropertyListEncoder()
-        encoder.outputFormat = .binary
-        try encoder.encode(stored).write(to: catalogDirectory.appendingPathComponent("catalog.plist"), options: .atomic)
+        let rewriting = rewriteCatalog
+        let keys = entries.takeUnsaved().union(rewriting ? Set(entries.keys) : [])
+        let lists = Self.catalogLists(presets: presetRecords, refinedStocks: refinedStockRecords, stockVersions: stockVersionRecords,
+                                      sharedPreviewsDue: sharedPreviewsDue, mirrorDue: entries.due)
+        do {
+            let encoder = PropertyListEncoder()
+            encoder.outputFormat = .binary
+            var rows: [String: Data?] = [:]
+            // nil (gone) stored as a value, not as removing the key.
+            for key in keys { rows.updateValue(try entries[key].map { try encoder.encode(StoredEntry($0)) }, forKey: key) }
+            try database.saveCatalog(rows, lists: rewriting ? lists : lists.filter { savedLists[$0.key] != $0.value },
+                                     replacing: rewriting)
+        } catch {
+            entries.markUnsaved(keys)
+            throw error
+        }
+        savedLists = lists
+        if rewriting {
+            rewriteCatalog = false
+            try? FileManager.default.removeItem(at: catalogDirectory.appendingPathComponent("catalog.plist"))
+        }
         try await store.saveState()
     }
 
-    private static func loadCatalog(_ url: URL) -> LoadedCatalog {
-        guard let data = try? Data(contentsOf: url),
+    private static func catalogLists(presets: [UUID: (preset: Preset, data: Data)],
+                                     refinedStocks: [UUID: (stock: RefinedStock, data: Data)],
+                                     stockVersions: [String: (version: StockVersion, data: Data)],
+                                     sharedPreviewsDue: Set<String>, mirrorDue: Set<String>)
+        -> [LibraryDatabase.CatalogList: LibraryDatabase.CatalogListRows] {
+        func keys(_ set: Set<String>) -> LibraryDatabase.CatalogListRows {
+            Dictionary(uniqueKeysWithValues: set.map { ($0, nil) })
+        }
+        return [.preset: Dictionary(uniqueKeysWithValues: presets.map { ($0.key.uuidString, $0.value.data) }),
+                .refinedStock: Dictionary(uniqueKeysWithValues: refinedStocks.map { ($0.key.uuidString, $0.value.data) }),
+                .stockVersion: stockVersions.mapValues { $0.data },
+                .sharedPreviewDue: keys(sharedPreviewsDue),
+                .mirrorDue: keys(mirrorDue)]
+    }
+
+    /// The catalog from the database, or (once, from before it moved there) `catalog.plist`.
+    private static func loadCatalog(from database: LibraryDatabase, plist: URL) -> LoadedCatalog {
+        let rows: LibraryDatabase.StoredCatalogRows?
+        do {
+            rows = try database.catalog()
+        } catch {
+            // Still `catalog.plist` if it hasn't moved yet (the database busy, say), not nothing.
+            log.error("Catalog unreadable: \(error.localizedDescription, privacy: .public)")
+            rows = nil
+        }
+        if let rows {
+            let list = { (kind: LibraryDatabase.CatalogList) in rows.lists[kind] ?? [:] }
+            var catalog = decodeCatalog(entries: rows.entries, stored: { try? PropertyListDecoder().decode(StoredEntry.self, from: $0) },
+                                        presets: list(.preset).values.compactMap { $0 },
+                                        refinedStocks: list(.refinedStock).values.compactMap { $0 },
+                                        stockVersions: list(.stockVersion).values.compactMap { $0 },
+                                        sharedPreviewsDue: Array(list(.sharedPreviewDue).keys),
+                                        mirrorDue: Array(list(.mirrorDue).keys))
+            catalog.fromDatabase = true
+            return catalog
+        }
+        guard let data = try? Data(contentsOf: plist),
               let stored = try? PropertyListDecoder().decode(StoredCatalog.self, from: data),
               stored.version == StoredCatalog.currentVersion else { return LoadedCatalog() }
+        var catalog = decodeCatalog(entries: stored.entries, stored: { $0 }, presets: stored.presets ?? [], refinedStocks: stored.refinedStocks ?? [],
+                                    stockVersions: stored.stockVersions ?? [], sharedPreviewsDue: stored.sharedPreviewsDue ?? [],
+                                    mirrorDue: stored.mirrorDue ?? [])
+        // Its entries as the database keeps them, each encoded on its own (one that won't
+        // encode is left out, never written as gone).
+        let encoder = PropertyListEncoder()
+        encoder.outputFormat = .binary
+        var moving: [String: Data?] = [:]
+        for (key, entry) in catalog.entries { if let data = try? encoder.encode(StoredEntry(entry)) { moving[key] = data } }
+        catalog.plistEntries = moving
+        return catalog
+    }
+
+    private static func decodeCatalog<Row: Sendable>(entries rows: [Row], stored: @escaping @Sendable (Row) -> StoredEntry?,
+                                      presets: [Data], refinedStocks storedStocks: [Data],
+                                      stockVersions storedVersions: [Data], sharedPreviewsDue: [String],
+                                      mirrorDue: [String]) -> LoadedCatalog {
         let decoder = LibraryCoding.decoder()
         // Refined stocks first: whether a variant on one opens read-only depends on its version
         // (`EditSettings.isFromNewerApp`).
         var stockVersions: [String: (version: StockVersion, data: Data)] = [:]
-        for data in stored.stockVersions ?? [] {
+        for data in storedVersions {
             guard let version = try? decoder.decode(StockVersion.self, from: data) else { continue }
             stockVersions[version.id] = (version, data)
             RefinedStocks.shared.register(version)
         }
         var refinedStocks: [UUID: (stock: RefinedStock, data: Data)] = [:]
-        for data in stored.refinedStocks ?? [] {
+        for data in storedStocks {
             guard let stock = try? decoder.decode(RefinedStock.self, from: data) else { continue }
             refinedStocks[stock.id] = (stock, data)
             RefinedStocks.shared.register(stock)
         }
-        var entries: [String: Entry] = [:]
-        for s in stored.entries {
-            guard let item = try? decoder.decode(LibraryPhotoItem.self, from: s.itemData) else { continue }
-            var variants: [UUID: Variant] = [:]
-            var variantData: [UUID: Data] = [:]
-            for (id, data) in s.variantData {
-                if let uuid = UUID(uuidString: id), let variant = try? decoder.decode(Variant.self, from: data) {
-                    variants[uuid] = variant
-                    variantData[uuid] = data
+        // The entries across the cores (11,000 one at a time held an iPhone's launch ~3 s);
+        // after the stocks, which decoding a variant asks about.
+        let entries = parallelChunks(rows.count) { indices in
+            let decoder = LibraryCoding.decoder()
+            var found: [String: Entry] = [:]
+            for index in indices {
+                guard let s = stored(rows[index]),
+                      let item = try? decoder.decode(LibraryPhotoItem.self, from: s.itemData) else { continue }
+                var variants: [UUID: Variant] = [:]
+                var variantData: [UUID: Data] = [:]
+                for (id, data) in s.variantData {
+                    if let uuid = UUID(uuidString: id), let variant = try? decoder.decode(Variant.self, from: data) {
+                        variants[uuid] = variant
+                        variantData[uuid] = data
+                    }
                 }
+                var previews: [UUID: String] = [:]
+                for (id, version) in s.variantPreviews ?? [:] { if let uuid = UUID(uuidString: id) { previews[uuid] = version } }
+                found[item.key] = Entry(item: item, itemData: s.itemData, variants: variants, variantData: variantData,
+                                        previewTag: s.previewTag, smallPreviewTag: s.smallPreviewTag, originalSeen: s.originalSeen,
+                                        firstSeen: s.firstSeen, variantPreviews: previews)
             }
-            var previews: [UUID: String] = [:]
-            for (id, version) in s.variantPreviews ?? [:] { if let uuid = UUID(uuidString: id) { previews[uuid] = version } }
-            entries[item.key] = Entry(item: item, itemData: s.itemData, variants: variants, variantData: variantData,
-                                      previewTag: s.previewTag, smallPreviewTag: s.smallPreviewTag, originalSeen: s.originalSeen,
-                                      firstSeen: s.firstSeen, variantPreviews: previews)
+            return found
         }
-        var presets: [UUID: (preset: Preset, data: Data)] = [:]
-        for data in stored.presets ?? [] {
-            if let preset = try? decoder.decode(Preset.self, from: data) { presets[preset.id] = (preset, data) }
+        var presetRecords: [UUID: (preset: Preset, data: Data)] = [:]
+        for data in presets {
+            if let preset = try? decoder.decode(Preset.self, from: data) { presetRecords[preset.id] = (preset, data) }
         }
         return LoadedCatalog(read: true, entries: entries,
-                             sharedPreviewsDue: Set(stored.sharedPreviewsDue ?? []).intersection(entries.keys),
-                             presets: presets, refinedStocks: refinedStocks, stockVersions: stockVersions)
+                             sharedPreviewsDue: Set(sharedPreviewsDue).intersection(entries.keys),
+                             presets: presetRecords, refinedStocks: refinedStocks, stockVersions: stockVersions,
+                             mirrorDue: Set(mirrorDue))
     }
 
     private struct LoadedCatalog {
         var read = false
+        /// Read from the database (not from `catalog.plist`, and not empty for want of either).
+        var fromDatabase = false
+        /// Read from `catalog.plist`: its entries, encoded, to move into the database.
+        var plistEntries: [String: Data?]?
         var entries: [String: Entry] = [:]
         var sharedPreviewsDue: Set<String> = []
         var presets: [UUID: (preset: Preset, data: Data)] = [:]
         var refinedStocks: [UUID: (stock: RefinedStock, data: Data)] = [:]
         var stockVersions: [String: (version: StockVersion, data: Data)] = [:]
+        var mirrorDue: Set<String> = []
     }
 
     // MARK: Outbox
@@ -1681,6 +1807,7 @@ public actor LightsmithLibrary {
             let state = await store.originalState(named: fileName, of: item)
             if state.isStored, state.size == size {
                 staging.remove(key: key, fileName: fileName)
+                entries.touch(key)
             }
         case .putPreview(let data):
             guard let item = entries[key]?.item ?? queuedItem else { return }
@@ -1688,17 +1815,17 @@ public actor LightsmithLibrary {
             // one at least as new.
             if let small = await Background.decode({ PreviewTiers.small(from: data) }) {
                 try await store.putSmallPreview(small, of: item)
-                if entries[key] != nil { entries[key]?.smallPreviewTag = "sent" }
+                entries.untracked(key) { $0.smallPreviewTag = "sent" }
             }
             try await store.putPreview(data, of: item)
             // The store has one now (its own tag arrives with a later sync, if the store
             // reports its own writes): don't count it as missing meanwhile.
-            if entries[key] != nil, entries[key]?.previewTag == nil { entries[key]?.previewTag = "sent" }
+            if entries[key]?.previewTag == nil { entries.untracked(key) { $0.previewTag = "sent" } }
         case .putVariantPreview(let variant, let version, let data):
             guard let item = entries[key]?.item ?? queuedItem,
                   entries[key]?.variants[variant].map({ !$0.deleted }) ?? false else { return }
             try await store.putVariantPreview(data, variant: variant, version: version, of: item)
-            entries[key]?.variantPreviews[variant] = version
+            entries.untracked(key) { $0.variantPreviews[variant] = version }
         case .putMeasurementFile(let name, let data):
             guard let item = entries[key]?.item ?? queuedItem else { return }
             try await store.putMeasurementFile(data, named: name, of: item)
@@ -1943,10 +2070,60 @@ public actor LightsmithLibrary {
         enqueue(Self.sharedKey, .writeShared(stock.record, data))
     }
 
+    /// Sends this device's index files of the months whose rows differ from what was last sent
+    /// (`LibraryDatabase.indexMonthsToSend`), each built from the database as it goes. One
+    /// that fails is still due at the next reconcile. Not in the outbox: the database already
+    /// says what's due.
+    private func sendIndexMonths() async {
+        let database = database, device = device.id
+        // The mirror cleared to be rebuilt (a migration) and not filled yet: every month would
+        // go out empty, and other devices would drop this device's rows. Sent once it's filled.
+        guard entries.keys.isEmpty || (try? database.hasMirroredPhotos()) == true else { return }
+        guard let due = try? await Task.detached(operation: { try database.indexMonthsToSend() }).value else { return }
+        for (month, digest) in due {
+            do {
+                let data = try await Task.detached { try database.indexMonthFile(month) }.value
+                try await store.writeShared(data, as: .indexMonth(device: device, month: month))
+                try database.indexMonthSent(month, digest: digest)
+            } catch {
+                lastWriteError = error
+                Self.log.error("Index file of \(month, privacy: .public) not sent: \(error.localizedDescription, privacy: .public)")
+            }
+        }
+    }
+
+    /// Takes the index files the store reported into the database (not the catalog), off the
+    /// library: they're big.
+    private func adoptIndexFiles(_ shared: [SharedRecord: Data]) async {
+        let files = shared.compactMap { record, data -> (SharedRecord, UUID, String, Data)? in
+            guard case .indexMonth(let device, let month) = record else { return nil }
+            return (record, device, month, data)
+        }
+        guard !files.isEmpty else { return }
+        let database = database
+        tally.indexRowsRead += await Task.detached {
+            var changed = 0
+            for (record, device, month, data) in files {
+                do {
+                    if let rows = try database.adoptIndexMonth(data, device: device, month: month) {
+                        changed += rows
+                    } else {
+                        Self.log.error("Unreadable \(record, privacy: .public)")
+                    }
+                } catch {
+                    Self.log.error("\(record, privacy: .public) not taken in: \(error.localizedDescription, privacy: .public)")
+                }
+            }
+            return changed
+        }.value
+    }
+
     /// Takes a library-wide record as the store has it into the catalog, settled with the
     /// catalog's copy by `Stamp`. True when the catalog's copy changed.
     private func adoptShared(_ data: Data, record: SharedRecord) -> Bool {
         switch record {
+        case .indexMonth:
+            return false
         case .preset(let id):
             guard let theirs = try? decoder.decode(Preset.self, from: data), theirs.id == id else {
                 Self.log.error("Unreadable \(record, privacy: .public)")
@@ -2039,6 +2216,11 @@ public actor LightsmithLibrary {
         if !catalogRead {
             try await store.forgetReads()
             catalogRead = true
+            indexFilesRead = true
+        }
+        if !indexFilesRead {
+            try await store.forgetSharedReads()
+            indexFilesRead = true
         }
         let changes = try await store.changes(arriving: { [weak self] photos in
             await self?.ingestArrived(photos)
@@ -2057,10 +2239,16 @@ public actor LightsmithLibrary {
             case .preset(let id): tally.changedPresets.append(id)
             case .refinedStock(let id): tally.changedRefinedStocks.append(id)
             case .stockVersion(let id): tally.arrivedStockVersions.append(id)
+            case .indexMonth: break
             }
         }
         stockVersionsArrived(Set(tally.arrivedStockVersions))
         for stored in changes.changed { ingest(stored) }
+        await adoptIndexFiles(changes.shared)
+        // Only after this device's own files are taken in (a new database reads them again):
+        // a month sent from a database still missing its rows would replace the store's file
+        // with the few rows written since.
+        await sendIndexMonths()
         for key in changes.removed {
             guard entries[key] != nil else { continue }
             // Kept again here, or edited, since: the outbox will put it back.
@@ -2115,7 +2303,7 @@ public actor LightsmithLibrary {
                 let size = ((try? FileManager.default.attributesOfItem(atPath: file.path))?[.size] as? NSNumber)?.int64Value ?? -1
                 let state = await store.originalState(named: name, of: entry.item)
                 guard state.exists, state.size == size else { continue }
-                if state.isStored || old { staging.remove(key: staged.key, fileName: name) }
+                if state.isStored || old { staging.remove(key: staged.key, fileName: name); entries.touch(staged.key) }
             }
         }
     }
@@ -2218,6 +2406,7 @@ public actor LightsmithLibrary {
     }
 
     struct StoredEntry: Codable {
+
         var itemData: Data
         var variantData: [String: Data]
         var previewTag: String?
@@ -2228,6 +2417,7 @@ public actor LightsmithLibrary {
         var smallPreviewTag: String?
     }
 
+    /// `catalog.plist`, before the catalog moved into the database; still the shape it's read in.
     struct StoredCatalog: Codable {
         static let currentVersion = 2
         var version = currentVersion
@@ -2239,6 +2429,8 @@ public actor LightsmithLibrary {
         /// Refined stocks' names and versions, as in the store. Added later, so optional.
         var refinedStocks: [Data]?
         var stockVersions: [Data]?
+        /// Photos the database hadn't caught up with (`EntryTable.due`). Added later, so optional.
+        var mirrorDue: [String]?
     }
 
     struct OutboxEntry: Codable {
@@ -2275,5 +2467,16 @@ public actor LightsmithLibrary {
             case .writeShared(let record, _): return "\(key)/\(record)"
             }
         }
+    }
+}
+
+extension LightsmithLibrary.StoredEntry {
+    /// An entry as the catalog stores it.
+    init(_ entry: LightsmithLibrary.Entry) {
+        self.init(itemData: entry.itemData,
+                  variantData: Dictionary(uniqueKeysWithValues: entry.variantData.map { ($0.key.uuidString, $0.value) }),
+                  previewTag: entry.previewTag, originalSeen: entry.originalSeen, firstSeen: entry.firstSeen,
+                  variantPreviews: Dictionary(uniqueKeysWithValues: entry.variantPreviews.map { ($0.key.uuidString, $0.value) }),
+                  smallPreviewTag: entry.smallPreviewTag)
     }
 }

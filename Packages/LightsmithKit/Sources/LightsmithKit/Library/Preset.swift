@@ -10,13 +10,33 @@ public enum SharedRecord: Hashable, Sendable, Codable, CustomStringConvertible {
     case refinedStock(UUID)
     /// One version of a refined stock (`StockVersion`), by its id. Never changes.
     case stockVersion(String)
+    /// One device's index rows of a month's photos (`IndexMonthFile`): "2026-03" (UTC), or
+    /// "undated". Only that device writes it.
+    case indexMonth(device: UUID, month: String)
 
     public var description: String {
         switch self {
         case .preset(let id): return "preset-\(id.uuidString)"
         case .refinedStock(let id): return "stock-\(id.uuidString)"
         case .stockVersion(let id): return "stockversion-\(id)"
+        case .indexMonth(let device, let month): return "index-\(device.uuidString)-\(month)"
         }
+    }
+
+    /// Written by one device only, always whole: nothing to settle, and copies are stale.
+    var hasOneWriter: Bool { if case .indexMonth = self { return true } else { return false } }
+    /// Small enough for a store to keep a copy of its bytes in its own state. Not an index file:
+    /// big, and rebuilt from the database whenever it's written.
+    var keepsBytes: Bool { !hasOneWriter }
+
+    /// The month at the end of an index file's name ("…-2026-03.json", "…-undated.json").
+    private static func indexMonth(in name: String) -> String? {
+        guard name.hasPrefix("index-"), name.hasSuffix(".json") else { return nil }
+        if name.hasSuffix("-undated.json") { return "undated" }
+        let month = String(name.dropLast(".json".count).suffix(7))
+        let parts = month.split(separator: "-")
+        guard parts.count == 2, parts[0].count == 4, parts[1].count == 2, month.allSatisfy({ $0.isNumber || $0 == "-" }) else { return nil }
+        return month
     }
 
     /// Taken in before the others: a variant on a refined stock needs its version
@@ -32,6 +52,9 @@ public enum SharedRecord: Hashable, Sendable, Codable, CustomStringConvertible {
             self = .preset(id)
         } else if let id = LibraryFolder.uuid(in: name, between: "stock-", and: ".json") {
             self = .refinedStock(id)
+        } else if let month = Self.indexMonth(in: name),
+                  let device = LibraryFolder.uuid(in: name, between: "index-", and: "-\(month).json") {
+            self = .indexMonth(device: device, month: month)
         } else if name.hasPrefix("stockversion-"), name.hasSuffix(".json") {
             let id = String(name.dropFirst("stockversion-".count).dropLast(".json".count))
             guard id.count == 32, id.allSatisfy(\.isHexDigit) else { return nil }
@@ -216,6 +239,9 @@ extension LibraryMerge {
         case .stockVersion:
             // Never changes: any readable copy is the version.
             return (try? decoder.decode(StockVersion.self, from: theirs)) != nil ? theirs : ours
+        case .indexMonth:
+            // One writer (`hasOneWriter`), building it from its own rows: its latest is the file.
+            return ours
         }
     }
 }

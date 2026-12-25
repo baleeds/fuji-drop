@@ -157,8 +157,7 @@ struct ExportSheet: View {
             let shownID = shown.flatMap { id in variants.contains { $0.id == id } ? id : nil } ?? main.id
             choices.shown.append(.init(key: key, variant: shownID))
             for v in variants {
-                // The main variant keeps the photo's name; the others add theirs.
-                choices.all.append(.init(key: key, variant: v.id, suffix: v.id == main.id ? nil : v.name))
+                choices.all.append(.init(key: key, variant: v.id))
                 let mine = v.exports.last {
                     if case .photos(let id) = $0.destination { return !id.isEmpty && $0.device.id == library.device.id }
                     return false

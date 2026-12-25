@@ -278,7 +278,7 @@ public struct Variant: Codable, Equatable, Sendable {
 }
 
 /// A variant's state against its exports: none, ✓, or ● (changed since its last export).
-public enum ExportState: Sendable, Equatable {
+public enum ExportState: String, Sendable, Equatable {
     case never, exported, changedSinceExport
 }
 

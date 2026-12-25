@@ -14,7 +14,7 @@ import SwiftUI
 @MainActor
 final class LibraryActions: ObservableObject {
     /// Export…'s sheet, for these.
-    @Published var exporting: [ExportTarget]?
+    @Published var exporting: [LibraryExportRunner.Job]?
     @Published var renaming: NamedVariant?
     @Published var confirmDelete: LibraryDelete?
 
@@ -81,6 +81,8 @@ final class LibraryActions: ObservableObject {
             model.makeMain(one.variant.id, of: one.libraryPhoto.id)
         case .findOriginal:
             if let one = single(keys) { model.findOriginal(of: one.libraryPhoto.id) }
+        case .moreLikeThis:
+            if let key = keys.first { model.moreLikeThis(key) }
         case .deleteVariant:
             guard let one = single(keys, variant: variant), one.libraryPhoto.variants.count > 1 else { return }
             confirmDelete = .variant(NamedVariant(ref: VariantRef(key: one.libraryPhoto.id, id: one.variant.id), name: one.variant.name))
@@ -98,7 +100,7 @@ final class LibraryActions: ObservableObject {
 
     /// Export… (⌘E): the edit's latest change written first.
     func export(_ keys: [String], variant: UUID? = nil) {
-        let targets = refs(keys, variant: variant).map { ExportTarget(key: $0.key, variant: $0.id) }
+        let targets = refs(keys, variant: variant).map { LibraryExportRunner.Job(key: $0.key, variant: $0.id) }
         guard !targets.isEmpty else { return }
         Task {
             if model.editing { await editor.saveNow() }
@@ -189,24 +191,31 @@ struct PresetActions: View {
 struct LibraryToolbar: ToolbarContent {
     let actions: LibraryActions
     @ObservedObject var model: MacLibraryModel
+    /// Between the layout switch and ‹ ›: the toolbar's own gap between capsules, 13.5 pt as
+    /// measured on screen (each control's glass sits 2.5 pt inside its frame).
+    private static let capsuleGap: CGFloat = 8.5
 
     var body: some ToolbarContent {
-        // Hidden while editing: switching layout would close the editor.
-        if !model.editing {
-            ToolbarItem(placement: .navigation) {
-                Picker("View", selection: Binding(get: { model.layout }, set: { $0 == .grid ? model.showGrid() : model.showGallery() })) {
-                    Label("Grid", systemImage: "square.grid.2x2").tag(MacLibraryModel.Layout.grid)
-                    Label("Gallery", systemImage: "rectangle.split.1x2").tag(MacLibraryModel.Layout.gallery)
-                }
-                .pickerStyle(.segmented)
-                .help("Grid: every photo. Gallery: one photo large, over the film strip (↵ and Esc switch).")
-            }
-            ToolbarSpacer(.fixed, placement: .navigation)
-        }
+        // One item, both capsules drawn here: as two items in the leading area the toolbar ran
+        // them together (a fixed spacer was ignored) or spaced them unpredictably.
         ToolbarItem(placement: .navigation) {
-            PagingButtons(canPrevious: model.canPage(-1), canNext: model.canPage(1)) { model.page($0) }
-                .modifier(OffWhileTabsCovered(editor: actions.editor))
+            HStack(spacing: Self.capsuleGap) {
+                // Hidden while editing: switching layout would close the editor.
+                if !model.editing {
+                    Picker("View", selection: Binding(get: { model.layout }, set: { $0 == .grid ? model.showGrid() : model.showGallery() })) {
+                        Label("Grid", systemImage: "square.grid.2x2").tag(MacLibraryModel.Layout.grid)
+                        Label("Gallery", systemImage: "rectangle.split.1x2").tag(MacLibraryModel.Layout.gallery)
+                    }
+                    .pickerStyle(.segmented)
+                    .help("Grid: every photo. Gallery: one photo large, over the film strip (↵ and Esc switch).")
+                    .glassEffect(in: .capsule)
+                }
+                PagingButtons(canPrevious: model.canPage(-1), canNext: model.canPage(1)) { model.page($0) }
+                    .modifier(OffWhileTabsCovered(editor: actions.editor))
+                    .glassEffect(in: .capsule)
+            }
         }
+        .sharedBackgroundVisibility(.hidden)
         if model.editing {
             ToolbarItemGroup {
                 EditorToolbarButton(kind: .undo, editor: actions.editor)
@@ -217,6 +226,11 @@ struct LibraryToolbar: ToolbarContent {
                 EditorToolbarButton(kind: .frame(.remove), editor: actions.editor)
                 EditorToolbarButton(kind: .before, editor: actions.editor)
                 EditorToolbarButton(kind: .split, editor: actions.editor)
+            }
+        }
+        if !model.editing {
+            ToolbarItem {
+                LibraryFilterButton(model: model)
             }
         }
         ToolbarItem {
@@ -407,6 +421,6 @@ private struct LibraryActionsHost: ViewModifier {
 }
 
 private struct ExportRequest: Identifiable {
-    let targets: [ExportTarget]
+    let targets: [LibraryExportRunner.Job]
     var id: String { targets.map { "\($0.key)/\($0.variant)" }.joined(separator: ",") }
 }

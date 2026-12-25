@@ -221,7 +221,8 @@ extension CullingModel: KeepQueueHost {
         try Task.checkCancellation()
 
         let frame = KeptFrame(key: key, name: shot.id, date: shot.date, moment: libraryPhotos[key]?.moment,
-                              jpeg: jpeg, raw: raw, format: format, keptRAF: keptRAF)
+                              jpeg: jpeg, raw: raw, format: format, keptRAF: keptRAF,
+                              seed: AnalysisSeed(score: shot.score, print: shot.print))
         let keptAs = try await destination.keep(frame)
         markSaved(id: id, key: key, keptAs: keptAs, format: format)
         camera.record(String(format: "Saved %@ (%@) to %@ in %.1f s", id, raw.pathExtension, destination.name,

@@ -7,6 +7,10 @@ let package = Package(
     products: [
         .library(name: "LightsmithKit", targets: ["LightsmithKit"]),
     ],
+    dependencies: [
+        // SQLite for the library's database (docs/LIBRARY-INDEX-PLAN.md; MIT).
+        .package(url: "https://github.com/groue/GRDB.swift.git", from: "7.0.0"),
+    ],
     targets: [
         // LibRaw 0.22.2, vendored unchanged and used under CDDL 1.0 (see CLibRaw/VENDORED.md).
         // Only its C API is exposed. Always optimised: unoptimised Markesteijn is very slow, and
@@ -25,7 +29,7 @@ let package = Package(
         ),
         .target(
             name: "LightsmithKit",
-            dependencies: ["CLibRaw"],
+            dependencies: ["CLibRaw", .product(name: "GRDB", package: "GRDB.swift")],
             // Core ML models: scene masks (tools/scene-segmentation), face landmarks, blendshapes
             // and hair (tools/face-models), the light classifier (tools/scene-light). Xcode compiles them at build time; `swift test`
             // copies them and BundledModel compiles them on first use. Film stocks

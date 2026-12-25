@@ -89,6 +89,11 @@ final class PhoneLibraryActions: ObservableObject {
             guard let ref = refs.first else { return }
             variantChange { try await $0.setMainVariant(ref.id, of: ref.key) }
         case .findOriginal: findingOriginal = keys.first
+        case .moreLikeThis:
+            if let key = keys.first {
+                library.selection.stop()
+                library.moreLikeThis(key)
+            }
         case .deleteVariant:
             guard let one = single(keys, shown: shown), let v = one.variant, one.libraryPhoto.variants.count > 1 else { return }
             confirmDelete = .variant(NamedVariant(ref: VariantRef(key: one.libraryPhoto.id, id: v.id), name: v.name))

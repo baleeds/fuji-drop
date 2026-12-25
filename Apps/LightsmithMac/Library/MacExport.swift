@@ -1,16 +1,11 @@
 import AppKit
+import Combine
 import LightsmithKit
 import SwiftUI
 
-/// One variant to export.
-struct ExportTarget: Hashable {
-    let key: String
-    let variant: UUID
-}
-
-/// Exports from the Library on the Mac: one variant at a time in the background, to a folder
-/// or to Photos, each recorded on its variant (✓, or ● once it changes). Progress shows in the
-/// Library's footer.
+/// Exports from the Library on the Mac: the kit's runner (`LibraryExportRunner`) renders each
+/// variant in the background, to a folder or to Photos, each recorded on its variant (✓, or ●
+/// once it changes). Progress shows in the Library's footer.
 @MainActor
 final class MacExportQueue: ObservableObject {
     enum To: String, CaseIterable, Identifiable {
@@ -19,30 +14,20 @@ final class MacExportQueue: ObservableObject {
         var title: String { self == .folder ? "Folder" : "Photos" }
     }
 
-    struct Progress: Equatable {
-        enum Phase: Equatable { case running, done, stopped }
-        var phase = Phase.running
-        var to: To
-        var total: Int
-        var done = 0
-        var current: String?
-        /// "Getting the original · 40 %".
-        var status: String?
-        var failures: [String] = []
-        /// Where a folder export went, to show in Finder.
-        var folder: URL?
+    let runner: LibraryExportRunner
+    /// Where the last run went, and the folder of a folder export (Show in Finder).
+    @Published private(set) var to = To.folder
+    @Published private(set) var folder: URL?
+    private var following: AnyCancellable?
+
+    init(session: LibrarySession) {
+        runner = LibraryExportRunner(session: session)
+        // The footer and toolbar follow the run through this queue.
+        following = runner.objectWillChange.sink { [weak self] _ in self?.objectWillChange.send() }
     }
 
-    @Published private(set) var progress: Progress?
-    private var worker: Task<Void, Never>?
-    /// Moves on at each start and stop: a stopped run still finishing its file can't touch the
-    /// progress of the one after it.
-    private var run = 0
-    let session: LibrarySession
-
-    init(session: LibrarySession) { self.session = session }
-
-    var isRunning: Bool { progress?.phase == .running }
+    var progress: LibraryExportRunner.Progress? { runner.progress }
+    var isRunning: Bool { runner.isRunning }
 
     // MARK: Remembered choices
 
@@ -68,116 +53,27 @@ final class MacExportQueue: ObservableObject {
 
     // MARK: Running
 
-    /// Exports `targets`. For a folder, `folder` is where (picked in the open panel, so the
-    /// sandbox lets Lightsmith write there while it runs).
-    func start(_ targets: [ExportTarget], to: To, folder: URL?, preset: ExportPreset) {
-        guard !isRunning, !targets.isEmpty, let library = session.library else { return }
-        progress = Progress(to: to, total: targets.count, folder: folder)
-        run += 1
-        let current = run
-        worker = Task {
-            let scoped = folder?.startAccessingSecurityScopedResource() ?? false
-            defer { if scoped { folder?.stopAccessingSecurityScopedResource() } }
-            let temp = FileManager.default.temporaryDirectory.appendingPathComponent("Export-\(UUID().uuidString)", isDirectory: true)
-            try? FileManager.default.createDirectory(at: temp, withIntermediateDirectories: true)
-            defer { try? FileManager.default.removeItem(at: temp) }
-            for target in targets {
-                guard !Task.isCancelled, run == current else { break }
-                let item = await library.item(target.key)
-                let name = item?.name ?? target.key
-                progress?.current = name
-                progress?.status = nil
-                do {
-                    try await export(target, library: library, to: to, folder: folder ?? temp, temp: temp, preset: preset,
-                                     runID: current)
-                } catch {
-                    if run == current { progress?.failures.append("\(name): \(error.localizedDescription)") }
-                }
-                guard run == current else { break }
-                progress?.done += 1
-            }
-            // What it exported is recorded either way; the rest belongs to this run only.
-            session.changed()
-            guard run == current else { return }
-            progress?.current = nil
-            progress?.status = nil
-            if progress?.phase == .running { progress?.phase = .done }
-            worker = nil
-        }
+    /// Exports `jobs`. For a folder, `folder` is where (picked in the open panel, so the
+    /// sandbox lets Lightsmith write there while it runs); Photos takes files from a temporary
+    /// folder.
+    func start(_ jobs: [LibraryExportRunner.Job], to: To, folder: URL?, preset: ExportPreset) {
+        guard !isRunning, !jobs.isEmpty else { return }
+        self.to = to
+        self.folder = folder
+        let scoped = folder?.startAccessingSecurityScopedResource() ?? false
+        // Photos takes each pair from a temporary folder.
+        let temp = to == .photos || folder == nil ? LibraryExportRunner.temporaryFolder() : nil
+        guard let into = temp ?? folder else { return }
+        runner.start(jobs, preset: preset, into: into, deliver: { files in
+            to == .folder ? .files : try await files.saveToPhotos()
+        }, finished: { _ in
+            if scoped { folder?.stopAccessingSecurityScopedResource() }
+            if let temp { try? FileManager.default.removeItem(at: temp) }
+        })
     }
 
-    func cancel() {
-        run += 1
-        worker?.cancel()
-        worker = nil
-        if progress?.phase == .running { progress?.phase = .stopped; progress?.status = nil }
-    }
-
-    func dismiss() {
-        guard !isRunning else { return }
-        progress = nil
-    }
-
-    private func export(_ target: ExportTarget, library: LightsmithLibrary, to: To, folder: URL, temp: URL,
-                        preset: ExportPreset, runID: Int) async throws {
-        guard let item = await library.item(target.key), let variant = await library.variant(target.variant, of: target.key),
-              !variant.deleted else { throw LibraryOriginalError.notInLibrary }
-        let isMain = await library.mainVariant(of: target.key)?.id == variant.id
-        let base = isMain ? item.name : "\(item.name) \(variant.name)"
-        // Photos takes files from a temporary folder; a folder export writes straight into it.
-        let into = to == .photos ? temp : folder
-        let picture = Self.free(into.appendingPathComponent(base).appendingPathExtension(preset.fileExtension))
-        var original: URL?
-        if await library.originalStatus(of: target.key).isAvailable {
-            original = try await session.originalFile(for: target.key) { fraction in
-                Task { @MainActor [weak self] in
-                    guard let self, self.run == runID else { return }
-                    self.progress?.status = fraction < 1 ? "Getting the original · \(Int(fraction * 100)) %" : nil
-                }
-            }
-            if run == runID { progress?.status = nil }
-        }
-        let masks = await library.masks(for: variant, of: target.key, original: original)
-        // Without a brush's or smart selection's pixels the export would quietly leave its mask out.
-        guard library.hasDrawn(variant) else { throw LightsmithLibrary.BrushesMissing() }
-        try await LibraryExportRender.write(variant, target.variant.ref(target.key), in: library, original: original, masks: masks,
-                                            to: picture, preset: preset)
-        var raw: URL?
-        if preset.includeRAW, let original {
-            let link = Self.free(into.appendingPathComponent(picture.deletingPathExtension().lastPathComponent)
-                .appendingPathExtension(original.pathExtension))
-            try FileManager.default.linkOrCopy(original, to: link)
-            raw = link
-        }
-        let destination: Destination
-        switch to {
-        case .folder:
-            destination = .files
-        case .photos:
-            let id = try await PhotoSaver.savePair(jpeg: picture, raw: raw, creationDate: item.captureDate, rawIsEditingBase: false)
-            destination = .photos(localIdentifier: id)
-            try? FileManager.default.removeItem(at: picture)
-            if let raw { try? FileManager.default.removeItem(at: raw) }
-        }
-        try await library.recordExport(of: target.key, variant: target.variant, destination: destination, preset: preset)
-    }
-
-    /// `url`, or "name 2.jpg", "name 3.jpg"… when a file is already there (never overwritten).
-    private static func free(_ url: URL) -> URL {
-        let fm = FileManager.default
-        guard fm.fileExists(atPath: url.path) else { return url }
-        let folder = url.deletingLastPathComponent(), name = url.deletingPathExtension().lastPathComponent, ext = url.pathExtension
-        var n = 2
-        while true {
-            let candidate = folder.appendingPathComponent("\(name) \(n)").appendingPathExtension(ext)
-            if !fm.fileExists(atPath: candidate.path) { return candidate }
-            n += 1
-        }
-    }
-}
-
-private extension UUID {
-    func ref(_ key: String) -> VariantRef { VariantRef(key: key, id: self) }
+    func cancel() { runner.cancel() }
+    func dismiss() { runner.dismiss() }
 }
 
 // MARK: - Sheet
@@ -185,7 +81,7 @@ private extension UUID {
 /// Export… : where (a folder or Photos), the size, the format, and whether the RAW and the
 /// location go too. Remembers the last choices.
 struct ExportSheet: View {
-    let targets: [ExportTarget]
+    let targets: [LibraryExportRunner.Job]
     @ObservedObject var queue: MacExportQueue
     @ObservedObject var model: MacLibraryModel
     @Environment(\.dismiss) private var dismiss
@@ -231,7 +127,7 @@ struct ExportSheet: View {
         .frame(width: 440)
     }
 
-    private func name(_ target: ExportTarget) -> String {
+    private func name(_ target: LibraryExportRunner.Job) -> String {
         model.listing.libraryPhotos[target.key]?.name ?? "Photo"
     }
 
@@ -263,7 +159,7 @@ struct ExportSheet: View {
 /// then what was exported, failures, Show in Finder.
 struct ExportFooterItem: View {
     @ObservedObject var queue: MacExportQueue
-    let progress: MacExportQueue.Progress
+    let progress: LibraryExportRunner.Progress
 
     var body: some View {
         ActivityFooterItem(activity: activity)
@@ -272,16 +168,16 @@ struct ExportFooterItem: View {
     private var activity: Activity {
         let p = progress
         if p.phase == .running {
-            return Activity(title: "Exporting \(min(p.done + 1, p.total)) of \(p.total)" + (p.current.map { " · \($0)" } ?? ""),
+            return Activity(title: "Exporting \(p.position) of \(p.total)" + (p.currentName.map { " · \($0)" } ?? ""),
                             outcome: .running, progress: .init(done: p.done, total: p.total), detail: p.status,
                             symbol: "square.and.arrow.up", actions: [.stop(queue.cancel)])
         }
         var actions: [Activity.Action] = []
-        if p.to == .folder, let folder = p.folder {
+        if queue.to == .folder, let folder = queue.folder {
             actions.append(Activity.Action(title: "Show in Finder") { NSWorkspace.shared.activateFileViewerSelecting([folder]) })
         }
         actions.append(.close(queue.dismiss))
-        return .finished((p.phase == .stopped ? "Stopped · " : "") + "Exported \(p.done - p.failures.count) of \(p.total)",
-                         stopped: p.phase == .stopped, failures: p.failures, actions: actions)
+        return .finished((p.phase == .stopped ? "Stopped · " : "") + "Exported \(p.exported) of \(p.total)",
+                         stopped: p.phase == .stopped, failures: p.failures.map { "\($0.name): \($0.reason)" }, actions: actions)
     }
 }

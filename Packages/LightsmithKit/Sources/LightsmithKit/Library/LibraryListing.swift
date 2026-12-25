@@ -39,11 +39,28 @@ public struct LibraryListing: Sendable {
         public let change: String
         public let state: ExportState
         public let isMain: Bool
-        public let isEdited: Bool
+        /// How it's edited: not at all, only by Auto, or by hand.
+        public let edit: Edit
+        /// Its edit uses masks (drawn, smart or the portrait tool's).
+        public let hasMasks: Bool
+        /// The owner marked it an Auto Miss.
+        public let autoMissed: Bool
+        public var isEdited: Bool { edit != .unedited }
         /// The preview's width over height, read from its header; nil until it's here.
         public let aspect: Double?
 
         public var ref: VariantRef { VariantRef(key: key, id: id) }
+
+        public enum Edit: String, Sendable {
+            case unedited
+            /// Exactly as Auto set it, nothing moved since.
+            case auto
+            case hand
+
+            init(_ variant: Variant) {
+                if variant.isUnedited { self = .unedited } else { self = variant.auto == variant.settings ? .auto : .hand }
+            }
+        }
 
         private static let aspects = AspectCache()
 
@@ -67,7 +84,30 @@ public struct LibraryListing: Sendable {
             aspect = here ? Self.aspects.value(for: previewVersion) { ImageLoading.aspect(at: url) } : nil
             state = variant.exportState
             self.isMain = isMain
-            isEdited = !variant.isUnedited
+            edit = Edit(variant)
+            hasMasks = variant.settings.usesMasks
+            autoMissed = variant.autoMiss != nil
+        }
+
+        /// A variant as the database mirrored it (`LibraryDatabase.VariantRow`).
+        init(key: String, row: LibraryDatabase.VariantRow, previewURL: URL) {
+            id = UUID(uuidString: row.id) ?? UUID()
+            self.key = key
+            name = row.name
+            self.previewURL = previewURL
+            previewVersion = row.previewVersion
+            change = row.change
+            state = ExportState(rawValue: row.exportState) ?? .never
+            isMain = row.isMain
+            edit = Edit(rawValue: row.edit) ?? .unedited
+            hasMasks = row.hasMasks
+            autoMissed = row.autoMissed
+            aspect = row.aspect
+        }
+
+        /// A preview's shape already known (from the database), so it isn't read again.
+        static func rememberAspect(_ aspect: Double, for previewVersion: String) {
+            aspects.remember(aspect, for: previewVersion)
         }
 
         /// A variant as of its last change (`change`).
@@ -78,7 +118,8 @@ public struct LibraryListing: Sendable {
 
     /// A day of photos.
     public struct Day: Identifiable, Sendable {
-        /// `DayGroup.id`: the day's start in seconds, or "undated".
+        /// `DayGroup.id`: the day's start in seconds, or "undated"; More Like This's group:
+        /// `similarDayID`.
         public let id: String
         /// Start of the day; nil for undated photos.
         public let date: Date?
@@ -97,38 +138,58 @@ public struct LibraryListing: Sendable {
     public var libraryPhotos: [String: LibraryPhoto] = [:]
     public var days: [Day] = []
 
+    /// Photos in each day's collage (`Day.sampleIDs`), on both devices.
+    public static let collageSamples = 3
+
     public init(libraryPhotos: [String: LibraryPhoto] = [:], days: [Day] = []) {
         self.libraryPhotos = libraryPhotos
         self.days = days
     }
 
-    /// Every photo in the library with a main variant.
-    public static func libraryPhotos(in library: LightsmithLibrary) async -> [String: LibraryPhoto] {
-        var found: [String: LibraryPhoto] = [:]
-        for item in await library.items {
-            guard let main = await library.mainVariant(of: item.key) else { continue }
-            var variants: [VariantEntry] = []
-            for variant in await library.variants(of: item.key) {
-                let ref = VariantRef(key: item.key, id: variant.id)
-                variants.append(VariantEntry(key: item.key, variant: variant, previewURL: library.previewURL(for: ref),
-                                             standIn: library.fullPreviewURL(for: ref), isMain: variant.id == main.id))
-            }
-            found[item.key] = LibraryPhoto(id: item.key, name: item.name, date: item.captureDate,
-                                     mainVariant: main.id, variants: variants,
-                                     originalStatus: await library.originalStatus(of: item.key), camera: item.camera)
-        }
-        return found
-    }
-
-    /// Reads the library and groups it.
-    public static func load(_ library: LightsmithLibrary, samples: Int = 4) async -> LibraryListing {
-        let libraryPhotos = await libraryPhotos(in: library)
-        return LibraryListing(libraryPhotos: libraryPhotos, days: days(libraryPhotos.values.map { $0 }, samples: samples) {
+    /// `libraryPhotos` grouped into days.
+    public init(libraryPhotos: [String: LibraryPhoto]) {
+        self.init(libraryPhotos: libraryPhotos, days: Self.days(Array(libraryPhotos.values), samples: Self.collageSamples) {
             (date: $0.date, id: $0.id)
         })
     }
 
+    /// Every photo in the library with a main variant, read from the catalog itself (the
+    /// screens read the database's mirror, `LibraryFeed`; tests check the two agree).
+    public static func libraryPhotos(in library: LightsmithLibrary) async -> [String: LibraryPhoto] {
+        var found: [String: LibraryPhoto] = [:]
+        for item in await library.items {
+            if let photo = await libraryPhoto(item.key, in: library) { found[item.key] = photo }
+        }
+        return found
+    }
+
+    /// One photo as the Library lists it, from the catalog and the previews here: what the
+    /// database mirrors (`LightsmithLibrary.updateMirror`). Nil if it isn't in the library or
+    /// has no live variant.
+    static func libraryPhoto(_ key: String, in library: LightsmithLibrary) async -> LibraryPhoto? {
+        guard let item = await library.item(key), let main = await library.mainVariant(of: key) else { return nil }
+        let variants = await library.variants(of: key).map { variant in
+            let ref = VariantRef(key: key, id: variant.id)
+            return VariantEntry(key: key, variant: variant, previewURL: library.previewURL(for: ref),
+                                standIn: library.fullPreviewURL(for: ref), isMain: variant.id == main.id)
+        }
+        return LibraryPhoto(id: key, name: item.name, date: item.captureDate, mainVariant: main.id, variants: variants,
+                            originalStatus: await library.originalStatus(of: key), camera: item.camera)
+    }
+
     /// Days of `items` (newest first), each in time order, as both Libraries show them.
+    /// More Like This's one group (`Day.id`).
+    public static let similarDayID = "similar"
+
+    /// More Like This's photos as one group, in `ranked`'s order (closest first), its collage
+    /// the closest; none when there are none.
+    static func similarDay(_ ranked: [String], like name: String?, samples: Int) -> [Day] {
+        guard !ranked.isEmpty else { return [] }
+        let count = ranked.count == 1 ? "1 photo" : "\(ranked.count) photos"
+        return [Day(id: similarDayID, date: nil, title: name.map { "Like \($0)" } ?? "More Like This",
+                    libraryPhotos: ranked, sampleIDs: Array(ranked.prefix(samples)), subtitle: "\(count) · closest first")]
+    }
+
     public static func days<T>(_ items: [T], samples: Int, fields: (T) -> (date: Date?, id: String)) -> [Day] {
         DayGrouping.days(items, date: { fields($0).date }, id: { fields($0).id }, samples: samples).map { day in
             let count = day.items.count == 1 ? "1 kept" : "\(day.items.count) kept"
@@ -176,6 +237,10 @@ public enum LibraryExportRender {
 private final class AspectCache: @unchecked Sendable {
     private let lock = NSLock()
     private var known: [String: Double] = [:]
+
+    func remember(_ value: Double, for version: String) {
+        lock.withLock { known[version] = value }
+    }
 
     func value(for version: String, read: () -> Double?) -> Double? {
         if let hit = lock.withLock({ known[version] }) { return hit }

@@ -35,8 +35,8 @@ public struct LibraryPhotoRecord: Codable, Equatable, Sendable {
     }
 }
 
-/// The store the iPhone app has always used: one UserDefaults key each, read and written in
-/// the same formats, so existing installs carry on with their picks and photos.
+/// Where culling's lists lived until Dec 24: one UserDefaults key each. `DatabaseCullingStore`
+/// takes them in once (and keeps the Moments setting here); also the format tests check.
 public final class UserDefaultsCullingStore: CullingStore {
     public static let picksKey = "picks.v2"
     public static let savedKey = "saved.v1"

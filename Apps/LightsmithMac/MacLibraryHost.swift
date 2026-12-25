@@ -32,6 +32,8 @@ final class MacLibraryHost: LibrarySessionHost {
     var isActive: Bool { true }
     var isInBackground: Bool { false }
     var deviceName: String { Host.current().localizedName ?? "Mac" }
+    /// The Mac keeps a full preview of every photo, so it indexes the whole library.
+    var indexesLibrary: Bool { true }
 
     func localFolder() throws -> URL? {
         if let openFolder { return openFolder }

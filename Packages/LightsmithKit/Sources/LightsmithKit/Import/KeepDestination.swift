@@ -15,9 +15,12 @@ public struct KeptFrame: Sendable {
     public var format: SaveFormat
     /// With DNG saves and "Also keep RAW files", the original RAW.
     public var keptRAF: URL?
+    /// What culling measured of it, for the library's index.
+    public var seed: AnalysisSeed?
 
     public init(key: String, name: String, date: Date?, moment: String?, jpeg: URL, raw: URL,
-                format: SaveFormat, keptRAF: URL? = nil) {
+                format: SaveFormat, keptRAF: URL? = nil, seed: AnalysisSeed? = nil) {
+        self.seed = seed
         self.key = key
         self.name = name
         self.date = date
