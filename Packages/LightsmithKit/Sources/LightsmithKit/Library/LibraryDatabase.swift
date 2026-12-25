@@ -54,6 +54,8 @@ public final class LibraryDatabase: Sendable {
         configuration.busyMode = .timeout(5)
         let pool = try DatabasePool(path: url.path, configuration: configuration)
         try migrator.migrate(pool)
+        // Rows an older build wrote since (it opens this database without complaint).
+        try pool.write { try fillCatalogColumns($0) }
         excludeFromBackup(url)
         return pool
     }
@@ -218,6 +220,10 @@ public final class LibraryDatabase: Sendable {
             // database, catalog and all, would be deleted and made again).
             try db.execute(sql: "DELETE FROM variant")
             try db.execute(sql: "DELETE FROM photo")
+        }
+        migrator.registerMigration("v6: catalog columns") { db in
+            // What the library's scans read without decoding entries (docs/LIBRARY-DATA-PLAN.md).
+            try addCatalogColumns(db)
         }
         return migrator
     }

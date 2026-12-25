@@ -156,21 +156,113 @@ final class LibraryDatabaseTests: XCTestCase {
         XCTAssertEqual(renamed?.name, "Renamed")
     }
 
+    /// The catalog's columns (docs/LIBRARY-DATA-PLAN.md, step 1) follow each save: the live
+    /// variants in the order made, their refined versions and Auto Miss marks, the previews'
+    /// tags and whether the original was seen.
+    func testCatalogColumnsFollowTheEntries() async throws {
+        let phone = try library("iPhone")
+        let a = try await phone.keep(try keepRequest(1))
+        let b = try await phone.keep(try keepRequest(2))
+        clock.advance(1)
+        var refined = EditSettings()
+        refined.stock = RefinedStocks.stockID(forVersion: "v-older")
+        let warm = try await phone.createVariant(of: a.key, name: "Warm", settings: refined)
+        clock.advance(1)
+        let miss = AutoMiss(auto: EditSettings(), fixed: refined, counted: [], note: "", marked: clock.now, app: "test")
+        try await phone.updateVariant(a.mainVariant, of: a.key, autoMiss: .some(miss))
+        clock.advance(1)
+        let gone = try await phone.createVariant(of: b.key, name: "Gone", settings: EditSettings())
+        try await phone.deleteVariant(gone.id, of: b.key)
+        try await phone.save()
+
+        var photos = try phone.database.catalogPhotos()
+        XCTAssertEqual(Set(photos.keys), [a.key, b.key])
+        let one = try XCTUnwrap(photos[a.key])
+        XCTAssertEqual(one.variants.map(\.id), [a.mainVariant.uuidString, warm.id.uuidString])
+        XCTAssertEqual(one.variants.map(\.refinedVersion), [nil, "v-older"])
+        XCTAssertEqual(one.variants.map(\.autoMissed), [true, false])
+        XCTAssertEqual(one.liveMain?.id, a.mainVariant.uuidString)
+        XCTAssertEqual(one.captureDate, a.captureDate?.timeIntervalSince1970)
+        XCTAssertTrue(one.originalSeen)
+        XCTAssertEqual(photos[b.key]?.variants.map(\.id), [b.mainVariant.uuidString], "the deleted variant isn't listed")
+        for key in [a.key, b.key] {
+            let entry = await phone.entries[key]
+            XCTAssertEqual(photos[key], LibraryDatabase.CatalogPhoto(key: key, entry: try XCTUnwrap(entry)))
+        }
+        let items = try phone.database.catalogItems([a.key])
+        XCTAssertEqual(try LibraryCoding.decoder().decode(LibraryPhotoItem.self, from: try XCTUnwrap(items[a.key])).key, a.key)
+
+        try await phone.deletePhoto(a.key)
+        try await phone.save()
+        photos = try phone.database.catalogPhotos()
+        XCTAssertEqual(Set(photos.keys), [b.key])
+        let variants = try await phone.database.pool.read { try Int.fetchOne($0, sql: "SELECT COUNT(*) FROM catalogVariant") }
+        XCTAssertEqual(variants, 1, "the deleted photo's variants went with it")
+    }
+
+    /// A catalog stored before the columns (v5) has them filled from its entries when the
+    /// database is brought up to date; an entry that doesn't read is dropped.
+    func testTheMigrationFillsTheCatalogColumns() async throws {
+        let stored: [String: Data], expected: [String: LibraryDatabase.CatalogPhoto]
+        do {
+            let mac = try library("Mac")
+            let item = try await mac.keep(try keepRequest(1))
+            clock.advance(1)
+            var refined = EditSettings()
+            refined.stock = RefinedStocks.stockID(forVersion: "v1")
+            _ = try await mac.createVariant(of: item.key, name: "Refined", settings: refined)
+            try await mac.save()
+            stored = try mac.database.catalogEntries()
+            expected = try mac.database.catalogPhotos()
+        }
+        let url = temp.appendingPathComponent("v5.sqlite")
+        do {
+            let queue = try DatabaseQueue(path: url.path)
+            try LibraryDatabase.migrator.migrate(queue, upTo: "v5: edit state")
+            try await queue.write { db in
+                for (key, entry) in stored {
+                    try db.execute(sql: "INSERT INTO catalogEntry (key, entry) VALUES (?, ?)", arguments: [key, entry])
+                }
+                try db.execute(sql: "INSERT INTO catalogEntry (key, entry) VALUES ('broken', ?)", arguments: [Data("nope".utf8)])
+                try db.execute(sql: "INSERT INTO catalogList (kind, id) VALUES ('stored', '')")
+            }
+        }
+        var database: LibraryDatabase? = try LibraryDatabase(url: url, device: "Test")
+        XCTAssertFalse(try XCTUnwrap(database).isNew)
+        XCTAssertEqual(try database?.catalogPhotos(), expected)
+        XCTAssertEqual(Set(try XCTUnwrap(database).catalogItems().keys), Set(stored.keys))
+
+        // An older build (only `key` and `entry`) rewrites the photo and adds a variant row
+        // with no photo: opened again, the columns are filled and the stray row goes.
+        try await XCTUnwrap(database).pool.write { db in
+            for (key, entry) in stored {
+                try db.execute(sql: "INSERT OR REPLACE INTO catalogEntry (key, entry) VALUES (?, ?)", arguments: [key, entry])
+            }
+            try db.execute(sql: "INSERT INTO catalogVariant (key, id, created, autoMissed) VALUES ('gone', 'x', 0, 0)")
+        }
+        database = nil
+        let reopened = try LibraryDatabase(url: url, device: "Test")
+        XCTAssertEqual(try reopened.catalogPhotos(), expected)
+        let strays = try await reopened.pool.read { try Int.fetchOne($0, sql: "SELECT COUNT(*) FROM catalogVariant WHERE key = 'gone'") }
+        XCTAssertEqual(strays, 0)
+    }
+
     /// A catalog from before it moved into the database (`catalog.plist`) is taken in once,
     /// and the file goes.
     func testCatalogPlistMovesIntoTheDatabase() async throws {
         let item: LibraryPhotoItem
-        let stored: LibraryDatabase.StoredCatalogRows
+        let stored: [String: Data], lists: LibraryDatabase.CatalogLists
         do {
             let mac = try library("Mac")
             item = try await mac.keep(try keepRequest(1))
             try await mac.save()
-            stored = try XCTUnwrap(try mac.database.catalog())
+            stored = try mac.database.catalogEntries()
+            lists = try XCTUnwrap(try mac.database.catalog()).lists
         }
         let decoder = PropertyListDecoder()
         let old = LightsmithLibrary.StoredCatalog(
-            entries: try stored.entries.map { try decoder.decode(LightsmithLibrary.StoredEntry.self, from: $0) },
-            sharedPreviewsDue: Array((stored.lists[.sharedPreviewDue] ?? [:]).keys))
+            entries: try stored.values.map { try decoder.decode(LightsmithLibrary.StoredEntry.self, from: $0) },
+            sharedPreviewsDue: Array((lists[.sharedPreviewDue] ?? [:]).keys))
         let directory = temp.appendingPathComponent("iPhone-catalog")
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         let plist = directory.appendingPathComponent("catalog.plist")
