@@ -5,8 +5,7 @@ The library reads what each screen or action needs from the database and the oth
 whole catalog in memory. It follows the library index (docs/LIBRARY-INDEX-PLAN.md, done), which
 put the catalog, the mirror and the index in `Library.sqlite`.
 
-Status: **steps 1–4 built** (Dec 25, 2026), on branch `library-data`; not yet measured on the
-phone. Step 5 (the scrubber) not started. Not to be rushed (owner): each step's design goes to
+Status: **steps 1–4 built and measured** (Dec 25, 2026), on branch `library-data`. Step 5 (the scrubber) not started. Not to be rushed (owner): each step's design goes to
 the owner before it's built.
 
 ## What the owner asked for (Dec 25)
@@ -84,4 +83,17 @@ A commit each, with timings and memory on the phone before and after.
    then every photo (`LibraryFeed.partial` until then). The apps restore the last place and set
    culling's kept-elsewhere only once the listing is whole.
 
-To do: phone timings and memory before and after (`LaunchTimeline` in `render.log`).
+Measured on the iPhone (11,230 photos, release build, Dec 25; `LaunchTimeline` in `render.log`),
+before (main, 11:31) and after (two launches, 13:09):
+
+| | Before | After |
+|---|---|---|
+| Library open (catalog read) | 1.94 s | 0.23 s |
+| Days screen showing photos | 2.86 s (all) | 0.36 s (first page: 306 photos, 27 days) |
+| Every photo listed | 2.86 s | 1.15 s |
+| Mirror's full check done | 8.3 s | 7.2 s |
+| Free memory at "feed shown" | 3,088 MB | 3,186 MB |
+
+The v6 migration, once, at the first launch: the catalog read at 2.56 s that time (~2.2 s
+filling the columns). Free memory before had a model load during the open, so the ~100 MB is
+approximate.
