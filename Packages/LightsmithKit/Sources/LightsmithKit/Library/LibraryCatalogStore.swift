@@ -79,6 +79,11 @@ extension LibraryDatabase {
         }
     }
 
+    /// The stored entry of one photo.
+    func catalogEntry(_ key: String) throws -> Data? {
+        try pool.read { try Data.fetchOne($0, sql: "SELECT entry FROM catalogEntry WHERE key = ?", arguments: [key]) }
+    }
+
     /// The stored entries of `keys` (every photo if nil), by key.
     func catalogEntries(_ keys: Set<String>? = nil) throws -> [String: Data] { try catalogBlobs("entry", keys) }
 

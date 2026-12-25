@@ -23,7 +23,7 @@ extension LightsmithLibrary {
                 for key in rebuild { entries.touch(key) }
                 return []
             }
-            removed = Set(statuses.keys).filter { entries[$0] == nil }
+            removed = Set(statuses.keys).filter { !entries.contains($0) }
             for key in entries.keys where !rebuild.contains(key) {
                 guard let stored = statuses[key] else { rebuild.insert(key); continue }
                 if await originalStatus(of: key).rawValue != stored { rebuild.insert(key) }
@@ -48,7 +48,7 @@ extension LightsmithLibrary {
             if mirrored != stored[key] { changes.updateValue(mirrored, forKey: key) }
         }
         do {
-            try database.write(changes, gone: Set(changes.keys.filter { entries[$0] == nil }))
+            try database.write(changes, gone: Set(changes.keys.filter { !entries.contains($0) }))
         } catch {
             Self.log.error("Library database not written: \(error.localizedDescription, privacy: .public)")
             for key in changes.keys { entries.touch(key) }

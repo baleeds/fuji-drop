@@ -247,6 +247,50 @@ final class LibraryDatabaseTests: XCTestCase {
         XCTAssertEqual(strays, 0)
     }
 
+    /// Opening the library reads the catalog's keys, not its entries (docs/LIBRARY-DATA-PLAN.md,
+    /// step 2): each is read when it's needed.
+    func testTheCatalogIsReadAsItsNeeded() async throws {
+        var keys: [String] = []
+        do {
+            let phone = try library("iPhone")
+            for n in 1...3 { keys.append(try await phone.keep(try keepRequest(n)).key) }
+            try await phone.save()
+        }
+        let phone = try library("iPhone")
+        let count = await phone.count
+        XCTAssertEqual(count, 3)
+        var decoded = await phone.entries.decodedCount
+        XCTAssertEqual(decoded, 0, "nothing decoded at open")
+        let item = await phone.item(keys[1])
+        XCTAssertEqual(item?.key, keys[1])
+        decoded = await phone.entries.decodedCount
+        XCTAssertEqual(decoded, 1)
+    }
+
+    /// The table's cache holds copies of saved entries only, up to its limit: an entry written
+    /// since the last save stays, however many are read, until a save writes it.
+    func testTheEntryCacheNeverLosesAWrite() async throws {
+        let phone = try library("iPhone")
+        var keys: [String] = []
+        for n in 1...8 { keys.append(try await phone.keep(try keepRequest(n)).key) }
+        try await phone.save()
+
+        var table = LightsmithLibrary.EntryTable(database: phone.database, keys: Set(keys), cacheLimit: 4)
+        XCTAssertEqual(table.count, 8)
+        table[keys[0]]?.originalSeen = false
+        for key in keys { XCTAssertEqual(table[key]?.item.key, key) }
+        XCTAssertLessThanOrEqual(table.decodedCount, 4)
+        XCTAssertEqual(table[keys[0]]?.originalSeen, false, "the write is held, not read back from the database")
+        XCTAssertEqual(table.takeChanged(), [keys[0]])
+
+        table[keys[1]] = nil
+        XCTAssertFalse(table.contains(keys[1]))
+        XCTAssertNil(table[keys[1]])
+        XCTAssertEqual(table.all.count, 7)
+        XCTAssertEqual(table.all[keys[0]]?.originalSeen, false)
+        XCTAssertEqual(table.takeUnsaved(), [keys[0], keys[1]])
+    }
+
     /// A catalog from before it moved into the database (`catalog.plist`) is taken in once,
     /// and the file goes.
     func testCatalogPlistMovesIntoTheDatabase() async throws {
@@ -274,7 +318,8 @@ final class LibraryDatabaseTests: XCTestCase {
             XCTAssertEqual(known?.name, item.name)
             let due = await phone.sharedPreviewsDue
             XCTAssertEqual(due, [item.key])
-            XCTAssertFalse(FileManager.default.fileExists(atPath: plist.path))
+            try await phone.save()
+            XCTAssertFalse(FileManager.default.fileExists(atPath: plist.path), "moved by the first save")
         }
         let phone = try library("iPhone")
         let count = await phone.count
