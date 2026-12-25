@@ -5,7 +5,8 @@ The library reads what each screen or action needs from the database and the oth
 whole catalog in memory. It follows the library index (docs/LIBRARY-INDEX-PLAN.md, done), which
 put the catalog, the mirror and the index in `Library.sqlite`.
 
-Status: **steps 1–4 built and measured** (Dec 25, 2026), on branch `library-data`. Step 5 (the scrubber) not started. Not to be rushed (owner): each step's design goes to
+Status: **steps 1–5 built** (Dec 25, 2026), on branch `library-data`; steps 1–4 measured on the
+phone, the scrubber (step 5) installed for the owner to try. Step 5 (the scrubber) not started. Not to be rushed (owner): each step's design goes to
 the owner before it's built.
 
 ## What the owner asked for (Dec 25)
@@ -109,3 +110,6 @@ before (main, 11:31) and after (two launches, 13:09):
 The v6 migration, once, at the first launch: the catalog read at 2.56 s that time (~2.2 s
 filling the columns). Free memory before had a model load during the open, so the ~100 MB is
 approximate.
+
+5. 9450e48. The scrubber, as decided above. The Mac's timeline is laid out again only when the
+   shown days or the width change; on the iPhone only the handle takes a touch.
