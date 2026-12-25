@@ -5,8 +5,9 @@ The library reads what each screen or action needs from the database and the oth
 whole catalog in memory. It follows the library index (docs/LIBRARY-INDEX-PLAN.md, done), which
 put the catalog, the mirror and the index in `Library.sqlite`.
 
-Status: **started** (Dec 25, 2026), on branch `library-data`. Not to be rushed (owner): each
-step's design goes to the owner before it's built.
+Status: **steps 1–4 built** (Dec 25, 2026), on branch `library-data`; not yet measured on the
+phone. Step 5 (the scrubber) not started. Not to be rushed (owner): each step's design goes to
+the owner before it's built.
 
 ## What the owner asked for (Dec 25)
 
@@ -68,3 +69,19 @@ A commit each, with timings and memory on the phone before and after.
 3. **The scans as queries,** over the mirror and the new columns.
 4. **A first page at launch:** the newest photos first, the rest after.
 5. **The scrubber,** on both apps, from the layout level.
+
+## As built (Dec 25)
+
+1. 6f9e0cd. `catalogEntry` gained the item record, capture date, main variant, preview tags,
+   original seen and first seen; `catalogVariant` has a row per live variant (created, refined
+   version, Auto Miss). Migration v6 fills them; each open refills rows an older build rewrote.
+2. 7241275. `EntryTable` holds the keys; an entry is read from the database when needed and kept
+   decoded in a cache of 512. Entries written since the last save are held (the truth) until
+   the save writes them. `catalog.plist` is moved by the first save.
+3. 41e1a86. The scans read `CatalogScan`s: an SQL condition on the stored rows, and the same
+   test of held entries. A scan that can't read the database does nothing that pass.
+4. dd65d43. The feed shows the newest 300 photos (whole days) from one date-bounded mirror read,
+   then every photo (`LibraryFeed.partial` until then). The apps restore the last place and set
+   culling's kept-elsewhere only once the listing is whole.
+
+To do: phone timings and memory before and after (`LaunchTimeline` in `render.log`).
