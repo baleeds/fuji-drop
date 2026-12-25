@@ -53,20 +53,24 @@ private struct LibraryFilterPanel: View {
                 Picker("ISO", selection: $model.filter.iso) {
                     ForEach(LibraryFilter.ISO.allCases, id: \.self) { Text($0.title) }
                 }
+                .tint(.primary)
                 Picker("Aperture", selection: $model.filter.aperture) {
                     ForEach(LibraryFilter.Aperture.allCases, id: \.self) { Text($0.title) }
                 }
+                .tint(.primary)
             }
             Section {
                 keywordField
                 Picker("Quality", selection: $model.filter.quality) {
                     ForEach(LibraryFilter.Quality.allCases, id: \.self) { Text($0.title) }
                 }
+                .tint(.primary)
                 Toggle("Sharp only", isOn: $model.filter.sharpOnly)
                     .help("Leaves out the softest quarter of the library")
                 Picker("Faces", selection: $model.filter.faces) {
                     ForEach(LibraryFilter.Faces.allCases, id: \.self) { Text($0.title) }
                 }
+                .tint(.primary)
                 Toggle("Hide receipts and screenshots", isOn: $model.filter.hideUtility)
             } header: {
                 Text("What's in them")
@@ -80,6 +84,7 @@ private struct LibraryFilterPanel: View {
                 Picker("Edited", selection: $model.filter.edited) {
                     ForEach(LibraryFilter.Edited.allCases, id: \.self) { Text($0.title) }
                 }
+                .tint(.primary)
                 .help("Auto only: exactly as Auto set it. By hand: anything else edited.")
                 Toggle("With masks", isOn: $model.filter.hasMasks)
                 Toggle("Marked Auto Miss", isOn: $model.filter.autoMissed)
@@ -98,33 +103,36 @@ private struct LibraryFilterPanel: View {
 
     // MARK: Keywords
 
+    /// The field on a row of its own (in a trailing stack it was squeezed to nothing), then
+    /// the suggestions for what's typed, then the keywords chosen.
     @ViewBuilder private var keywordField: some View {
-        LabeledContent("Keywords") {
-            VStack(alignment: .trailing, spacing: 6) {
-                TextField("Beach, dog, sky…", text: $keyword)
-                    .onSubmit { addKeyword(keyword) }
-                if !suggestions.isEmpty {
-                    HStack {
-                        ForEach(suggestions, id: \.self) { label in
-                            Button(LibraryKeywords.name(label)) { addKeyword(label) }
-                                .buttonStyle(.link)
-                        }
-                    }
-                    .font(.caption)
-                }
-                if !model.filter.keywords.isEmpty {
-                    HStack {
-                        ForEach(model.filter.keywords, id: \.self) { word in
-                            Button {
-                                model.filter.keywords.removeAll { $0 == word }
-                            } label: {
-                                Label(LibraryKeywords.name(word), systemImage: "xmark.circle.fill")
-                            }
-                            .buttonStyle(.bordered)
-                            .controlSize(.small)
-                        }
+        TextField("Keywords", text: $keyword, prompt: Text("Beach, dog, sky…"))
+            .textFieldStyle(.roundedBorder)
+            .onSubmit { addKeyword(keyword) }
+        if !suggestions.isEmpty {
+            LabeledContent("Suggestions") {
+                HStack {
+                    ForEach(suggestions, id: \.self) { label in
+                        Button(LibraryKeywords.name(label)) { addKeyword(label) }
                     }
                 }
+                .buttonStyle(.bordered)
+                .controlSize(.small)
+            }
+        }
+        if !model.filter.keywords.isEmpty {
+            LabeledContent("Showing") {
+                HStack {
+                    ForEach(model.filter.keywords, id: \.self) { word in
+                        Button {
+                            model.filter.keywords.removeAll { $0 == word }
+                        } label: {
+                            Label(LibraryKeywords.name(word), systemImage: "xmark.circle.fill")
+                        }
+                    }
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.small)
             }
         }
     }
@@ -165,6 +173,7 @@ private struct LibraryFilterPanel: View {
                 Text("\(value.value) (\(value.count.formatted()))").tag(String?.some(value.value))
             }
         }
+        .tint(.primary) // the accent doesn't read on the popover's glass
         .disabled(values.isEmpty)
     }
 }
