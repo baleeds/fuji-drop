@@ -1,6 +1,6 @@
 import Foundation
 
-/// What a Library screen shows: a scope (everything, a month, a day) and a search, applied to the
+/// What a Library screen shows: a scope (everything, a month, a day), applied to the
 /// listing (`LibraryListing.days(matching:filtered:)`). Codable, so a screen can save where it was.
 /// The filters are the feed's (`LibraryFeed.filter`): the same in every scope.
 public struct LibraryQuery: Hashable, Codable, Sendable {
@@ -12,16 +12,10 @@ public struct LibraryQuery: Hashable, Codable, Sendable {
     }
 
     public var scope: Scope
-    /// Only photos whose name holds it (case and accents aside). Empty shows all.
-    public var search: String
 
-    public init(scope: Scope = .all, search: String = "") {
+    public init(scope: Scope = .all) {
         self.scope = scope
-        self.search = search
     }
-
-    /// The search as matched: surrounding spaces don't count.
-    public var searchText: String { search.trimmingCharacters(in: .whitespaces) }
 }
 
 extension LibraryListing {
@@ -51,8 +45,8 @@ extension LibraryListing {
         return months
     }
 
-    /// The days `query` shows, newest first. A search, or the photos the filters let through
-    /// (`filtered`: `LibraryFeed.filtered`; nil lets everything through), regroups
+    /// The days `query` shows, newest first. The photos the filters let through
+    /// (`filtered`: `LibraryFeed.filtered`; nil lets everything through) regroup
     /// them to those photos (with `samples` per day); days left with none drop out.
     public func days(matching query: LibraryQuery, filtered: Set<String>? = nil, samples: Int = 0) -> [Day] {
         let calendar = Calendar.current
@@ -65,12 +59,8 @@ extension LibraryListing {
                 return calendar.component(.year, from: date) == year && calendar.component(.month, from: date) == month
             }
         }
-        let search = query.searchText
-        guard !search.isEmpty || filtered != nil else { return inScope }
-        let found = inScope.flatMap(\.libraryPhotos).compactMap { libraryPhotos[$0] }.filter {
-            (filtered?.contains($0.id) ?? true)
-                && (search.isEmpty || $0.name.range(of: search, options: [.caseInsensitive, .diacriticInsensitive]) != nil)
-        }
+        guard let filtered else { return inScope }
+        let found = inScope.flatMap(\.libraryPhotos).compactMap { libraryPhotos[$0] }.filter { filtered.contains($0.id) }
         return Self.days(found, samples: samples) { (date: $0.date, id: $0.id) }
     }
 }

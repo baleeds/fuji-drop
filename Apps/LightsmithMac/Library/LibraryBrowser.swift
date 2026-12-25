@@ -54,7 +54,6 @@ struct LibraryBrowser: View {
                 LibraryFooter(session: session, exports: exports, paste: actions.paste, saves: culling.saves)
             }
             .background(Neutral.window)
-            .modifier(LibrarySearch(model: model, shown: item.isLibrary))
             .navigationTitle(title)
             .navigationSubtitle(subtitle)
             .toolbar {
@@ -114,25 +113,6 @@ struct LibraryBrowser: View {
         if culling.saves.progress?.phase == .saving { confirmEject = true } else { ImportActions.eject(culling) }
     }
 
-}
-
-
-extension SidebarItem {
-    var isLibrary: Bool { if case .library = self { true } else { false } }
-}
-
-/// The toolbar's search field, over the library only (not Import): finds photos by name.
-private struct LibrarySearch: ViewModifier {
-    @ObservedObject var model: MacLibraryModel
-    let shown: Bool
-
-    func body(content: Content) -> some View {
-        if shown {
-            content.searchable(text: $model.search, placement: .toolbar, prompt: "Name")
-        } else {
-            content
-        }
-    }
 }
 
 // MARK: - Sidebar
@@ -245,8 +225,6 @@ private struct LibraryPhotoGrid: View {
         Group {
             if !model.loaded && model.session.library != nil {
                 ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity)
-            } else if days.isEmpty, !model.search.isEmpty {
-                ContentUnavailableView.search(text: model.search)
             } else if days.isEmpty, !model.filter.isEmpty {
                 ContentUnavailableView {
                     Label("No Matches", systemImage: "line.3.horizontal.decrease.circle")

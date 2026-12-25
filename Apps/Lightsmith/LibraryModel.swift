@@ -52,8 +52,6 @@ final class LibraryModel: ObservableObject {
     /// A reload is coming or under way: an empty Library may be about to fill (the first sync
     /// just brought photos in), so it isn't called empty yet.
     @Published private(set) var reloading = false
-    /// The days screen's search: only photos whose name holds it show. Empty shows all.
-    @Published var search = "" { didSet { if search != oldValue { regroup() } } }
     /// The days screen's filters (`LibraryFeed.filter`): what they let through shows with the
     /// feed's next revision.
     @Published var filter = LibraryFilter() { didSet { AppLibrary.shared.feed.filter = filter } }
@@ -192,7 +190,7 @@ final class LibraryModel: ObservableObject {
     /// The days the search and filters show.
     private func regroup() {
         var index: [String: String] = [:]
-        let grouped = listing.days(matching: LibraryQuery(search: search), filtered: AppLibrary.shared.feed.filtered,
+        let grouped = listing.days(matching: LibraryQuery(), filtered: AppLibrary.shared.feed.filtered,
                                    samples: DayCollageLayout.samples).map { day in
             for id in day.libraryPhotos { index[id] = day.id }
             return Day(id: day.id, title: day.title, libraryPhotos: day.libraryPhotos, sampleIDs: day.sampleIDs, subtitle: day.subtitle)

@@ -207,15 +207,13 @@ final class LibraryDatabaseTests: XCTestCase {
         XCTAssertEqual(try phone.mirroredPhotos()[item.key]?.main?.name, "Renamed")
     }
 
-    func testQueriesByScopeAndSearch() async throws {
+    func testQueriesByScope() async throws {
         let phone = try library("iPhone")
         for n in [1, 2, 13] { _ = try await phone.keep(try keepRequest(n)) }
         await phone.updateMirror()
         let photos = try phone.mirroredPhotos()
         let listing = LibraryListing(libraryPhotos: photos)
         XCTAssertEqual(listing.days(matching: LibraryQuery()).flatMap(\.libraryPhotos).count, 3)
-        XCTAssertEqual(listing.days(matching: LibraryQuery(search: " dscf1 ")).flatMap(\.libraryPhotos).count, 2)
-        XCTAssertTrue(listing.days(matching: LibraryQuery(search: "nothing")).isEmpty)
         let day = try XCTUnwrap(listing.days.first)
         XCTAssertEqual(listing.days(matching: LibraryQuery(scope: .day(day.id))).map(\.id), [day.id])
         let date = try XCTUnwrap(day.date)
