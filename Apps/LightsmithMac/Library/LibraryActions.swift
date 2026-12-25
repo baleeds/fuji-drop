@@ -196,16 +196,22 @@ struct LibraryToolbar: ToolbarContent {
         // Hidden while editing: switching layout would close the editor.
         if !model.editing {
             ToolbarItem(placement: .navigation) {
-                Picker("View", selection: Binding(get: { model.layout }, set: { $0 == .grid ? model.showGrid() : model.showGallery() })) {
-                    Label("Grid", systemImage: "square.grid.2x2").tag(MacLibraryModel.Layout.grid)
-                    Label("Gallery", systemImage: "rectangle.split.1x2").tag(MacLibraryModel.Layout.gallery)
+                HStack(spacing: 0) {
+                    Picker("View", selection: Binding(get: { model.layout }, set: { $0 == .grid ? model.showGrid() : model.showGallery() })) {
+                        Label("Grid", systemImage: "square.grid.2x2").tag(MacLibraryModel.Layout.grid)
+                        Label("Gallery", systemImage: "rectangle.split.1x2").tag(MacLibraryModel.Layout.gallery)
+                    }
+                    .pickerStyle(.segmented)
+                    .help("Grid: every photo. Gallery: one photo large, over the film strip (↵ and Esc switch).")
+                    .glassEffect(in: .capsule)
+                    // The gap before ‹ › (padding alone was mostly taken back by the toolbar).
+                    Color.clear.frame(width: 8, height: 1)
                 }
-                .pickerStyle(.segmented)
-                .help("Grid: every photo. Gallery: one photo large, over the film strip (↵ and Esc switch).")
             }
+            // Its own glass: in the leading area the toolbar's shared glass ran it into ‹ ›'s,
+            // with or without a fixed spacer between them.
+            .sharedBackgroundVisibility(.hidden)
         }
-        // Its own capsule, apart from the switch's (inside the `if` above, the two ran together).
-        ToolbarSpacer(.fixed, placement: .navigation)
         ToolbarItem(placement: .navigation) {
             PagingButtons(canPrevious: model.canPage(-1), canNext: model.canPage(1)) { model.page($0) }
                 .modifier(OffWhileTabsCovered(editor: actions.editor))
