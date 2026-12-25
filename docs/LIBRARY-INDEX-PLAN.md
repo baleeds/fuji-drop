@@ -515,6 +515,21 @@ are the ones that read every photo, by the data they need:
 Some of these also run per sync pass over all 11,230 photos (the preview upkeep checks a file
 for each), which this change would turn into queries.
 
+**Settled (owner, Dec 25):**
+
+- **Three levels of data.** The layout: every photo's key, date and shape, from the mirror,
+  for the whole library at once. Photo details (name, variants, edit state): read for the
+  slots on screen and near it. The full entry (the record, every variant's settings): read
+  when acting on a photo, through the cache.
+- **The cache.** Every write goes through the library, which updates the cache and the
+  database together; anything cached is checked against the change token the records already
+  carry (a variant's change, a preview's version); each cache has a size limit and one owner.
+  Thumbnails keep the image cache, keyed by preview version.
+- **Both apps, the same logic,** as much of it in the kit as possible, the scrubber included.
+- **Order:** the columns the scans need; the catalog table backed by the database and the
+  cache; the scans as queries; a first page at launch; then the scrubber. A commit each, with
+  timings on the phone.
+
 ## Build plan (proposed)
 
 1. **The library in the kit.** `LibraryDatabase` (GRDB) with the record mirror, `LibraryQuery`
