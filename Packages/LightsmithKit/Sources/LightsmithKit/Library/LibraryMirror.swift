@@ -101,7 +101,16 @@ extension LightsmithLibrary {
     /// The mirrored photos of `keys` (every photo if nil), as the Library screens list them.
     /// Reads only the database: safe off the library's actor.
     public nonisolated func mirroredPhotos(_ keys: Set<String>? = nil) throws -> [String: LibraryListing.LibraryPhoto] {
-        let rows = Array(try database.mirrored(keys).values)
+        listed(Array(try database.mirrored(keys).values))
+    }
+
+    /// The newest photos as the Library screens list them, for the first look at launch
+    /// (`LibraryDatabase.firstPage`); nil if that's every photo. Reads only the database.
+    nonisolated func firstPagePhotos(_ count: Int) throws -> [String: LibraryListing.LibraryPhoto]? {
+        try database.firstPage(count).map { listed(Array($0.values)) }
+    }
+
+    private nonisolated func listed(_ rows: [LibraryDatabase.Mirrored]) -> [String: LibraryListing.LibraryPhoto] {
         // Across the cores: every photo at launch (11,000 one at a time took an iPhone ~1.6 s).
         return parallelChunks(rows.count) { indices in
             let decoder = LibraryCoding.decoder()

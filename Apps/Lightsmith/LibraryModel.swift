@@ -49,6 +49,9 @@ final class LibraryModel: ObservableObject {
     @Published private(set) var days: [Day] = []
     /// False until the library's first look finishes, so the empty state doesn't flash.
     @Published private(set) var loaded = false
+    /// Every photo is in, not the feed's first page alone (`LibraryFeed.partial`): the place
+    /// kept from the last launch can be put back.
+    @Published private(set) var whole = false
     /// A reload is coming or under way: an empty Library may be about to fill (the first sync
     /// just brought photos in), so it isn't called empty yet.
     @Published private(set) var reloading = false
@@ -145,7 +148,7 @@ final class LibraryModel: ObservableObject {
         guard AppLibrary.shared.library != nil else {
             listing = LibraryListing()
             if !libraryPhotos.isEmpty { show([:]) }
-            if AppLibrary.shared.openError != nil, !loaded { loaded = true }
+            if AppLibrary.shared.openError != nil, !loaded { loaded = true; whole = true }
             return
         }
         guard feed.loaded else { return }
@@ -158,8 +161,8 @@ final class LibraryModel: ObservableObject {
         } else {
             found = listing.libraryPhotos.compactMapValues(Self.photo)
         }
-        if change.regrouped {
-            // Culling shows these as kept, wherever they were kept.
+        if change.regrouped, !feed.partial {
+            // Culling shows these as kept, wherever they were kept (every photo, not the first page).
             let keys = Set(found.keys)
             if model.keptElsewhere != keys { model.keptElsewhere = keys }
         }
@@ -172,6 +175,7 @@ final class LibraryModel: ObservableObject {
             loaded = true
             LaunchTimeline.mark("library model loaded: \(days.count) days")
         }
+        if !whole, !feed.partial { whole = true }
     }
 
     private static func photo(_ libraryPhoto: LibraryListing.LibraryPhoto) -> LibraryPhoto? {

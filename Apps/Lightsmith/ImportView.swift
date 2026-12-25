@@ -128,9 +128,10 @@ private struct RootContent: View {
         .task {
             camera.startIfAllowed()
             await library.start()
-            // Back where the Library was at the last launch, once its first look is done; not
-            // later (a first sync filling it), which would move the owner mid-session.
-            _ = await library.$loaded.values.first { $0 }
+            // Back where the Library was at the last launch, once its first look has every
+            // photo (the place may be older than the first page); not later (a first sync
+            // filling it), which would move the owner mid-session.
+            _ = await library.$whole.values.first { $0 }
             libraryPath = library.restorePlace(over: libraryPath)
         }
         .onChange(of: scenePhase) { if scenePhase == .background { library.savePlace(libraryPath) } }

@@ -20,6 +20,8 @@ final class MacLibraryModel: ObservableObject {
     @Published private(set) var listing = LibraryListing() { didSet { refreshShown() } }
     @Published private(set) var months: [Month] = []
     @Published private(set) var loaded = false
+    /// The place kept from the last launch has been put back (or there was none to put back).
+    @Published private(set) var placeRestored = false
     /// What the sidebar picked; change it with `choose(_:)`.
     @Published private(set) var scope: Scope = .all { didSet { refreshShown() } }
     /// The toolbar's filters (`LibraryFeed.filter`), in every scope: what they let through shows
@@ -82,7 +84,7 @@ final class MacLibraryModel: ObservableObject {
     /// The variant last shown of each photo, when not its main one: shown again when paging
     /// back to it.
     private var lastVariant: [String: UUID] = [:]
-    /// Where Lightsmith was when it last closed, until the first listing.
+    /// Where Lightsmith was when it last closed, until the first listing of every photo.
     private var restoring: Place?
     /// Something asked for that failed (rename, delete…), shown once.
     @Published var failure: String?
@@ -129,16 +131,19 @@ final class MacLibraryModel: ObservableObject {
         listing = feed.listing
         if feed.lastChange.regrouped {
             months = LibraryListing.months(listing.days)
-            // Culling shows these as kept, wherever they were kept ("kept anywhere counts").
+            // Culling shows these as kept, wherever they were kept ("kept anywhere counts"):
+            // once every photo is in (not the first page alone).
             let keys = Set(listing.libraryPhotos.keys)
-            if culling.keptElsewhere != keys { culling.keptElsewhere = keys }
+            if !feed.partial, culling.keptElsewhere != keys { culling.keptElsewhere = keys }
         }
         loaded = true
-        // Back where it was at the last quit, on the first listing only: a library that
-        // fills later (a first sync) doesn't move the owner somewhere they didn't choose.
-        if let place = restoring {
+        // Back where it was at the last quit, on the first listing of every photo only (the
+        // place may be older than the first page): a library that fills later (a first sync)
+        // doesn't move the owner somewhere they didn't choose.
+        if let place = restoring, !feed.partial {
             restoring = nil
             if !listing.libraryPhotos.isEmpty { restore(place) }
+            placeRestored = true
         }
         // The current photo gone in a sync: `refreshShown` moved to the nearest one left;
         // none left, the grid.

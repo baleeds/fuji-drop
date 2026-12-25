@@ -413,6 +413,46 @@ final class LibraryDatabaseTests: XCTestCase {
         XCTAssertEqual(LibraryListing.months(listing.days).map(\.days.count), [1])
     }
 
+    /// The first look at a library shows the newest days first (step 4): the newest photos,
+    /// with the whole of the last day they reach, then every photo.
+    @MainActor
+    func testTheFirstPageIsTheNewestDaysWhole() async throws {
+        let phone = try library("iPhone")
+        var keys: [String] = []
+        for n in 1...5 {
+            // Days 1, 2, 3, 3, 4 (each photo an hour before the clock).
+            if n != 4 { clock.advance(86_400) } else { clock.advance(60) }
+            keys.append(try await phone.keep(try keepRequest(n)).key)
+        }
+        await phone.updateMirror(everything: true)
+        var utc = Calendar(identifier: .gregorian)
+        utc.timeZone = TimeZone(identifier: "UTC")!
+        let page = { try phone.database.firstPage($0, calendar: utc).map { Set($0.keys) } }
+        XCTAssertEqual(try page(1), [keys[4]])
+        XCTAssertEqual(try page(2), [keys[4], keys[3], keys[2]], "day 3 whole")
+        XCTAssertEqual(try phone.database.firstPage(2, calendar: utc)?[keys[3]]?.variants.count, 1)
+        XCTAssertEqual(try page(4)?.count, 4, "days 2 to 4")
+        XCTAssertNil(try page(5), "the whole library")
+        XCTAssertNil(try page(6))
+
+        // The feed shows the first page, then every photo: one listing more than a library
+        // that fits in its first page.
+        try await phone.save()
+        var shown: [Int] = []
+        for size in [1, 100] {
+            let feed = LibraryFeed()
+            feed.firstPageSize = size
+            let before = feed.revision
+            feed.open(try library("iPhone"))
+            try await waitFor { feed.loaded && !feed.updating }
+            XCTAssertEqual(feed.listing.libraryPhotos.count, 5)
+            XCTAssertFalse(feed.partial)
+            shown.append(feed.revision - before)
+            feed.open(nil)
+        }
+        XCTAssertEqual(shown[0], shown[1] + 1, "the first page showed first")
+    }
+
     @MainActor
     func testFeedTakesInChanges() async throws {
         let phone = try library("iPhone")

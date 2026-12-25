@@ -296,10 +296,34 @@ public final class LibraryDatabase: Sendable {
                 photos = try PhotoRow.fetchAll(db)
                 variants = try VariantRow.fetchAll(db)
             }
-            var found = Dictionary(uniqueKeysWithValues: photos.map { ($0.key, Mirrored(photo: $0, variants: [])) })
-            for variant in variants { found[variant.key]?.variants.append(variant) }
-            for key in found.keys { found[key]?.variants.sort { $0.position < $1.position } }
-            return found
+            return Self.grouped(photos, variants)
+        }
+    }
+
+    /// Each photo with its variants, by key.
+    private static func grouped(_ photos: [PhotoRow], _ variants: [VariantRow]) -> [String: Mirrored] {
+        var found = Dictionary(uniqueKeysWithValues: photos.map { ($0.key, Mirrored(photo: $0, variants: [])) })
+        for variant in variants { found[variant.key]?.variants.append(variant) }
+        for key in found.keys { found[key]?.variants.sort { $0.position < $1.position } }
+        return found
+    }
+
+    /// The newest photos, for the first screens at launch (docs/LIBRARY-DATA-PLAN.md, step 4):
+    /// the newest `count`, with every photo of the last day they reach (`calendar`'s days, as
+    /// the listing groups them). Nil if that's the whole library.
+    func firstPage(_ count: Int, calendar: Calendar = .current) throws -> [String: Mirrored]? {
+        try pool.read { db in
+            guard count > 0, let last = try Double.fetchOne(db, sql: """
+                SELECT captureDate FROM photo WHERE captureDate IS NOT NULL ORDER BY captureDate DESC LIMIT 1 OFFSET ?
+                """, arguments: [count - 1]) else { return nil }
+            let start = calendar.startOfDay(for: Date(timeIntervalSince1970: last)).timeIntervalSince1970
+            guard try Bool.fetchOne(db, sql: "SELECT EXISTS (SELECT 1 FROM photo WHERE captureDate IS NULL OR captureDate < ?)",
+                                    arguments: [start]) == true else { return nil }
+            let photos = try PhotoRow.filter(Column("captureDate") >= start).fetchAll(db)
+            let variants = try VariantRow.fetchAll(db, sql: """
+                SELECT variant.* FROM variant JOIN photo ON photo.key = variant.key WHERE photo.captureDate >= ?
+                """, arguments: [start])
+            return Self.grouped(photos, variants)
         }
     }
 

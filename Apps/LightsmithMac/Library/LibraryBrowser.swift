@@ -154,8 +154,8 @@ private struct LibrarySidebar: View {
             .background(Neutral.raised)
             // The day put back at launch, in view: it can be far down the list. Only then, so a
             // day clicked doesn't move under the pointer.
-            .onChange(of: model.loaded) {
-                if model.loaded, case .day = model.scope { proxy.scrollTo(SidebarItem.library(model.scope), anchor: .center) }
+            .onChange(of: model.placeRestored) {
+                if model.placeRestored, case .day = model.scope { proxy.scrollTo(SidebarItem.library(model.scope), anchor: .center) }
             }
         }
     }

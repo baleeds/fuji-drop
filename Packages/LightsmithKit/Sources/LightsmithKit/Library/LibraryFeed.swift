@@ -81,6 +81,9 @@ public final class LibraryFeed: ObservableObject {
     @Published public private(set) var listing = LibraryListing()
     /// False until the first look at the library finishes, so an empty state doesn't flash.
     @Published public private(set) var loaded = false
+    /// `listing` is the first page only (`firstPageSize`): every photo follows. Places kept
+    /// from the last launch wait for every photo, as they may be older than the page.
+    public private(set) var partial = false
     /// A change is waiting or being taken in: an empty Library may be about to fill.
     @Published public private(set) var updating = false
     /// Goes up once `listing` and `loaded` show a change (or the library closed), for models
@@ -131,6 +134,7 @@ public final class LibraryFeed: ObservableObject {
         filtered = nil
         ranked = nil
         loaded = false
+        partial = false
         due = false
         dueEverything = false
         updating = library != nil
@@ -163,14 +167,20 @@ public final class LibraryFeed: ObservableObject {
             let generation = self.generation
             if !loaded {
                 // What the database already has, before anything is checked (unless it has
-                // nothing yet: a new database isn't an empty library).
+                // nothing yet: a new database isn't an empty library): the newest days first
+                // (`firstPageSize`), then every photo.
                 // Unreadable: the check below still runs (a failed read here mustn't leave the
                 // change due, or it's retried at once, forever).
                 let filter = filter
                 LaunchTimeline.mark("feed reading the mirror")
+                let matches = await Self.matches(library, filter)
+                if let page = await Self.readFirstPage(library, firstPageSize) {
+                    guard generation == self.generation else { break }
+                    showAll(page, matches, filter, partial: true)
+                    LaunchTimeline.mark("first page shown: \(page.count) photos")
+                }
                 let photos = await Self.read(library, nil)
                 LaunchTimeline.mark("feed read \(photos?.count ?? 0) photos")
-                let matches = await Self.matches(library, filter)
                 guard generation == self.generation else { break }
                 if let photos, !photos.isEmpty { showAll(photos, matches, filter) }
                 LaunchTimeline.mark("feed shown")
@@ -181,7 +191,8 @@ public final class LibraryFeed: ObservableObject {
             let changed = await library.updateMirror(everything: everything)
             if everything { LaunchTimeline.mark("mirror checked: \(changed.count) changed") }
             guard generation == self.generation else { break }
-            if !loaded {
+            // Still only the first page if every photo didn't read above.
+            if !loaded || partial {
                 let filter = filter
                 guard let photos = await Self.read(library, nil) else { break }
                 let matches = await Self.matches(library, filter)
@@ -250,8 +261,10 @@ public final class LibraryFeed: ObservableObject {
     }
 
     /// `matches`: what `filter` let through; the filters changed meanwhile ask again.
-    private func showAll(_ photos: [String: LibraryListing.LibraryPhoto], _ matches: LibraryMatches?, _ filter: LibraryFilter) {
+    private func showAll(_ photos: [String: LibraryListing.LibraryPhoto], _ matches: LibraryMatches?, _ filter: LibraryFilter,
+                         partial: Bool = false) {
         loaded = true
+        self.partial = partial
         take(matches)
         show(LibraryListing(libraryPhotos: photos), .everything)
         if filter != self.filter { refilter() }
@@ -266,6 +279,18 @@ public final class LibraryFeed: ObservableObject {
         listing = next
         lastChange = change
         revision += 1
+    }
+
+    /// Photos in the first look at a library, before the rest (`LibraryDatabase.firstPage`):
+    /// a few screens of the newest.
+    var firstPageSize = 300
+
+    /// The newest photos (`LibraryDatabase.firstPage`), read off the main actor; nil when the
+    /// library has no more than those, or they can't be read (all of it is read next anyway).
+    private static func readFirstPage(_ library: LightsmithLibrary, _ size: Int) async -> [String: LibraryListing.LibraryPhoto]? {
+        await Task.detached {
+            (try? library.firstPagePhotos(size)) ?? nil
+        }.value
     }
 
     /// The mirrored photos of `keys` (all if nil), read off the main actor.
