@@ -333,7 +333,9 @@ public final class LibrarySession: ObservableObject {
                 driveStore = drive
                 store = drive
             }
+            LaunchTimeline.mark("library opening")
             library = try LightsmithLibrary(store: store, catalogDirectory: catalog, device: device, tiers: Self.previewTiers)
+            LaunchTimeline.mark("library open")
             if editorsOpen > 0 { renderHold = library?.holdPreviewRenders() }
             firstSyncPending = true
             openError = nil

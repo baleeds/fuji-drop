@@ -157,15 +157,19 @@ public final class LibraryFeed: ObservableObject {
                 // Unreadable: the check below still runs (a failed read here mustn't leave the
                 // change due, or it's retried at once, forever).
                 let filter = filter
+                LaunchTimeline.mark("feed reading the mirror")
                 let photos = await Self.read(library, nil)
+                LaunchTimeline.mark("feed read \(photos?.count ?? 0) photos")
                 let keys = await Self.keys(library, filter)
                 guard generation == self.generation else { break }
                 if let photos, !photos.isEmpty { showAll(photos, keys, filter) }
+                LaunchTimeline.mark("feed shown")
             }
             due = false
             let everything = dueEverything
             dueEverything = false
             let changed = await library.updateMirror(everything: everything)
+            if everything { LaunchTimeline.mark("mirror checked: \(changed.count) changed") }
             guard generation == self.generation else { break }
             if !loaded {
                 let filter = filter

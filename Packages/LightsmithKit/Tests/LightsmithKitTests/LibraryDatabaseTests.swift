@@ -207,6 +207,17 @@ final class LibraryDatabaseTests: XCTestCase {
         XCTAssertEqual(try phone.mirroredPhotos()[item.key]?.main?.name, "Renamed")
     }
 
+    /// Launch's big reads, across the cores: every item made once, whatever the chunks.
+    func testParallelChunksMakesEveryItem() {
+        for count in [0, 3, 255, 2_000, 11_230] {
+            let made = parallelChunks(count) { indices in
+                Dictionary(uniqueKeysWithValues: indices.map { ("\($0)", $0 * 2) })
+            }
+            XCTAssertEqual(made.count, count)
+            XCTAssertEqual(made["\(count - 1)"], count > 0 ? (count - 1) * 2 : nil)
+        }
+    }
+
     func testQueriesByScope() async throws {
         let phone = try library("iPhone")
         for n in [1, 2, 13] { _ = try await phone.keep(try keepRequest(n)) }

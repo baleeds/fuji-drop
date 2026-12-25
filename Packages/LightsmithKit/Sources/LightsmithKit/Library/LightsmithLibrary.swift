@@ -209,6 +209,7 @@ public actor LightsmithLibrary {
         let plist = catalogDirectory.appendingPathComponent("catalog.plist")
         let loading = Date()
         let catalog = Self.loadCatalog(from: database, plist: plist)
+        LaunchTimeline.mark("catalog read: \(catalog.entries.count) photos")
         catalogRead = catalog.read
         Self.log.notice("Catalog read: \(catalog.entries.count, privacy: .public) photos \(catalog.plistEntries != nil ? "from catalog.plist" : catalog.fromDatabase ? "from the database" : "(none: a full sync follows)", privacy: .public) in \(Date().timeIntervalSince(loading), format: .fixed(precision: 2), privacy: .public) s")
         // A new database has none of the other devices' index files: the store reports the
@@ -599,13 +600,18 @@ public actor LightsmithLibrary {
     /// once its preview arrived or was made: what grids and tiles show, and what tells whether
     /// a photo's preview is here. Anything bigger: `picture(of:…)`, or `fullPreview(for:)`.
     public nonisolated func previewURL(for ref: VariantRef) -> URL {
-        previewFolder(ref.key).appendingPathComponent("\(ref.id.uuidString).small.heic")
+        Self.previewURL(of: ref.id, full: false, in: previewFolder(ref.key))
+    }
+
+    /// A variant's small or full preview in its photo's preview folder (`previewFolder`).
+    nonisolated static func previewURL(of variant: UUID, full: Bool, in folder: URL) -> URL {
+        folder.appendingPathComponent(full ? "\(variant.uuidString).heic" : "\(variant.uuidString).small.heic")
     }
 
     /// Where the variant's full preview (~1920 px) is kept, when it's here (`tiers`): ask
     /// `fullPreview(for:)`, which fetches it when it isn't.
     nonisolated func fullPreviewURL(for ref: VariantRef) -> URL {
-        previewFolder(ref.key).appendingPathComponent("\(ref.id.uuidString).heic")
+        Self.previewURL(of: ref.id, full: true, in: previewFolder(ref.key))
     }
 
     /// This device keeps every variant's full preview (the Mac), not only those looked at lately.
@@ -1033,7 +1039,7 @@ public actor LightsmithLibrary {
         }
     }
 
-    private nonisolated func previewFolder(_ key: String) -> URL {
+    nonisolated func previewFolder(_ key: String) -> URL {
         catalogDirectory.appendingPathComponent("Previews").appendingPathComponent(LibraryCoding.digest(key))
     }
 
@@ -1553,9 +1559,8 @@ public actor LightsmithLibrary {
             rows = nil
         }
         if let rows {
-            let decoder = PropertyListDecoder()
             let list = { (kind: LibraryDatabase.CatalogList) in rows.lists[kind] ?? [:] }
-            var catalog = decodeCatalog(entries: rows.entries.compactMap { try? decoder.decode(StoredEntry.self, from: $0) },
+            var catalog = decodeCatalog(entries: rows.entries, stored: { try? PropertyListDecoder().decode(StoredEntry.self, from: $0) },
                                         presets: list(.preset).values.compactMap { $0 },
                                         refinedStocks: list(.refinedStock).values.compactMap { $0 },
                                         stockVersions: list(.stockVersion).values.compactMap { $0 },
@@ -1567,7 +1572,7 @@ public actor LightsmithLibrary {
         guard let data = try? Data(contentsOf: plist),
               let stored = try? PropertyListDecoder().decode(StoredCatalog.self, from: data),
               stored.version == StoredCatalog.currentVersion else { return LoadedCatalog() }
-        var catalog = decodeCatalog(entries: stored.entries, presets: stored.presets ?? [], refinedStocks: stored.refinedStocks ?? [],
+        var catalog = decodeCatalog(entries: stored.entries, stored: { $0 }, presets: stored.presets ?? [], refinedStocks: stored.refinedStocks ?? [],
                                     stockVersions: stored.stockVersions ?? [], sharedPreviewsDue: stored.sharedPreviewsDue ?? [],
                                     mirrorDue: stored.mirrorDue ?? [])
         // Its entries as the database keeps them, each encoded on its own (one that won't
@@ -1580,7 +1585,8 @@ public actor LightsmithLibrary {
         return catalog
     }
 
-    private static func decodeCatalog(entries stored: [StoredEntry], presets: [Data], refinedStocks storedStocks: [Data],
+    private static func decodeCatalog<Row: Sendable>(entries rows: [Row], stored: @escaping @Sendable (Row) -> StoredEntry?,
+                                      presets: [Data], refinedStocks storedStocks: [Data],
                                       stockVersions storedVersions: [Data], sharedPreviewsDue: [String],
                                       mirrorDue: [String]) -> LoadedCatalog {
         let decoder = LibraryCoding.decoder()
@@ -1598,22 +1604,29 @@ public actor LightsmithLibrary {
             refinedStocks[stock.id] = (stock, data)
             RefinedStocks.shared.register(stock)
         }
-        var entries: [String: Entry] = [:]
-        for s in stored {
-            guard let item = try? decoder.decode(LibraryPhotoItem.self, from: s.itemData) else { continue }
-            var variants: [UUID: Variant] = [:]
-            var variantData: [UUID: Data] = [:]
-            for (id, data) in s.variantData {
-                if let uuid = UUID(uuidString: id), let variant = try? decoder.decode(Variant.self, from: data) {
-                    variants[uuid] = variant
-                    variantData[uuid] = data
+        // The entries across the cores (11,000 one at a time held an iPhone's launch ~3 s);
+        // after the stocks, which decoding a variant asks about.
+        let entries = parallelChunks(rows.count) { indices in
+            let decoder = LibraryCoding.decoder()
+            var found: [String: Entry] = [:]
+            for index in indices {
+                guard let s = stored(rows[index]),
+                      let item = try? decoder.decode(LibraryPhotoItem.self, from: s.itemData) else { continue }
+                var variants: [UUID: Variant] = [:]
+                var variantData: [UUID: Data] = [:]
+                for (id, data) in s.variantData {
+                    if let uuid = UUID(uuidString: id), let variant = try? decoder.decode(Variant.self, from: data) {
+                        variants[uuid] = variant
+                        variantData[uuid] = data
+                    }
                 }
+                var previews: [UUID: String] = [:]
+                for (id, version) in s.variantPreviews ?? [:] { if let uuid = UUID(uuidString: id) { previews[uuid] = version } }
+                found[item.key] = Entry(item: item, itemData: s.itemData, variants: variants, variantData: variantData,
+                                        previewTag: s.previewTag, smallPreviewTag: s.smallPreviewTag, originalSeen: s.originalSeen,
+                                        firstSeen: s.firstSeen, variantPreviews: previews)
             }
-            var previews: [UUID: String] = [:]
-            for (id, version) in s.variantPreviews ?? [:] { if let uuid = UUID(uuidString: id) { previews[uuid] = version } }
-            entries[item.key] = Entry(item: item, itemData: s.itemData, variants: variants, variantData: variantData,
-                                      previewTag: s.previewTag, smallPreviewTag: s.smallPreviewTag, originalSeen: s.originalSeen,
-                                      firstSeen: s.firstSeen, variantPreviews: previews)
+            return found
         }
         var presetRecords: [UUID: (preset: Preset, data: Data)] = [:]
         for data in presets {

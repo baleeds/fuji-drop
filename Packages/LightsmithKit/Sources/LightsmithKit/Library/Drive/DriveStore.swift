@@ -158,7 +158,9 @@ public actor DriveStore: LibraryStore {
     }
 
     private var state = SyncState()
-    private var mirror: [String: MirrorEntry] = [:]
+    /// Read from `mirrorDirectory` when first needed, on the store's own executor: a file per
+    /// photo, 11,000 of them read in `init` held an iPhone's launch ~2.4 s on the main thread.
+    private lazy var mirror: [String: MirrorEntry] = Self.readMirror(mirrorDirectory)
     private var uploads: [String: PendingUpload] = [:]
     /// Names claimed for photos not yet written (key → name).
     private var claims: [String: String] = [:]
@@ -199,15 +201,19 @@ public actor DriveStore: LibraryStore {
            let loaded = try? JSONDecoder().decode([String: PendingUpload].self, from: data) {
             uploads = loaded
         }
-        if let mirrorDirectory {
-            let decoder = JSONDecoder()
-            for url in (try? FileManager.default.contentsOfDirectory(at: mirrorDirectory, includingPropertiesForKeys: nil)) ?? []
-            where url.pathExtension == "json" {
-                if let data = try? Data(contentsOf: url), let entry = try? decoder.decode(MirrorEntry.self, from: data) {
-                    mirror[entry.key] = entry
-                }
+    }
+
+    private static func readMirror(_ directory: URL?) -> [String: MirrorEntry] {
+        guard let directory else { return [:] }
+        let decoder = JSONDecoder()
+        var mirror: [String: MirrorEntry] = [:]
+        for url in (try? FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil)) ?? []
+        where url.pathExtension == "json" {
+            if let data = try? Data(contentsOf: url), let entry = try? decoder.decode(MirrorEntry.self, from: data) {
+                mirror[entry.key] = entry
             }
         }
+        return mirror
     }
 
     /// A store signed in with `auth`, over a foreground `URLSession`.

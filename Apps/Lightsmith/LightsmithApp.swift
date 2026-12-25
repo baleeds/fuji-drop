@@ -8,6 +8,8 @@ struct LightsmithApp: App {
     @UIApplicationDelegateAdaptor(LightsmithAppDelegate.self) private var appDelegate
 
     init() {
+        LaunchTimeline.log = { RenderLog.write($0) }
+        LaunchTimeline.mark("app init")
         try? Tips.configure()
         ImportConfiguration.iPhone.moveOldKeptFolder(named: "RAF")   // Documents/RAF → Documents/RAW, once
         ModelGate.log = { RenderLog.write($0) }

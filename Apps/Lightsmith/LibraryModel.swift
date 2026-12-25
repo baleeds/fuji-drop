@@ -168,7 +168,10 @@ final class LibraryModel: ObservableObject {
         } else {
             libraryPhotos = found
         }
-        if !loaded { loaded = true }
+        if !loaded {
+            loaded = true
+            LaunchTimeline.mark("library model loaded: \(days.count) days")
+        }
     }
 
     private static func photo(_ libraryPhoto: LibraryListing.LibraryPhoto) -> LibraryPhoto? {

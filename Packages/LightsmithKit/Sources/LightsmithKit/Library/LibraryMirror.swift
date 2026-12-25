@@ -89,23 +89,31 @@ extension LightsmithLibrary {
     /// The library's own coders: sorted keys, so the same camera details always encode the same
     /// (no needless rewrites).
     private static let cameraEncoder = LibraryCoding.encoder()
-    private static let cameraDecoder = LibraryCoding.decoder()
 
     /// The mirrored photos of `keys` (every photo if nil), as the Library screens list them.
     /// Reads only the database: safe off the library's actor.
     public nonisolated func mirroredPhotos(_ keys: Set<String>? = nil) throws -> [String: LibraryListing.LibraryPhoto] {
-        try database.mirrored(keys).mapValues { mirrored in
-            let key = mirrored.photo.key
-            let variants = mirrored.variants.map { row in
-                let ref = VariantRef(key: key, id: UUID(uuidString: row.id) ?? UUID())
-                return LibraryListing.VariantEntry(key: key, row: row,
-                                                   previewURL: row.previewIsStandIn ? fullPreviewURL(for: ref) : previewURL(for: ref))
+        let rows = Array(try database.mirrored(keys).values)
+        // Across the cores: every photo at launch (11,000 one at a time took an iPhone ~1.6 s).
+        return parallelChunks(rows.count) { indices in
+            let decoder = LibraryCoding.decoder()
+            var photos: [String: LibraryListing.LibraryPhoto] = [:]
+            for index in indices {
+                let mirrored = rows[index]
+                let key = mirrored.photo.key
+                let folder = previewFolder(key)
+                let variants = mirrored.variants.map { row in
+                    LibraryListing.VariantEntry(key: key, row: row,
+                                                previewURL: Self.previewURL(of: UUID(uuidString: row.id) ?? UUID(),
+                                                                            full: row.previewIsStandIn, in: folder))
+                }
+                photos[key] = LibraryListing.LibraryPhoto(
+                    id: key, name: mirrored.photo.name, date: mirrored.photo.captureDate.map(Date.init(timeIntervalSince1970:)),
+                    mainVariant: UUID(uuidString: mirrored.photo.mainVariant) ?? UUID(), variants: variants,
+                    originalStatus: OriginalStatus(rawValue: mirrored.photo.originalStatus) ?? .missing,
+                    camera: mirrored.photo.camera.flatMap { try? decoder.decode(CameraInfo.self, from: $0) })
             }
-            return LibraryListing.LibraryPhoto(
-                id: key, name: mirrored.photo.name, date: mirrored.photo.captureDate.map(Date.init(timeIntervalSince1970:)),
-                mainVariant: UUID(uuidString: mirrored.photo.mainVariant) ?? UUID(), variants: variants,
-                originalStatus: OriginalStatus(rawValue: mirrored.photo.originalStatus) ?? .missing,
-                camera: mirrored.photo.camera.flatMap { try? Self.cameraDecoder.decode(CameraInfo.self, from: $0) })
+            return photos
         }
     }
 }

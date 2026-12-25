@@ -89,7 +89,10 @@ struct LibraryDaysFeed: View {
         }
         .navigationBarTitleDisplayMode(.inline)
         // Back at the days: opening a day again starts at its top, not at the photo last viewed.
-        .onAppear { library.lastViewed = nil }
+        .onAppear {
+            library.lastViewed = nil
+            LaunchTimeline.mark("days screen appeared")
+        }
     }
 
     @ViewBuilder private var content: some View {
