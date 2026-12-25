@@ -111,7 +111,8 @@ public enum PhotoAnalyser {
     public static func analyse(_ image: CGImage, key: String, change: String, device: String,
                                seed: PhotoAnalysis? = nil) async -> PhotoAnalysis {
         let seed = seed?.change == change ? seed : nil
-        let seedPrint = FeaturePrint.decoded(seed?.print, revision: seed?.printRevision)
+        // Culling's print, if made with the revision prints are made with now.
+        let seedPrint = FeaturePrint.decoded(seed?.print, revision: seed?.printRevision).flatMap { $0.revision == FeaturePrinter.revision ? $0 : nil }
         async let aesthetics = ShotScorer.aesthetics(of: image)
         let (labels, light, score, print, tone) = await Background.vision { () -> ([String: Double], String?, ShotScore?, FeaturePrint?, Tone) in
             let labels = SceneClassifier.visionLabels(image) ?? [:]

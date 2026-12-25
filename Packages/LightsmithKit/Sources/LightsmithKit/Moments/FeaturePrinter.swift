@@ -41,10 +41,18 @@ public struct FeaturePrint: @unchecked Sendable {
 public enum FeaturePrinter {
     public enum PrintError: Error { case noResult }
 
+    /// The one revision every print is made with, on every device and whatever Vision's default
+    /// (Dec 24: 2, 768 numbers). Prints of different revisions can't be compared (Vision throws),
+    /// so an OS update that changed the default would split the library in two. Raising it is a
+    /// choice: the index then measures again every print made with another
+    /// (`LibraryDatabase.dueAnalyses`).
+    public static let revision = VNGenerateImageFeaturePrintRequestRevision2
+
     /// Computes a feature print. Pass a small image (~512 px); Vision downsamples anyway.
     /// Must run on a real device: the Simulator returns wrong distances.
     public static func featurePrint(of image: CGImage) throws -> FeaturePrint {
         let request = VNGenerateImageFeaturePrintRequest()
+        request.revision = revision
         request.imageCropAndScaleOption = .scaleFill
         try VNImageRequestHandler(cgImage: image, options: [:]).perform([request])
         guard let observation = request.results?.first else { throw PrintError.noResult }

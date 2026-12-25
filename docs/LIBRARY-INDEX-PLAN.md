@@ -427,6 +427,11 @@ times against iPhone photos would need those photos, which live only in Google P
   other devices would drop this device's rows). The indexer passes over photos it can't
   measure yet, rather than stopping at the newest few, and gives up a run after four batches
   in a row write nothing.
+- **Print revision pinned** (`FeaturePrinter.revision`, 2): Vision can't compare prints of
+  different revisions, so every device makes revision 2 whatever its default. Existing prints
+  were already revision 2, so nothing was measured again. A row whose print has another
+  revision is due again and doesn't count as done; a culling print of another revision isn't
+  used as the seed.
 - **Preset used** isn't a filter: a variant doesn't record which preset was applied (applying
   one only changes its settings). It would need a new field on the variant record.
 

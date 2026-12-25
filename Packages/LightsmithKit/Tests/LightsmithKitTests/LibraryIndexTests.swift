@@ -80,6 +80,17 @@ final class LibraryIndexTests: XCTestCase {
         XCTAssertEqual(Set(try due()), [keys[0], keys[2]])
         XCTAssertEqual(try mac.database.indexProgress().done, 2)
 
+        // A print made with another revision can't be compared, so the row doesn't count.
+        var older = analysis(keys[1], change: photos[keys[1]]!.main!.change, pixels: 1920, at: 1, device: "iPhone")
+        older.print = Data([1])
+        older.printRevision = FeaturePrinter.revision - 1
+        try mac.database.write(older)
+        XCTAssertEqual(Set(try due()), Set(keys))
+        XCTAssertEqual(try mac.database.indexProgress().done, 1)
+        older.printRevision = FeaturePrinter.revision
+        try mac.database.write(older)
+        XCTAssertEqual(Set(try due()), [keys[0], keys[2]])
+
         let indexer = await LibraryIndexer()
         await indexer.setAllowed(true)
         await indexer.open(mac)

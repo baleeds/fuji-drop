@@ -60,18 +60,20 @@ extension LibraryDatabase {
 
     /// Photos for `device` to measure, newest first: no row of the main variant's current change
     /// at the current version from this device, nor one from another device made from at least
-    /// `pixels` (the biggest preview this device has); not failed here at that change.
+    /// `pixels` (the biggest preview this device has); not failed here at that change. A row whose
+    /// print was made with another revision than `FeaturePrinter.revision` doesn't count.
     public func dueAnalyses(limit: Int, device: String, pixels: Int) throws -> [DueAnalysis] {
         try pool.read { db in
             try Row.fetchAll(db, sql: """
                 SELECT p.key, v.id, v.change FROM photo p
                 JOIN variant v ON v.key = p.key AND v.isMain = 1
                 WHERE NOT EXISTS (SELECT 1 FROM analysis a WHERE a.key = p.key AND a.change = v.change AND a.version >= ?1
-                                  AND (a.device = ?2 OR a.previewPixels >= ?3))
+                                  AND (a.device = ?2 OR a.previewPixels >= ?3)
+                                  AND (a.print IS NULL OR a.printRevision = ?5))
                   AND NOT EXISTS (SELECT 1 FROM failure f WHERE f.key = p.key AND f.change = v.change AND f.version >= ?1)
                 ORDER BY p.captureDate DESC
                 LIMIT ?4
-                """, arguments: [PhotoAnalysis.currentVersion, device, pixels, limit])
+                """, arguments: [PhotoAnalysis.currentVersion, device, pixels, limit, FeaturePrinter.revision])
             .compactMap { row in
                 UUID(uuidString: row[1]).map { DueAnalysis(key: row[0], variant: $0, change: row[2]) }
             }
@@ -86,8 +88,9 @@ extension LibraryDatabase {
             let done = try Int.fetchOne(db, sql: """
                 SELECT COUNT(*) FROM photo p
                 JOIN variant v ON v.key = p.key AND v.isMain = 1
-                WHERE EXISTS (SELECT 1 FROM analysis a WHERE a.key = p.key AND a.change = v.change AND a.version >= ?)
-                """, arguments: [PhotoAnalysis.currentVersion]) ?? 0
+                WHERE EXISTS (SELECT 1 FROM analysis a WHERE a.key = p.key AND a.change = v.change AND a.version >= ?
+                              AND (a.print IS NULL OR a.printRevision = ?))
+                """, arguments: [PhotoAnalysis.currentVersion, FeaturePrinter.revision]) ?? 0
             return (done, total)
         }
     }
