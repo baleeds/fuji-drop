@@ -59,6 +59,10 @@ struct LibraryFilterSheet: View {
                 } footer: {
                     if indexer.done < indexer.total {
                         Text("These look at the \(indexer.done.formatted()) of \(indexer.total.formatted()) photos indexed so far. This iPhone indexes while it charges.")
+                        if !indexer.running, !indexer.passedOver.isEmpty {
+                            Text("Left for later: " + indexer.passedOver.sorted { $0.value > $1.value }
+                                .map { $0.key.describe($0.value) }.joined(separator: ", ") + ".")
+                        }
                     }
                 }
                 Section("Edits") {

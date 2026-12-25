@@ -12,6 +12,35 @@ public final class LibraryIndexer: ObservableObject {
     @Published public private(set) var total = 0
     /// Measuring now.
     @Published public private(set) var running = false
+    /// The last run stopped with photos it couldn't measure yet, and why, by how many
+    /// ("8 previews still rendering"): shown where the progress is. Empty once a run measures
+    /// everything due.
+    @Published public private(set) var passedOver: [Outcome: Int] = [:]
+
+    /// What became of one photo.
+    public enum Outcome: String, Sendable {
+        case written
+        /// Its preview isn't its edit's yet (still to render).
+        case previewDue
+        /// The Mac's full preview isn't here and couldn't be fetched now.
+        case noFullPreview
+        /// The database refused the row.
+        case notWritten
+
+        /// "8 previews still rendering", for the photos left for later.
+        public func describe(_ count: Int) -> String {
+            switch self {
+            case .written: return "\(count) measured"
+            case .previewDue: return "\(count) still rendering their preview"
+            case .noFullPreview: return "\(count) with no full preview to fetch now"
+            case .notWritten: return "\(count) not saved"
+            }
+        }
+    }
+    /// After a run stops with photos left for later, it tries again this long after (or at the
+    /// next change).
+    private static let retryAfter: Duration = .seconds(120)
+    private var retry: Task<Void, Never>?
     /// Goes up as rows are written (every `revisionBatches` batches, and at the end), so
     /// filters ask again.
     @Published public private(set) var revision = 0 { didSet { written?() } }
@@ -40,7 +69,9 @@ public final class LibraryIndexer: ObservableObject {
         guard library !== self.library else { return }
         work?.cancel()
         work = nil
+        retry?.cancel()
         running = false
+        passedOver = [:]
         self.library = library
         done = 0
         total = 0
@@ -103,7 +134,9 @@ public final class LibraryIndexer: ObservableObject {
         // Photos this run couldn't measure (preview not ready or not fetchable): passed over, so
         // a few stuck newest photos don't hold back every older one.
         var skipped: Set<String> = []
+        var reasons: [Outcome: Int] = [:]
         var fruitless = 0
+        await refreshProgress()
         while let library, allowed, !paused, !Task.isCancelled {
             let pixels = library.keepsEveryFullPreview ? LibraryKeeping.previewPixels : PreviewTiers.smallPixels
             let seen = changes
@@ -121,7 +154,13 @@ public final class LibraryIndexer: ObservableObject {
             var progressed = false
             for item in due {
                 guard self.library === library, allowed, !paused, !Task.isCancelled else { break }
-                if await Self.index(item, in: library, device: device) { progressed = true } else { skipped.insert(item.key) }
+                let outcome = await Self.index(item, in: library, device: device)
+                if outcome == .written {
+                    progressed = true
+                } else {
+                    skipped.insert(item.key)
+                    reasons[outcome, default: 0] += 1
+                }
             }
             // Nothing written this batch: the next one looks past these photos, but a few such
             // batches in a row end the run (offline with many previews missing, or the database
@@ -140,6 +179,18 @@ public final class LibraryIndexer: ObservableObject {
         }
         await refreshProgress()
         if batches % Self.revisionBatches != 0 { revision += 1 }
+        guard runID == id else { return }
+        if passedOver != reasons { passedOver = reasons }
+        // Photos left for later (a preview to render or fetch): tried again in a while, as
+        // nothing may change meanwhile to start a run.
+        retry?.cancel()
+        if !skipped.isEmpty {
+            retry = Task { [weak self] in
+                try? await Task.sleep(for: Self.retryAfter)
+                guard !Task.isCancelled else { return }
+                self?.changed()
+            }
+        }
     }
 
     /// Measures one photo's main variant from its biggest preview here (the Mac fetches the full
@@ -147,18 +198,17 @@ public final class LibraryIndexer: ObservableObject {
     /// Off the main actor. A photo that can't be measured is recorded (`recordFailure`), so it
     /// isn't tried again until it changes. One whose preview isn't ready (still to render for
     /// its edit; on the Mac, a full preview that can't be fetched now) is left for a later run:
-    /// measuring the picture there would file it as done. Returns whether a row or failure was
-    /// written.
-    @discardableResult
-    private nonisolated static func index(_ item: LibraryDatabase.DueAnalysis, in library: LightsmithLibrary, device: String) async -> Bool {
+    /// measuring the picture there would file it as done. Returns what became of it (`written`
+    /// for a row or a failure recorded).
+    private nonisolated static func index(_ item: LibraryDatabase.DueAnalysis, in library: LightsmithLibrary, device: String) async -> Outcome {
         let ref = VariantRef(key: item.key, id: item.variant)
-        guard await !library.previewsDue.contains(ref) else { return false }
+        guard await !library.previewsDue.contains(ref) else { return .previewDue }
         let full = library.fullPreviewURL(for: ref)
         let url: URL
         if FileManager.default.fileExists(atPath: full.path) {
             url = full
         } else if library.keepsEveryFullPreview {
-            guard let fetched = await library.fullPreview(for: ref) else { return false }
+            guard let fetched = await library.fullPreview(for: ref) else { return .noFullPreview }
             url = fetched
         } else {
             url = library.previewURL(for: ref)
@@ -166,17 +216,17 @@ public final class LibraryIndexer: ObservableObject {
         do {
             guard let image = await Background.decode({ ImageLoading.thumbnail(at: url, maxPixelSize: LibraryKeeping.previewPixels) }) else {
                 try library.database.recordFailure(item.key, change: item.change)
-                return true
+                return .written
             }
             // This device's seed (culling's measurements, kept with the frame), if still at this change.
             let seed = try library.database.analysis(of: item.key, by: device)
             let analysis = await PhotoAnalyser.analyse(image, key: item.key, change: item.change, device: device,
                                                        seed: seed?.version == 0 ? seed : nil)
             try library.database.write(analysis)
-            return true
+            return .written
         } catch {
             LightsmithLibrary.log.error("Index row not written: \(error.localizedDescription, privacy: .public)")
-            return false
+            return .notWritten
         }
     }
 

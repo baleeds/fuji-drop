@@ -427,14 +427,31 @@ private struct IndexFooterItem: View {
     @ObservedObject var indexer: LibraryIndexer
 
     var body: some View {
-        if indexer.running, indexer.done < indexer.total {
+        if indexer.done < indexer.total {
             Divider().frame(height: 12)
             HStack(spacing: 8) {
                 ProgressView(value: Double(indexer.done), total: Double(max(indexer.total, 1))).frame(width: 60)
-                Text("Indexing \(indexer.done.formatted()) of \(indexer.total.formatted())")
-                    .help("Lightsmith is reading what's in each photo for the filters. It waits while you edit.")
+                Text("\(indexer.running ? "Indexing" : "Indexed") \(indexer.done.formatted()) of \(indexer.total.formatted())")
+                if !indexer.running, !indexer.passedOver.isEmpty {
+                    Text("· \(left) left for later")
+                        .foregroundStyle(.secondary)
+                }
             }
+            .help(help)
         }
+    }
+
+    private var left: String {
+        indexer.passedOver.values.reduce(0, +).formatted()
+    }
+
+    private var help: String {
+        var lines = ["Lightsmith reads what's in each photo for the filters and More Like This. It waits while you edit or scroll."]
+        if !indexer.passedOver.isEmpty {
+            lines.append("Left for later, tried again in a couple of minutes: "
+                         + indexer.passedOver.sorted { $0.value > $1.value }.map { $0.key.describe($0.value) }.joined(separator: ", ") + ".")
+        }
+        return lines.joined(separator: "\n")
     }
 }
 
