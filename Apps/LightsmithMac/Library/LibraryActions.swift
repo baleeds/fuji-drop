@@ -203,8 +203,9 @@ struct LibraryToolbar: ToolbarContent {
                 .pickerStyle(.segmented)
                 .help("Grid: every photo. Gallery: one photo large, over the film strip (↵ and Esc switch).")
             }
-            ToolbarSpacer(.fixed, placement: .navigation)
         }
+        // Its own capsule, apart from the switch's (inside the `if` above, the two ran together).
+        ToolbarSpacer(.fixed, placement: .navigation)
         ToolbarItem(placement: .navigation) {
             PagingButtons(canPrevious: model.canPage(-1), canNext: model.canPage(1)) { model.page($0) }
                 .modifier(OffWhileTabsCovered(editor: actions.editor))
