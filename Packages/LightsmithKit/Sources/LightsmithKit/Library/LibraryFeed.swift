@@ -224,7 +224,7 @@ public final class LibraryFeed: ObservableObject {
         let filter = filter, generation = generation
         filtering = Task {
             let keys = await Self.keys(library, filter)
-            guard !Task.isCancelled, generation == self.generation, filter == self.filter else { return }
+            guard !Task.isCancelled, generation == self.generation, filter == self.filter, keys != filtered else { return }
             filtered = keys
             show(listing, Change(keys: [], regrouped: false, refiltered: true))
         }

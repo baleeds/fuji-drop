@@ -9,6 +9,14 @@ extension LibraryDatabase {
     /// What More Like This shows, for the filters.
     public static let similarExplanation = "The \(similarCount) photos most like it, among those the other filters let through."
 
+    /// Whether the photo has a print to search with (a best index row with one): More Like This
+    /// finds nothing for a photo not indexed yet.
+    public func hasPrint(_ key: String) -> Bool {
+        (try? pool.read { db in
+            try Bool.fetchOne(db, sql: "SELECT EXISTS (SELECT 1 FROM best WHERE key = ? AND print IS NOT NULL)", arguments: [key])
+        }) == true
+    }
+
     /// Which row a photo's print comes from: a newer row (or another device's) is read again.
     struct PrintSource: Hashable, Sendable {
         var device: String

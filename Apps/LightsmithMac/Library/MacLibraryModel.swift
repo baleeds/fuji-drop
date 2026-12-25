@@ -31,11 +31,15 @@ final class MacLibraryModel: ObservableObject {
     /// More Like This: the photos most like `key` (with the other filters), in the grid of all
     /// photos, `key` current.
     func moreLikeThis(_ key: String) {
+        similarIndexed = session.library?.database.hasPrint(key) ?? false
         filter.similar = key
         choose(.all)
         showGrid()
         gridTop = key
     }
+
+    /// Whether the photo More Like This searches from has been indexed (else it finds nothing).
+    @Published private(set) var similarIndexed = true
 
     /// The photo More Like This is showing photos like, by name.
     var similarName: String? {

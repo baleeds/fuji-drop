@@ -94,8 +94,11 @@ struct LibraryDaysFeed: View {
     }
 
     @ViewBuilder private var content: some View {
-        if library.days.isEmpty, !library.loaded || library.reloading, !appLibrary.firstSyncPending {
-            // Opening: usually a moment. Calm, with a spinner only if it takes a while.
+        if library.days.isEmpty, !library.loaded || (library.reloading && library.libraryPhotos.isEmpty),
+           !appLibrary.firstSyncPending {
+            // Opening: usually a moment. Calm, with a spinner only if it takes a while. Not when
+            // the library has photos and the filters let none through: the feed is often busy
+            // (previews arriving), and No Matches would keep giving way to the spinner.
             DelayedProgress().padding(.top, 120)
         } else if library.days.isEmpty, appLibrary.firstSyncPending {
             // Nothing here yet, but the first sync is still bringing the library down.
@@ -113,7 +116,11 @@ struct LibraryDaysFeed: View {
             ContentUnavailableView {
                 Label("No Matches", systemImage: "line.3.horizontal.decrease.circle")
             } description: {
-                Text("No photos match the filters.")
+                if let name = library.similarName, !library.similarIndexed {
+                    Text("More Like This needs \(name) indexed, and it isn't yet. This iPhone indexes while it charges; the Mac's index arrives as it syncs.")
+                } else {
+                    Text("No photos match the filters.")
+                }
             } actions: {
                 Button("Clear Filters") { library.filter = LibraryFilter() }
             }

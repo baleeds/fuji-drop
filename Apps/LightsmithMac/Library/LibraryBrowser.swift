@@ -247,6 +247,18 @@ private struct LibraryPhotoGrid: View {
                 ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity)
             } else if days.isEmpty, !model.search.isEmpty {
                 ContentUnavailableView.search(text: model.search)
+            } else if days.isEmpty, !model.filter.isEmpty {
+                ContentUnavailableView {
+                    Label("No Matches", systemImage: "line.3.horizontal.decrease.circle")
+                } description: {
+                    if let name = model.similarName, !model.similarIndexed {
+                        Text("More Like This needs \(name) indexed, and it isn't yet. The footer shows how far indexing has got.")
+                    } else {
+                        Text("No photos match the filters.")
+                    }
+                } actions: {
+                    Button("Clear Filters") { model.filter = LibraryFilter() }
+                }
             } else if days.isEmpty {
                 ContentUnavailableView(model.session.firstSyncPending ? "Getting your library…" : "No Photos",
                                        systemImage: "photo.on.rectangle",

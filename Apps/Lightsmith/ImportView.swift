@@ -1,3 +1,4 @@
+import Combine
 import LightsmithKit
 import SwiftUI
 import TipKit
@@ -133,7 +134,8 @@ private struct RootContent: View {
             libraryPath = library.restorePlace(over: libraryPath)
         }
         .onChange(of: scenePhase) { if scenePhase == .background { library.savePlace(libraryPath) } }
-        .onChange(of: library.toDays) { libraryPath = [] }
+        // `library` isn't observed here: its publisher is.
+        .onReceive(library.$toDays.dropFirst()) { _ in libraryPath = [] }
     }
 
     @ToolbarContentBuilder private var toolbar: some ToolbarContent {

@@ -62,9 +62,13 @@ final class LibraryModel: ObservableObject {
 
     /// More Like This: the photos most like `key` (with the other filters), on the days screen.
     func moreLikeThis(_ key: String) {
+        similarIndexed = AppLibrary.shared.library?.database.hasPrint(key) ?? false
         filter.similar = key
         toDays += 1
     }
+
+    /// Whether the photo More Like This searches from has been indexed (else it finds nothing).
+    @Published private(set) var similarIndexed = true
 
     /// The photo More Like This is showing photos like, by name.
     var similarName: String? {
