@@ -98,10 +98,72 @@ final class LibraryDatabaseTests: XCTestCase {
         }
         for suffix in ["", "-wal", "-shm"] { try? FileManager.default.removeItem(atPath: url.path + suffix) }
         try Data("not a database".utf8).write(to: url)
+        // The catalog went with it: the store brings the photo back.
         let phone = try library("iPhone")
+        let empty = await phone.count
+        XCTAssertEqual(empty, 0)
+        _ = try await phone.reconcile()
         let rebuilt = await phone.updateMirror(everything: true)
         XCTAssertEqual(rebuilt, [item.key])
         XCTAssertNotNil(try phone.mirroredPhotos()[item.key])
+    }
+
+    /// The catalog in the database (step 5): a save writes what changed, deletes included.
+    func testCatalogKeepsChangesAndDeletes() async throws {
+        let first: LibraryPhotoItem
+        do {
+            let phone = try library("iPhone")
+            first = try await phone.keep(try keepRequest(1))
+            _ = try await phone.keep(try keepRequest(2))
+            try await phone.save()
+            try await phone.deletePhoto(first.key)
+            clock.advance(1)
+            let second = try keepRequest(2).key
+            let found = await phone.item(second)
+            let main = try XCTUnwrap(found?.mainVariant)
+            try await phone.updateVariant(main, of: second, name: "Renamed")
+            try await phone.save()
+        }
+        let phone = try library("iPhone")
+        let count = await phone.count
+        XCTAssertEqual(count, 1)
+        let item = await phone.item(first.key)
+        XCTAssertNil(item)
+        let renamed = await phone.mainVariant(of: try keepRequest(2).key)
+        XCTAssertEqual(renamed?.name, "Renamed")
+    }
+
+    /// A catalog from before it moved into the database (`catalog.plist`) is taken in once,
+    /// and the file goes.
+    func testCatalogPlistMovesIntoTheDatabase() async throws {
+        let item: LibraryPhotoItem
+        let stored: LibraryDatabase.StoredCatalogRows
+        do {
+            let mac = try library("Mac")
+            item = try await mac.keep(try keepRequest(1))
+            try await mac.save()
+            stored = try XCTUnwrap(try mac.database.catalog())
+        }
+        let decoder = PropertyListDecoder()
+        let old = LightsmithLibrary.StoredCatalog(
+            entries: try stored.entries.map { try decoder.decode(LightsmithLibrary.StoredEntry.self, from: $0) },
+            sharedPreviewsDue: Array((stored.lists[.sharedPreviewDue] ?? [:]).keys))
+        let directory = temp.appendingPathComponent("iPhone-catalog")
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        let plist = directory.appendingPathComponent("catalog.plist")
+        try PropertyListEncoder().encode(old).write(to: plist)
+
+        do {
+            let phone = try library("iPhone")
+            let known = await phone.item(item.key)
+            XCTAssertEqual(known?.name, item.name)
+            let due = await phone.sharedPreviewsDue
+            XCTAssertEqual(due, [item.key])
+            XCTAssertFalse(FileManager.default.fileExists(atPath: plist.path))
+        }
+        let phone = try library("iPhone")
+        let count = await phone.count
+        XCTAssertEqual(count, 1, "read from the database now")
     }
 
     /// Changes the database hadn't caught up with when the catalog was saved (the app killed in

@@ -392,6 +392,22 @@ times against iPhone photos would need those photos, which live only in Google P
   own), as it does while an editor is open or previews are stored. Pausing only stops the
   run; resuming scans for work only if the last run left some or the library changed since.
 
+### As built in step 5 (the catalog)
+
+- **The catalog is in `Library.sqlite`**: `catalogEntry`, one row per photo (its records'
+  bytes and this device's bookkeeping, a binary plist as `catalog.plist` held each), and
+  `catalogList` for the presets', refined stocks' and stock versions' records and the key sets
+  (shared previews due, mirror due). A save writes only the photos that changed or went since
+  the last one, bookkeeping included, and the lists whole; it's still made after reconcile and
+  when the app asks. The records are still all read when the library opens.
+- **`catalog.plist`** is taken into the database on the first launch with this build, then
+  deleted. If the database refuses it (or can't be read), the next save writes the whole
+  catalog, replacing whatever rows are there, and then deletes the file; so does the first save
+  after any catalog not read from the database.
+- **A lost database** is now also a lost catalog: the next reconcile reads the store again,
+  as a lost `catalog.plist` did. The outbox stays in its own files. The database is still kept
+  out of device backups.
+
 ## Other uses of the database, long term
 
 **Problems at 10,000 photos:**
@@ -444,8 +460,8 @@ work**; it will be its own enhancement. What the index should allow so Shuffle c
 3. **Index sync and phone filters.** Month files in the store; the phone reads them and
    analyses what it has.
 4. **Culling state** out of UserDefaults; export queues into the kit.
-5. **Measure `catalog.plist` at 10,000** (load, save, reconcile, on the phone), then decide
-   whether to move the catalog into the database.
+5. **The catalog into the database** (owner, Dec 24: without measuring first, as the natural
+   long-term home).
 6. **Easy additions** above, then edit summaries, Auto queries, presets and Claude.
 7. **Face search** last.
 
@@ -453,4 +469,5 @@ Shuffle comes after step 3 at the earliest, as its own enhancement.
 
 ## Open decisions
 
-- **Moving the catalog into the database:** after the step 5 measurement.
+- **Moving the catalog into the database:** settled Dec 24 (owner): move it, without
+  measuring `catalog.plist` at 10,000 first.

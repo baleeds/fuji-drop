@@ -7,7 +7,11 @@ import GRDB
 /// files and asks the store nothing. `LightsmithLibrary.updateMirror` keeps it up to date, a
 /// photo at a time; `LibraryFeed` reads it.
 ///
-/// Deleting it loses nothing: it's rebuilt from the catalog. It's kept out of device backups.
+/// It also holds the catalog, this device's copy of the records (`LibraryCatalogStore.swift`).
+/// Deleting it costs a full sync: the next reconcile reads the store again (and the outbox, in
+/// its own files, still sends this device's writes). This device's own bookkeeping goes with
+/// it, as it did with a lost `catalog.plist` (shared previews it still owed, what it had
+/// seen). It's kept out of device backups.
 public final class LibraryDatabase: Sendable {
     let pool: DatabasePool
     public let url: URL
@@ -177,6 +181,22 @@ public final class LibraryDatabase: Sendable {
                 t.column("key", .text).notNull()
                 t.column("month", .text).notNull()
                 t.primaryKey(["device", "key"])
+            }
+        }
+        migrator.registerMigration("v4: catalog") { db in
+            // The catalog (docs/LIBRARY-INDEX-PLAN.md, step 5): one row per photo, its records
+            // and this device's bookkeeping as a binary plist (`LightsmithLibrary.StoredEntry`).
+            try db.create(table: "catalogEntry") { t in
+                t.primaryKey("key", .text)
+                t.column("entry", .blob).notNull()
+            }
+            // The rest of the catalog, small lists rewritten whole on each save: the presets'
+            // and refined stocks' records (`data`), and sets of keys (no `data`).
+            try db.create(table: "catalogList") { t in
+                t.column("kind", .text).notNull()
+                t.column("id", .text).notNull()
+                t.column("data", .blob)
+                t.primaryKey(["kind", "id"])
             }
         }
         return migrator
