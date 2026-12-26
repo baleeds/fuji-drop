@@ -20,7 +20,8 @@ Status: **design** (Dec 26, 2026). Nothing is built. The owner's decisions are u
 
 ## Decisions (owner, Dec 26)
 
-- **The pool:** RAWs only, and one photo per moment until burst duplicates are detected.
+- **The pool:** RAWs only, and one photo per moment until burst duplicates are detected
+  (replaced after step 1: bursts as one, below).
 - **The edit goes on the main variant if it's still unedited, otherwise on a new variant.**
   The pool holds only unedited photos, so a new variant is for a photo edited after it was
   offered (on the other device, say) or one that comes back after "not now".
@@ -35,6 +36,10 @@ Status: **design** (Dec 26, 2026). Nothing is built. The owner's decisions are u
   a new variant without seeing the first edit, then the two side by side. Only then; the
   cutoffs aren't lowered.
 - **Kept simple:** no briefs or moods for now (they stay under "Later").
+- **The cutoffs (after step 1):** aesthetics at least 0.6, highlights clipped 2% or less,
+  shadows 5% or less, the softest quarter left out, not a utility shot.
+- **Bursts as one** in place of one per moment: of photos taken within 2 s of each other,
+  only the best by aesthetics is in the pool (about 1,900 photos on Dec 26).
 
 ## What's already there
 
@@ -120,10 +125,10 @@ in step 2.
   - isn't a utility shot;
   - has never been offered by Shuffle before.
 
-  Only one photo per moment can pass: the moment's best by aesthetics.
+  Of photos taken within 2 s of each other, only the best by aesthetics can pass.
 - **The cutoffs aren't picked yet.** They are set from the measurement in step 1, aiming for a
   pool of at least a year of days, and you look over a sample before they're settled.
-- **RAWs only, one per moment** (owner, Dec 26).
+- **RAWs only, bursts as one** (owner, Dec 26).
 - **The pick is seeded by the date,** so both devices choose the same photo from the same pool.
   The device that opens Shuffle first saves the pick as the day's record, and from then on the
   record is what both devices show. If both devices pick while offline, the newer `Stamp` wins,
@@ -174,7 +179,7 @@ in step 2.
   suggestion, never a setting. Everything Auto sets stays a visible slider.
 - **Compare:** after the edit, your past edits of similar scenes, using More Like This
   restricted to edited photos.
-- **Burst duplicates** from feature prints, in place of one photo per moment.
+- **Burst duplicates** from feature prints, in place of the 2 s rule.
 
 ## Build plan (proposed)
 
