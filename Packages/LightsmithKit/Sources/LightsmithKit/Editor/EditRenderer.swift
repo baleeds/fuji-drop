@@ -1559,21 +1559,19 @@ extension EditRenderer {
         }
         try? FileManager.default.removeItem(at: out)
         if format == .heic {
-            try autoreleasepool {
-                // Short of memory: drawn into memory first in bands (half floats), and everything
-                // it was made from let go, so the encode works from the pixels alone.
-                let image: CIImage = try autoreleasepool {
-                    let image = scaled(try make(), longEdge: longEdge)
-                    return bandCount(for: image.extent.integral) > 1 ? AutoAdjust.Scene.held(image) : image
-                }
-                do {
-                    try context.writeHEIF10Representation(
-                        of: image.settingProperties(sized(Int(image.extent.width), Int(image.extent.height))), to: out,
-                        colorSpace: displayP3,
-                        options: [CIImageRepresentationOption(rawValue: kCGImageDestinationLossyCompressionQuality as String): quality])
-                } catch {
-                    throw RenderError.cannotWrite("\(out.lastPathComponent): \(error.localizedDescription)")
-                }
+            // Short of memory: drawn into memory first in bands (half floats), and everything it
+            // was made from let go, so the encode works from the pixels alone.
+            let image: CIImage = try autoreleasepool {
+                let image = scaled(try make(), longEdge: longEdge)
+                return bandCount(for: image.extent.integral) > 1 ? AutoAdjust.Scene.held(image) : image
+            }
+            do {
+                try context.writeHEIF10Representation(
+                    of: image.settingProperties(sized(Int(image.extent.width), Int(image.extent.height))), to: out,
+                    colorSpace: displayP3,
+                    options: [CIImageRepresentationOption(rawValue: kCGImageDestinationLossyCompressionQuality as String): quality])
+            } catch {
+                throw RenderError.cannotWrite("\(out.lastPathComponent): \(error.localizedDescription)")
             }
         } else {
             let cg: CGImage = try autoreleasepool {

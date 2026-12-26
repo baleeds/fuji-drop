@@ -91,7 +91,8 @@ public final class MemoryMeter: @unchecked Sendable {
         return result == KERN_SUCCESS ? info : nil
     }
 
-    private static func available() -> Int? {
+    /// The memory the app has left before the system would end it; nil off iOS.
+    static func available() -> Int? {
         #if os(iOS)
         return Int(os_proc_available_memory())
         #else
