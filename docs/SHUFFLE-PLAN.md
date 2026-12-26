@@ -7,7 +7,7 @@ enhancement. The index, the catalog in `Library.sqlite` and the data layer
 (docs/LIBRARY-DATA-PLAN.md) are now built and merged.
 
 Status: steps 1–3 built (Dec 26, 2026) and merged to main (b90d1c0): the kit and the iPhone
-card, with a done screen after the edit. Step 4, the Mac card, built on `shuffle-mac`.
+card, with a done screen after the edit. Step 4, the Mac card, and Past Shuffles, built on `shuffle-mac`.
 
 ## What the owner asked for (Dec 24)
 
@@ -240,3 +240,10 @@ Edit (↵) and Skip, then once done the streak, the edit with hold for before, K
 Export…. Edit closes the sheet and opens the photo in the gallery's editor; leaving the editor
 shows the card again.
 
+
+**Past Shuffles (owner, Dec 26).** Both cards have a Past Shuffles button (once a day is done):
+a grid of every day done, newest first, each tile the variant edited that day with its date and
+a tag for a rematch. A day opens the done screen for it: the edit with hold for before, Keep
+Editing and Share (Export… on the Mac). Read from the day records (`shufflePast`), nothing new
+stored: a tile shows the variant as it is now, so an edit made later shows there; a day whose
+photo or variant is gone is left out, and so are days missed or skipped.

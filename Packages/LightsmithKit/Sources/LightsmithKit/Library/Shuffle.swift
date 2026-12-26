@@ -110,6 +110,23 @@ public struct ShuffleToday: Equatable, Sendable {
     public var streak: Int
 }
 
+/// A day of Shuffle done: the photo and the variant its edit is on, for Past Shuffles.
+public struct ShufflePast: Identifiable, Hashable, Sendable {
+    /// "2026-12-26".
+    public var day: String
+    public var key: String
+    public var variant: UUID
+    /// Edited again, on a new variant: its before is the main variant.
+    public var rematch: Bool
+    /// When the edit was saved.
+    public var edited: Date?
+
+    public var id: String { day }
+    public var ref: VariantRef { VariantRef(key: key, id: variant) }
+    /// The day, at noon: for showing it.
+    public var date: Date? { Shuffle.date(ofDay: day) }
+}
+
 /// Shuffle's rules (docs/SHUFFLE-PLAN.md, "Decisions").
 public enum Shuffle {
     /// Photos a day offers: two skips, and the last can't be skipped.
@@ -134,11 +151,16 @@ public enum Shuffle {
 
     /// `day` moved by `days` (negative for earlier).
     static func day(_ day: String, adding days: Int, calendar: Calendar = .current) -> String? {
-        let parts = day.split(separator: "-").compactMap { Int($0) }
-        guard parts.count == 3,
-              let date = calendar.date(from: DateComponents(year: parts[0], month: parts[1], day: parts[2], hour: 12)),
+        guard let date = date(ofDay: day, calendar: calendar),
               let moved = calendar.date(byAdding: .day, value: days, to: date) else { return nil }
         return Self.day(of: moved, calendar: calendar)
+    }
+
+    /// "2026-12-26" at noon in `calendar`.
+    public static func date(ofDay day: String, calendar: Calendar = .current) -> Date? {
+        let parts = day.split(separator: "-").compactMap { Int($0) }
+        guard parts.count == 3 else { return nil }
+        return calendar.date(from: DateComponents(year: parts[0], month: parts[1], day: parts[2], hour: 12))
     }
 
     /// `candidates` in the day's order: sorted, then shuffled by a generator seeded from the
@@ -303,13 +325,23 @@ extension LightsmithLibrary {
         return VariantRef(key: key, id: id)
     }
 
-    /// Today's photo before its Shuffle edit, for the done screen's hold: the photo as it opens
-    /// unedited, rendered from its original at preview size (a HEIC). Nil for a rematch (its
-    /// before is the earlier edit, the main variant's preview), when the original isn't on this
-    /// device, or there's no photo today.
-    public func shuffleBeforePicture() async -> Data? {
-        guard let offer = shuffleDays[Shuffle.day(of: now())]?.day.current, !offer.rematch,
-              let original = await originalURL(of: offer.key) else { return nil }
+    /// Every day of Shuffle done, newest first (today too, once it's done): its edit, while the
+    /// photo and the variant are still in the library.
+    public func shufflePast() -> [ShufflePast] {
+        shuffleDays.values.compactMap { record -> ShufflePast? in
+            let day = record.day
+            guard let offer = day.offers.first(where: { $0.outcome == .edited }), let id = offer.variant,
+                  variant(id, of: offer.key)?.deleted == false else { return nil }
+            return ShufflePast(day: day.day, key: offer.key, variant: id, rematch: offer.rematch, edited: offer.edited)
+        }
+        .sorted { $0.day > $1.day }
+    }
+
+    /// A photo before its Shuffle edit, for the hold: the photo as it opens unedited, rendered
+    /// from its original at preview size (a HEIC). Nil when the original isn't on this device.
+    /// (A rematch's before is its earlier edit, the main variant's preview: not this.)
+    public func shuffleBeforePicture(of key: String) async -> Data? {
+        guard let original = await originalURL(of: key) else { return nil }
         let out = FileManager.default.temporaryDirectory.appendingPathComponent("ShuffleBefore-\(UUID().uuidString).heic")
         let preset = ExportPreset(longEdge: LibraryKeeping.previewPixels, format: .heic, includeLocation: false)
         return await Background.preview { () -> Data? in

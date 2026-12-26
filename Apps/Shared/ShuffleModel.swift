@@ -14,6 +14,8 @@ final class ShuffleModel: ObservableObject {
     /// The photo before today's Shuffle edit (`LightsmithLibrary.shuffleBeforePicture`), once
     /// the day is done; nil for a rematch (its before is the main variant) or until rendered.
     @Published private(set) var before: Data?
+    /// The days done, newest first (`LightsmithLibrary.shufflePast`), for Past Shuffles.
+    @Published private(set) var past: [ShufflePast] = []
     private var renderingBefore = false
 
     let session: LibrarySession
@@ -38,17 +40,24 @@ final class ShuffleModel: ObservableObject {
         loading = today == nil
         defer { if mine == generation { loading = false } }
         if let today = await run({ try await $0.shuffleToday() }), mine == generation { self.today = today }
+        if let past = await session.library?.shufflePast(), mine == generation { self.past = past }
         await renderBefore()
     }
 
     /// Renders the before picture once the day is done (the original is on the device then:
     /// the editor just had it).
     private func renderBefore() async {
-        guard let today, today.isDone, today.offer?.rematch == false, before == nil, !renderingBefore,
-              let library = session.library else { return }
+        guard let today, today.isDone, let offer = today.offer, !offer.rematch, before == nil, !renderingBefore
+        else { return }
         renderingBefore = true
         defer { renderingBefore = false }
-        before = await library.shuffleBeforePicture()
+        before = await beforePicture(of: offer.key)
+    }
+
+    /// A photo as it opens unedited, for a done day's hold; nil when its original isn't on
+    /// this device.
+    func beforePicture(of key: String) async -> Data? {
+        await session.library?.shuffleBeforePicture(of: key)
     }
 
     func skip(_ reason: ShuffleDay.SkipReason) async {
@@ -79,6 +88,14 @@ final class ShuffleModel: ObservableObject {
         if today.offer?.rematch == true { return "A rematch: you edited this over a year ago. Edit it fresh, on a new variant." }
         if today.chance == Shuffle.chances { return "Last chance today: this one can't be skipped." }
         return "Today's photo, \(today.chance) of \(Shuffle.chances). Edit it today to keep your streak."
+    }
+
+    /// "Today", "Yesterday", "Tue, Dec 22".
+    nonisolated static func dayText(_ past: ShufflePast) -> String {
+        guard let date = past.date else { return past.day }
+        if Calendar.current.isDateInToday(date) { return "Today" }
+        if Calendar.current.isDateInYesterday(date) { return "Yesterday" }
+        return date.formatted(.dateTime.weekday(.abbreviated).month(.abbreviated).day())
     }
 
     /// "3 days", "1 day".
