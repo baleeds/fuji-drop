@@ -11,10 +11,24 @@ public enum RecipeRender {
     public static func write(original: URL, settings: EditSettings?, masks: EditMasks? = nil, to out: URL,
                              preset: ExportPreset, quality: Double? = nil) throws {
         let (source, s, analysis, masks) = try prepare(original: original, settings: settings, masks: masks)
-        let image = try EditRenderer.render(source, settings: s, analysis: analysis, masks: masks)
+        let image = try EditRenderer.render(source, settings: s, scale: renderScale(source, s, longEdge: preset.longEdge),
+                                            analysis: analysis, masks: masks)
         try EditRenderer.writeExport(image, metadataFrom: source.url, to: out, format: preset.format,
                                      quality: quality ?? preset.compression, longEdge: preset.longEdge,
                                      keepLocation: preset.includeLocation)
+    }
+
+    /// The scale to render at for a picture `longEdge` long: no bigger than needed, as the
+    /// editor renders its previews, rather than the whole frame scaled down at the end (a 2048 px
+    /// export of a 26 MP frame is about a ninth of its pixels; the whole frame on top of an open
+    /// editor ran the iPhone out of memory). Never short of it: the crop's long side is at least
+    /// its shorter fraction of the frame's long side, less a little for a straightened crop.
+    /// `writeExport` then scales to the exact size. 1 for full size.
+    static func renderScale(_ source: EditRenderer.Source, _ settings: EditSettings, longEdge: Int?) -> Double {
+        guard let longEdge, longEdge > 0 else { return 1 }
+        let crop = settings.crop.clamped
+        let cropped = source.scale(forLongEdge: Double(longEdge)) / min(crop.width, crop.height)
+        return min(1, cropped * 1.1)
     }
 
     private static func prepare(original: URL, settings: EditSettings?, masks given: EditMasks?) throws
