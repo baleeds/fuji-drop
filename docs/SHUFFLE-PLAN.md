@@ -31,7 +31,10 @@ Status: **design** (Dec 26, 2026). Nothing is built. The owner's decisions are u
 - **Two skips a day:** three photos, the third can't be skipped.
 - **"Not now" keeps a photo out for 90 days.**
 
-Still open: what happens when the pool runs out.
+- **When the pool runs out, a rematch:** a photo edited at least a year ago, edited again on
+  a new variant without seeing the first edit, then the two side by side. Only then; the
+  cutoffs aren't lowered.
+- **Kept simple:** no briefs or moods for now (they stay under "Later").
 
 ## What's already there
 
@@ -132,8 +135,6 @@ quality gate needs:
   suggestion, never a setting. Everything Auto sets stays a visible slider.
 - **Compare:** after the edit, your past edits of similar scenes, using More Like This
   restricted to edited photos.
-- **Rematch:** after a year, a photo you edited before, edited again without seeing the first
-  edit, then the two side by side.
 - **Burst duplicates** from feature prints, in place of one photo per moment.
 
 ## Build plan (proposed)
@@ -152,8 +153,3 @@ Each step's design goes to you before it's built, as with the data plan.
    streak across days, and two devices picking offline.
 3. **The iPhone:** the toolbar button and the card. You try it.
 4. **The Mac:** the same card.
-
-## For the owner to decide
-
-1. **When the pool runs out:** each day uses up at least one photo, and up to three with
-   skips. New RAWs refill it, but a pool smaller than the days left could empty.
