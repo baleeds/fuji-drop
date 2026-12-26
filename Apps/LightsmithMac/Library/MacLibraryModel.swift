@@ -35,7 +35,7 @@ final class MacLibraryModel: ObservableObject {
         filter.similar = key
         choose(.all)
         showGrid()
-        gridTop = key
+        placeGrid(at: key)
     }
 
     /// Whether the photo More Like This searches from has been indexed (else it finds nothing).
@@ -198,7 +198,7 @@ final class MacLibraryModel: ObservableObject {
         } else {
             scope = place.scope
         }
-        if let top = place.top { gridTop = top }
+        if let top = place.top { placeGrid(at: top) }
         guard let key = place.current, pageIndex[key] != nil else { return }
         if let variant = place.variant { lastVariant[key] = variant }
         layout = place.layout ?? .gallery
@@ -234,6 +234,16 @@ final class MacLibraryModel: ObservableObject {
     var gridTop: String? {
         get { memory[scope]?.top }
         set { memory[scope, default: ScopeMemory()].top = newValue }
+    }
+
+    /// Counts the times the grid was sent somewhere (`placeGrid`): only then does it scroll to
+    /// `gridTop`, not each time it redraws (a click snapped it to a row's top edge).
+    @Published private(set) var gridPlaced = 0
+
+    /// Scrolls the grid to `key` at its top.
+    func placeGrid(at key: String) {
+        gridTop = key
+        gridPlaced += 1
     }
 
     /// A photo's place in `pageOrder`.
@@ -330,7 +340,7 @@ final class MacLibraryModel: ObservableObject {
     /// The grid, the current photo at its top. The selection stays.
     func showGrid() {
         editing = false
-        if let current { gridTop = current }
+        if let current { placeGrid(at: current) }
         layout = .grid
     }
 

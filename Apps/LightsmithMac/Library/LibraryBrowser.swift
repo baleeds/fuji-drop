@@ -214,6 +214,9 @@ private struct LibraryPhotoGrid: View {
     @FocusState private var focused: Bool
     /// The days along the scrubber, laid out again only when they or the width change.
     @State private var timeline = LibraryTimeline()
+    /// The grid's scroll: sent to `model.gridTop` as it appears and when the model places it;
+    /// otherwise only read, so a redraw never moves it.
+    @State private var position = ScrollPosition(idType: String.self)
 
     private struct TimelineLayout: Equatable { let width: CGFloat; let version: Int }
 
@@ -251,45 +254,52 @@ private struct LibraryPhotoGrid: View {
                 // The width is read outside the scroll view, so nothing inside it can change it.
                 GeometryReader { geo in
                     let width = max(geo.size.width - 2 * margin, 200)
-                    ScrollViewReader { proxy in
-                        ScrollView {
-                            // Headers scroll with their day: pinned, the bar behind them was a grey
-                            // slab over the photos scrolling under it.
-                            LazyVStack(alignment: .leading, spacing: gap) {
-                                ForEach(days) { day in
-                                    Section {
-                                        ForEach(rows(day, width: width)) { row in
-                                            HStack(spacing: gap) {
-                                                ForEach(row.tiles, id: \.id) { tile in
-                                                    LibraryPhotoTile(libraryPhoto: model.listing.libraryPhotos[tile.id],
-                                                               selected: model.isSelected(tile.id),
-                                                               pixels: max(tile.width, row.height) > 300 ? 1024 : 512)
-                                                        .equatable()
-                                                        .frame(width: tile.width, height: row.height)
-                                                        .onTapGesture { click(tile.id) }
-                                                        .contextMenu { PhotoActionsMenu(actions: actions, clicked: tile.id) }
-                                                }
+                    ScrollView {
+                        // Headers scroll with their day: pinned, the bar behind them was a grey
+                        // slab over the photos scrolling under it.
+                        LazyVStack(alignment: .leading, spacing: gap) {
+                            ForEach(days) { day in
+                                Section {
+                                    ForEach(rows(day, width: width)) { row in
+                                        HStack(spacing: gap) {
+                                            ForEach(row.tiles, id: \.id) { tile in
+                                                LibraryPhotoTile(libraryPhoto: model.listing.libraryPhotos[tile.id],
+                                                           selected: model.isSelected(tile.id),
+                                                           pixels: max(tile.width, row.height) > 300 ? 1024 : 512)
+                                                    .equatable()
+                                                    .frame(width: tile.width, height: row.height)
+                                                    .onTapGesture { click(tile.id) }
+                                                    .contextMenu { PhotoActionsMenu(actions: actions, clicked: tile.id) }
                                             }
                                         }
-                                    } header: {
-                                        DayHeader(day: day).frame(width: width)
                                     }
+                                } header: {
+                                    DayHeader(day: day).frame(width: width)
                                 }
                             }
-                            .scrollTargetLayout()
-                            .padding(.horizontal, margin)
-                            .padding(.bottom, margin)
                         }
-                        .pausesIndexingWhileScrolling(model.session)
-                        // Opens where this scope was last scrolled to (or on the photo just
-                        // viewed, after Back), and keeps that up to date as it scrolls. The row
-                        // holding it is looked up, as rows regroup with the width.
-                        .scrollPosition(id: Binding(get: { model.gridTop.flatMap { row(holding: $0, in: days, width: width) } },
-                                                    set: { if let row = $0 { model.gridTop = row } }),
-                                        anchor: .top)
-                        // In place of the scroll bar; a day's first row is its first photo's id.
-                        .libraryScrubber(timeline, persistent: true) { id in
-                            if let first = days.first(where: { $0.id == id })?.libraryPhotos.first { proxy.scrollTo(first, anchor: .top) }
+                        .scrollTargetLayout()
+                        .padding(.horizontal, margin)
+                        .padding(.bottom, margin)
+                    }
+                    .pausesIndexingWhileScrolling(model.session)
+                    // Opens where this scope was last scrolled to (or on the photo just
+                    // viewed, after Back), and keeps that up to date as it scrolls. The row
+                    // holding it is looked up, as rows regroup with the width.
+                    .scrollPosition($position, anchor: .top)
+                    .onScrollTargetVisibilityChange(idType: String.self, threshold: 0.01) { rows in
+                        // The topmost row showing: rows are named by their first photo.
+                        if let top = rows.min(by: { (model.position(of: $0) ?? .max) < (model.position(of: $1) ?? .max) }) {
+                            model.gridTop = top
+                        }
+                    }
+                    .onAppear { place(days, width: width) }
+                    .onChange(of: model.gridPlaced) { place(days, width: width) }
+                    .onChange(of: width) { place(days, width: width) }
+                    // In place of the scroll bar; a day's first row is its first photo's id.
+                    .libraryScrubber(timeline, persistent: true) { id in
+                        if let first = days.first(where: { $0.id == id })?.libraryPhotos.first {
+                            position.scrollTo(id: first, anchor: .top)
                         }
                     }
                     .onChange(of: TimelineLayout(width: width, version: model.shownVersion), initial: true) {
@@ -304,6 +314,13 @@ private struct LibraryPhotoGrid: View {
         .focused($focused)
         .onAppear { focused = true }
         .libraryKeys(actions)
+    }
+
+    /// Scrolls to the row holding `model.gridTop`.
+    private func place(_ days: [LibraryListing.Day], width: CGFloat) {
+        if let row = model.gridTop.flatMap({ row(holding: $0, in: days, width: width) }) {
+            position.scrollTo(id: row, anchor: .top)
+        }
     }
 
     struct Tile {
