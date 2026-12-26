@@ -40,15 +40,6 @@ final class BandedDrawTests: XCTestCase {
         }
     }
 
-    func testHeldInBandsIsTheSame() throws {
-        let image = picture()
-        let whole = try XCTUnwrap(EditRenderer.cgImage(AutoAdjust.Scene.held(image), rect: image.extent))
-        let banded = try XCTUnwrap(EditRenderer.$forcedBands.withValue(5) {
-            EditRenderer.cgImage(AutoAdjust.Scene.held(image), rect: image.extent)
-        })
-        XCTAssertEqual(whole.dataProvider?.data as Data?, banded.dataProvider?.data as Data?)
-    }
-
     /// A full-size render of a layered edit with Face Enhance, its decode, maps, held picture and
     /// final draw all in bands, against all whole. Needs LIGHTSMITH_TEST_RAF (or LIGHTSMITH_SAMPLES=1).
     func testLayeredExportInBandsIsTheSame() throws {

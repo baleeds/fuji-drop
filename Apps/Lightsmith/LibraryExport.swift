@@ -2,6 +2,7 @@ import LightsmithKit
 import CoreImage
 import Foundation
 import SwiftUI
+import Synchronization
 import UIKit
 import UniformTypeIdentifiers
 
@@ -243,10 +244,10 @@ final class LibraryExportQueue: ObservableObject {
             // Without a brush's or smart selection's pixels the export would quietly leave its mask out.
             guard library.hasDrawn(variant) else { throw LightsmithLibrary.BrushesMissing() }
             let meter = MemoryMeter.start()
-            let bandedBefore = EditRenderer.bandedDraws
+            let bandedBefore = EditRenderer.bandedDraws.load(ordering: .relaxed)
             defer {
                 // Draws split into bands: memory ran short (`EditRenderer.bandsWhenShort`).
-                let banded = EditRenderer.bandedDraws - bandedBefore
+                let banded = EditRenderer.bandedDraws.load(ordering: .relaxed) - bandedBefore
                 RenderLog.exportMemory("library export \(job.key) \(preset.format) long edge \(preset.longEdge.map(String.init) ?? "full"), \(banded) drawn in bands",
                                        settings: variant.isUnedited ? nil : variant.settings, meter.stop())
             }
