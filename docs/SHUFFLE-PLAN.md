@@ -28,9 +28,10 @@ Status: **design** (Dec 26, 2026). Nothing is built. The owner's decisions are u
   No allowance for missed days for now.
 - **"Not now" brings a photo back eventually.**
 - **The iPhone first.**
+- **Two skips a day:** three photos, the third can't be skipped.
+- **"Not now" keeps a photo out for 90 days.**
 
-Still open: how many photos a day offers before the last chance, and how long "not now"
-keeps a photo out.
+Still open: what happens when the pool runs out.
 
 ## What's already there
 
@@ -97,8 +98,7 @@ quality gate needs:
   - private;
   - not now.
 - **History is the set of these records.** Every photo Shuffle has ever offered stays out of
-  the pool, except one skipped as "not now", which comes back eventually (owner, Dec 26; how
-  long is still open).
+  the pool, except one skipped as "not now", which comes back after 90 days (owner, Dec 26).
 - **The number of files:** about 365 a year in `Presets/`. One file per month would mean far
   fewer files, but then two devices writing on the same day would conflict over the whole
   month. Per day is simpler. Every sync lists `Presets/`, so this needs checking on Drive
@@ -112,8 +112,7 @@ quality gate needs:
 - **The day counts as done** when the variant is edited on that day, by the device's own
   calendar. The record notes which variant was edited and when.
 - **Skipping** offers the next photo from the same seeded order and keeps the day open, up to
-  the day's last chance, which can't be skipped (owner, Dec 26). How many photos a day
-  offers is still open.
+  the day's last chance, which can't be skipped: two skips a day (owner, Dec 26).
 - **The streak** is the run of days, up to today, whose record is edited. A day not edited
   breaks it, and there's no allowance for missed days (owner, Dec 26). Today doesn't break it
   until it's over.
@@ -156,5 +155,5 @@ Each step's design goes to you before it's built, as with the data plan.
 
 ## For the owner to decide
 
-1. **Chances a day:** how many photos a day offers, the last of which can't be skipped?
-2. **"Not now":** how long before such a photo can be offered again?
+1. **When the pool runs out:** each day uses up at least one photo, and up to three with
+   skips. New RAWs refill it, but a pool smaller than the days left could empty.
