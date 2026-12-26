@@ -6,7 +6,7 @@ whole catalog in memory. It follows the library index (docs/LIBRARY-INDEX-PLAN.m
 put the catalog, the mirror and the index in `Library.sqlite`.
 
 Status: **steps 1–5 built** (Dec 25, 2026), on branch `library-data`; steps 1–4 measured on the
-phone, the scrubber (step 5) installed for the owner to try. Step 5 (the scrubber) not started. Not to be rushed (owner): each step's design goes to
+phone, the scrubber (step 5) installed for the owner to try. Not to be rushed (owner): each step's design goes to
 the owner before it's built.
 
 ## What the owner asked for (Dec 25)
@@ -113,3 +113,7 @@ approximate.
 
 5. 9450e48. The scrubber, as decided above. The Mac's timeline is laid out again only when the
    shown days or the width change; on the iPhone only the handle takes a touch.
+   After the owner tried it (7085336, ebdc7f9): the year labels read across (they had wrapped a
+   digit to a line); scrolling faster than 2 screens a second shows the month and the years, as
+   dragging does, on both apps, until the track fades. Only the user's scrolling is measured,
+   not a jump such as restoring the place.
