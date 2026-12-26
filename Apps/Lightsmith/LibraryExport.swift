@@ -243,8 +243,11 @@ final class LibraryExportQueue: ObservableObject {
             // Without a brush's or smart selection's pixels the export would quietly leave its mask out.
             guard library.hasDrawn(variant) else { throw LightsmithLibrary.BrushesMissing() }
             let meter = MemoryMeter.start()
+            let bandedBefore = EditRenderer.bandedDraws
             defer {
-                RenderLog.exportMemory("library export \(job.key) \(preset.format) long edge \(preset.longEdge.map(String.init) ?? "full")",
+                // Draws split into bands: memory ran short (`EditRenderer.bandsWhenShort`).
+                let banded = EditRenderer.bandedDraws - bandedBefore
+                RenderLog.exportMemory("library export \(job.key) \(preset.format) long edge \(preset.longEdge.map(String.init) ?? "full"), \(banded) drawn in bands",
                                        settings: variant.isUnedited ? nil : variant.settings, meter.stop())
             }
             try await LibraryExportRender.write(variant, ref, in: library, original: original, masks: masks,

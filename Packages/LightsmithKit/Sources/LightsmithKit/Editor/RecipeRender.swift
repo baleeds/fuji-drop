@@ -12,7 +12,8 @@ public enum RecipeRender {
                              preset: ExportPreset, quality: Double? = nil) throws {
         // Its own pool: the decode, maps and picture held for the render go when it's written,
         // not whenever the queue's pool drains (in a batch, several photos' worth at once).
-        try autoreleasepool {
+        // Short of memory, its big draws go in bands (`EditRenderer.bandsWhenShort`).
+        try EditRenderer.$bandsWhenShort.withValue(true) { try autoreleasepool {
             let (source, s, analysis, masks) = try prepare(original: original, settings: settings, masks: masks)
             let scale = decodeScale(source, settings: s, longEdge: preset.longEdge)
             // The picture is built inside `writeExport`, so nothing here holds it while it's encoded.
@@ -20,7 +21,7 @@ public enum RecipeRender {
                 try EditRenderer.render(source, settings: s, scale: scale, analysis: analysis, masks: masks)
             }, metadataFrom: source.url, to: out, format: preset.format, quality: quality ?? preset.compression,
                longEdge: preset.longEdge, keepLocation: preset.includeLocation)
-        }
+        } }
     }
 
     /// The decode scale for an export `longEdge` pixels long: twice that (after the crop), then

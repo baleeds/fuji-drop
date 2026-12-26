@@ -94,8 +94,8 @@ final class HeldMaps: @unchecked Sendable {
         let (format, bytesPerPixel): (CIFormat, Int) = precise ? (.Lh, 2) : (.L8, 1)
         var data = Data(count: w * h * bytesPerPixel)
         data.withUnsafeMutableBytes { b in
-            EditRenderer.context.render(image, toBitmap: b.baseAddress!, rowBytes: w * bytesPerPixel, bounds: rect,
-                                        format: format, colorSpace: nil)
+            EditRenderer.draw(image, toBitmap: b.baseAddress!, rowBytes: w * bytesPerPixel, bounds: rect,
+                              format: format, colorSpace: nil)
         }
         let held = CIImage(bitmapData: data, bytesPerRow: w * bytesPerPixel, size: rect.size, format: format, colorSpace: nil)
             .transformed(by: CGAffineTransform(translationX: rect.minX, y: rect.minY))
