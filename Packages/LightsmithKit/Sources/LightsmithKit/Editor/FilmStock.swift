@@ -180,10 +180,19 @@ public struct FilmStock: Sendable, Identifiable {
     // MARK: Evaluating
 
     /// Display sRGB (encoded) for scene-linear sRGB light from a decode at `exposure` (nil: no
-    /// black offset, the table alone), with `contrast`: the reference for what the GPU does
-    /// (black offset, log encode, contrast, then trilinear lookup).
-    public func render(linear: SIMD3<Float>, exposure: Double? = nil, contrast: Double = 0,
-                       tone: FilmTone = FilmTone()) -> SIMD3<Float> {
+    /// black offset, the table alone), with `contrast`, mixed with `standard` by `amount` (as
+    /// `render(_:amount:standard:…)` does): the reference for what the GPU does (black offset,
+    /// log encode, contrast, then trilinear lookup).
+    public func render(linear: SIMD3<Float>, amount: Double = 1, standard: FilmStock? = nil, exposure: Double? = nil,
+                       contrast: Double = 0, tone: FilmTone = FilmTone()) -> SIMD3<Float> {
+        let mine = alone(linear: linear, exposure: exposure, contrast: contrast, tone: tone)
+        let k = Float(min(max(amount, 0), 1))
+        guard let standard, standard.id != id, k < 0.999 else { return mine }
+        return standard.alone(linear: linear, exposure: exposure, contrast: contrast, tone: tone) * (1 - k) + mine * k
+    }
+
+    /// This stock's table alone (`render(linear:…)`, unmixed).
+    private func alone(linear: SIMD3<Float>, exposure: Double?, contrast: Double, tone: FilmTone) -> SIMD3<Float> {
         let input = header.input, black = Float(blackOffset(exposure))
         let (scale, bias) = codeStep(contrast: contrast, tone: tone)
         func code(_ v: Float) -> Float { Float(scale * input.code(Double(v - black)) + bias) }

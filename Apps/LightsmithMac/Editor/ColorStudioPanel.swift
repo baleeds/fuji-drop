@@ -854,6 +854,8 @@ private struct CurveEditor: View {
     /// press) and where it starts on screen.
     @State private var grab: (index: Int?, origin: CGPoint)?
     @State private var moved = false
+    /// The pointer is over the curve, so the cursor is ours to put back if the curve goes away.
+    @State private var hovering = false
 
     private var curve: ColorCurve { model.curve(choice) }
 
@@ -881,6 +883,17 @@ private struct CurveEditor: View {
             .clipShape(RoundedRectangle(cornerRadius: 6))
             .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(Color.white.opacity(0.15)))
             .contentShape(Rectangle())
+            .onContinuousHover { phase in
+                // Open hand over a point (a press grabs it), crosshair elsewhere (a click adds one).
+                let over = if case .active = phase { true } else { false }
+                if over != hovering { hovering = over }
+                guard grab == nil else { return }
+                switch phase {
+                case .active(let q): hoverCursor(q, size).set()
+                case .ended: NSCursor.arrow.set()
+                }
+            }
+            .onDisappear { if hovering || grab != nil { NSCursor.arrow.set() } }
             .gesture(DragGesture(minimumDistance: 0)
                 .onChanged { g in changed(g, size) }
                 .onEnded { g in ended(g, size) })
@@ -943,14 +956,26 @@ private struct CurveEditor: View {
         }
     }
 
+    /// The handle a press at `q` grabs: the nearest within reach, and where it sits on screen.
+    private func nearest(_ q: CGPoint, _ size: CGSize) -> (index: Int, at: CGPoint)? {
+        handles.enumerated().map { i, p -> (Int, CGPoint, CGFloat) in
+            let s = screen(p, size)
+            return (i, s, hypot(s.x - q.x, s.y - q.y))
+        }.filter { $0.2 <= 14 }.min { $0.2 < $1.2 }.map { ($0.0, $0.1) }
+    }
+
+    /// Past the box, up or down: where letting a dragged point go deletes it.
+    private func outside(_ q: CGPoint, _ size: CGSize) -> Bool { q.y < -24 || q.y > size.height + 24 }
+
+    private func hoverCursor(_ q: CGPoint, _ size: CGSize) -> NSCursor {
+        nearest(q, size) == nil ? .crosshair : .openHand
+    }
+
     private func changed(_ g: DragGesture.Value, _ size: CGSize) {
         if grab == nil {
             // The press: the nearest handle under it, else a new point there.
-            let near = handles.enumerated().map { i, p -> (Int, CGPoint, CGFloat) in
-                let s = screen(p, size)
-                return (i, s, hypot(s.x - g.startLocation.x, s.y - g.startLocation.y))
-            }.filter { $0.2 <= 14 }.min { $0.2 < $1.2 }
-            grab = (near?.0, near?.1 ?? g.startLocation)
+            let near = nearest(g.startLocation, size)
+            grab = (near?.index, near?.at ?? g.startLocation)
         }
         guard moved || hypot(g.translation.width, g.translation.height) > 2, let start = grab?.origin else { return }
         if !moved {
@@ -960,6 +985,8 @@ private struct CurveEditor: View {
             if grab?.index == nil { grab?.index = model.addCurvePoint(x: value(start, size).x, on: choice) }
         }
         guard let i = grab?.index else { return }
+        // Past the box, the poof: letting go deletes the point.
+        (outside(g.location, size) ? NSCursor.disappearingItem : NSCursor.closedHand).set()
         var c = curve
         if c.points.isEmpty { c.points = handles }
         guard c.points.indices.contains(i) else { return }
@@ -976,6 +1003,8 @@ private struct CurveEditor: View {
         defer {
             if moved { model.setDragging(nil) }
             grab = nil; moved = false
+            let inside = CGRect(origin: .zero, size: size).contains(g.location)
+            (inside ? hoverCursor(g.location, size) : NSCursor.arrow).set()
         }
         guard moved else {
             // A click off the handles: a point there, on the curve as it is.
@@ -983,7 +1012,7 @@ private struct CurveEditor: View {
             return
         }
         // Dragged out of the box: deleted.
-        if let i = grab?.index, g.location.y < -24 || g.location.y > size.height + 24 {
+        if let i = grab?.index, outside(g.location, size) {
             var c = curve
             if c.points.indices.contains(i) { c.points.remove(at: i) }
             model.setCurve(choice, c)

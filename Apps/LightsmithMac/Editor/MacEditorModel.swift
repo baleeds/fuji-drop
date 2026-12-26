@@ -361,10 +361,14 @@ final class MacEditorModel: ObservableObject {
         var s = settings
         if let r = refinery, refining != nil {
             let d = r.draft
-            // On a tone curve, the picture before the tone curves: what the curve reads.
-            let tones = refineryPage == .curves && curveChoice.isTone ? ToneCurves() : d.tones
-            let bare = StockVersion(stock: d.stock, base: d.base, baseAmount: d.baseAmount, studio: ColorStudio(), grading: d.grading,
-                                    tones: tones, film: d.film)
+            // On a tone curve, the picture before the tone curves: what the curve reads. On the Tone
+            // page, before the film tone too (and the curves and wheels after it): what its sketch
+            // reads across.
+            let onTone = refineryPage == .tone
+            let tones = onTone || (refineryPage == .curves && curveChoice.isTone) ? ToneCurves() : d.tones
+            let bare = StockVersion(stock: d.stock, base: d.base, baseAmount: d.baseAmount, studio: ColorStudio(),
+                                    grading: onTone ? ColorGrading() : d.grading,
+                                    tones: tones, film: onTone ? FilmTone() : d.film)
             RefinedStocks.shared.register(bare)
             s.stock = RefinedStocks.stockID(forVersion: bare.id)
             s.colorGrading = ColorGrading()
