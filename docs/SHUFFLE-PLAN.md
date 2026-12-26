@@ -67,6 +67,45 @@ quality gate needs:
   additions and hasn't been built. A moment is a coarser stand-in: one candidate per moment.
 - **How many photos pass the gate:** not measured. The first build step measures it.
 
+## The pool, measured (Dec 26, step 1)
+
+On a copy of the iPhone's `Library.sqlite`, taken from the device on Dec 26, with a script
+over the database (`analysis` through `best`, the mirror, and each catalog entry's item for
+the original's kind and moment). The script isn't in the repo; the query moves into the kit
+in step 2.
+
+- **The library:** 11,230 photos, every one with an index row (all from the iPhone). 11,031
+  main variants have never been edited.
+- **Originals:** 11,129 RAF, 72 CR2, 13 DNG, 3 NEF, 13 merged.
+- **Moments:** only 151 photos have one, so one photo per moment hardly thins the pool.
+- **Spread of the index values:**
+
+  | Column | 10% | 25% | 50% | 75% | 90% | 99% |
+  |---|---|---|---|---|---|---|
+  | aesthetics | 0.34 | 0.44 | 0.55 | 0.65 | 0.73 | 0.84 |
+  | highlightsClipped | 0 | 0 | 0 | 0.0007 | 0.015 | 0.16 |
+  | shadowsClipped | 0 | 0 | 0.0005 | 0.010 | 0.047 | 0.31 |
+
+- **The pool by aesthetics cutoff:** RAW (RAF, CR2, NEF, DNG), main variant never edited,
+  not a utility shot, not in the softest quarter (sharpness 162.9 or more), highlights
+  clipped 2% or less, shadows 5% or less, one per moment. "Bursts as one" also keeps only the
+  best of photos taken within 2 s (or 10 s) of each other.
+
+  | Aesthetics at least | Photos | Within 2 s of another | Bursts as one (2 s) | (10 s) |
+  |---|---|---|---|---|
+  | 0.3 | 6,345 | 2,819 | 4,482 | 3,643 |
+  | 0.5 | 4,289 | 1,878 | 3,043 | 2,514 |
+  | 0.6 | 2,720 | 1,233 | 1,913 | 1,549 |
+  | 0.7 | 1,159 | 522 | 829 | 684 |
+
+- **Clipping:** at 0.6, tighter cutoffs (1% and 2%) leave 2,415 photos; looser ones (5% and
+  10%) 2,915.
+- **By year at 0.6** (before bursts are taken as one): 2014: 2, 2015: 155, 2016: 249,
+  2017: 153, 2018: 617, 2019: 78, 2020: 262, 2021: 387, 2022: 199, 2023: 161, 2024: 318,
+  2025: 138, undated: 1. By camera: X-T1 1,461, X-E1 1,088, X-E2 167, others 4.
+- **A sample:** 30 photos at 0.6, bursts as one (2 s), seeded at random, shown to the owner
+  as a contact sheet from the iPhone's small previews (kept out of the repo).
+
 ## Design (proposed)
 
 ### The day's photo
