@@ -2042,7 +2042,7 @@ private struct RemoveControls: View {
 
 /// A colour wheel (laid out as the vectorscope, `WheelPaint`): drag to move its puck, from where
 /// it is, at half the pointer's speed; the centre holds at none, the rim stops it. Double-click
-/// clears it.
+/// clears it. An open hand over it (a press anywhere grabs the puck), closed while dragging.
 struct ColourWheel: View {
     let title: String
     @Binding var wheel: ColorGrading.Wheel
@@ -2050,6 +2050,7 @@ struct ColourWheel: View {
     @State private var id = UUID()
     /// The puck's place when the drag began (in radii, past the centre's hold).
     @State private var grabbed: CGPoint?
+    @State private var hovering = false
     private static let hold = 0.06
 
     var body: some View {
@@ -2070,8 +2071,13 @@ struct ColourWheel: View {
                 }
                 .frame(width: r * 2, height: r * 2)
                 .contentShape(Circle())
+                .onHover { inside in
+                    hovering = inside
+                    if grabbed == nil { (inside ? NSCursor.openHand : NSCursor.arrow).set() }
+                }
+                .onDisappear { if hovering || grabbed != nil { NSCursor.arrow.set() } }
                 .gesture(DragGesture(minimumDistance: 0).onChanged { g in
-                    if model.activeControl != id { model.setDragging(id) }
+                    if model.activeControl != id { model.setDragging(id); NSCursor.closedHand.set() }
                     let hold = Self.hold
                     if grabbed == nil {
                         let s = wheel.saturation, k = s > 0.001 ? (hold + s * (1 - hold)) / s : 0
@@ -2092,6 +2098,7 @@ struct ColourWheel: View {
                 }.onEnded { _ in
                     grabbed = nil
                     model.setDragging(nil)
+                    (hovering ? NSCursor.openHand : NSCursor.arrow).set()
                 })
                 .onTapGesture(count: 2) { wheel.saturation = 0 }
             }
