@@ -64,6 +64,12 @@ struct LibraryDaysFeed: View {
     let showCard: () -> Void
     @ObservedObject private var appLibrary = AppLibrary.shared
     @State private var showFilters = false
+    @State private var showShuffle = false
+    /// What Shuffle's card asked for: it opens once the sheet has closed.
+    @State private var shuffleAction: ShuffleCard.Action?
+    /// The editor is open from Shuffle: closing it shows the card again (the day done, the edit
+    /// and the streak).
+    @State private var editingFromShuffle = false
 
     var body: some View {
         ScrollViewReader { proxy in
@@ -76,6 +82,10 @@ struct LibraryDaysFeed: View {
         }
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) {
+                Button("Shuffle", systemImage: "shuffle") { showShuffle = true }
+                    .accessibilityHint("Today's photo to edit")
+            }
+            ToolbarItem(placement: .topBarTrailing) {
                 Button("Filter", systemImage: library.filter.isEmpty ? "line.3.horizontal.decrease.circle"
                                                                      : "line.3.horizontal.decrease.circle.fill") {
                     showFilters = true
@@ -85,6 +95,29 @@ struct LibraryDaysFeed: View {
         .sheet(isPresented: $showFilters) {
             LibraryFilterSheet(library: library)
                 .presentationDetents([.medium, .large])
+        }
+        .sheet(isPresented: $showShuffle, onDismiss: {
+            switch shuffleAction {
+            case .edit(let ref):
+                editingFromShuffle = true
+                library.actions.edit(ref.key, variant: ref.id)
+            case .share(let ref):
+                library.actions.perform(.export, [ref.key], shown: ref)
+            case nil:
+                break
+            }
+            shuffleAction = nil
+        }) {
+            ShuffleCard(library: library) { shuffleAction = $0 }
+        }
+        .onReceive(library.actions.$editing) { launch in
+            guard launch == nil, editingFromShuffle else { return }
+            editingFromShuffle = false
+            // Once the editor's cover has gone.
+            Task {
+                try? await Task.sleep(for: .milliseconds(400))
+                showShuffle = true
+            }
         }
         // Its own view: it follows every camera and import change, the feed doesn't need to.
         .safeAreaInset(edge: .top, spacing: 0) {

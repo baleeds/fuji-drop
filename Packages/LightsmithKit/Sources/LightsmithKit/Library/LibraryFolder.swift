@@ -95,9 +95,14 @@ public struct LibraryFolder: Sendable {
     /// device's time zone, as the Library groups days. (Two devices in different time zones
     /// can file the same frame under two days; reconcile merges them by key.)
     public static func dayFolder(for date: Date, calendar: Calendar = .current) -> String {
+        let day = day(for: date, calendar: calendar)
+        return "\(day.prefix(4))/\(day)"
+    }
+
+    /// "2026-12-03": `date`'s day in `calendar` (a day folder's name; Shuffle's days).
+    static func day(for date: Date, calendar: Calendar = .current) -> String {
         let c = calendar.dateComponents([.year, .month, .day], from: date)
-        let y = c.year ?? 1970, m = c.month ?? 1, d = c.day ?? 1
-        return String(format: "%04d/%04d-%02d-%02d", y, y, m, d)
+        return String(format: "%04d-%02d-%02d", c.year ?? 1970, c.month ?? 1, c.day ?? 1)
     }
 
     static func isYearFolder(_ name: String) -> Bool { name.count == 4 && name.allSatisfy(\.isNumber) }
@@ -105,7 +110,7 @@ public struct LibraryFolder: Sendable {
     static func isDayFolder(_ name: String) -> Bool {
         let parts = name.split(separator: "-")
         return parts.count == 3 && parts[0].count == 4 && parts[1].count == 2 && parts[2].count == 2
-            && parts.allSatisfy { $0.allSatisfy(\.isNumber) }
+            && parts.allSatisfy { $0.allSatisfy { $0.isASCII && $0.isNumber } }
     }
 
     // MARK: Conflict copies

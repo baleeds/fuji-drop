@@ -13,6 +13,8 @@ public enum SharedRecord: Hashable, Sendable, Codable, CustomStringConvertible {
     /// One device's index rows of a month's photos (`IndexMonthFile`): "2026-03" (UTC), or
     /// "undated". Only that device writes it.
     case indexMonth(device: UUID, month: String)
+    /// One day of Shuffle (`ShuffleDay`): "2026-12-26", the day on the device that offered it.
+    case shuffleDay(String)
 
     public var description: String {
         switch self {
@@ -20,6 +22,7 @@ public enum SharedRecord: Hashable, Sendable, Codable, CustomStringConvertible {
         case .refinedStock(let id): return "stock-\(id.uuidString)"
         case .stockVersion(let id): return "stockversion-\(id)"
         case .indexMonth(let device, let month): return "index-\(device.uuidString)-\(month)"
+        case .shuffleDay(let day): return "shuffle-\(day)"
         }
     }
 
@@ -55,6 +58,10 @@ public enum SharedRecord: Hashable, Sendable, Codable, CustomStringConvertible {
         } else if let month = Self.indexMonth(in: name),
                   let device = LibraryFolder.uuid(in: name, between: "index-", and: "-\(month).json") {
             self = .indexMonth(device: device, month: month)
+        } else if name.hasPrefix("shuffle-"), name.hasSuffix(".json") {
+            let day = String(name.dropFirst("shuffle-".count).dropLast(".json".count))
+            guard ShuffleDay.isDay(day) else { return nil }
+            self = .shuffleDay(day)
         } else if name.hasPrefix("stockversion-"), name.hasSuffix(".json") {
             let id = String(name.dropFirst("stockversion-".count).dropLast(".json".count))
             guard id.count == 32, id.allSatisfy(\.isHexDigit) else { return nil }
@@ -65,13 +72,25 @@ public enum SharedRecord: Hashable, Sendable, Codable, CustomStringConvertible {
     }
 }
 
-/// A library-wide record synced by `Stamp` (`LibraryMerge.pick`): presets and refined stocks' names.
-protocol StampedRecord {
-    var name: String { get }
-    var created: Date { get }
+/// A library-wide record synced by `Stamp` (`LibraryMerge.pick`): presets, refined stocks'
+/// names and Shuffle's days.
+protocol MergedRecord: Decodable {
     var modified: Stamp { get }
     var deleted: Bool { get }
     var isReadOnly: Bool { get }
+    /// Of two copies, a higher rank wins whatever their stamps (a done Shuffle day over one
+    /// that isn't); the newest wins between equal ranks.
+    var mergeRank: Int { get }
+}
+
+extension MergedRecord {
+    var mergeRank: Int { 0 }
+}
+
+/// A merged record listed by name (`LibraryMerge.byName`): presets and refined stocks.
+protocol StampedRecord: MergedRecord {
+    var name: String { get }
+    var created: Date { get }
 }
 
 /// A preset (docs/PRESETS-PLAN.md, "Presets"): a name, Off · Fixed · Auto for each group, and
@@ -192,25 +211,19 @@ public struct Preset: Codable, Equatable, Sendable, Identifiable, StampedRecord 
 }
 
 extension LibraryMerge {
-    /// One preset from several copies (`pick`).
-    public static func pickPreset(_ candidates: [(preset: Preset, data: Data)]) -> (preset: Preset, data: Data) {
-        let winner = pick(candidates.map { ($0.preset, $0.data) })
-        return (winner.0, winner.1)
-    }
-
     /// One record from several copies: the newest, deletions included, except that this app's
     /// edits never beat a newer app's record (this app can't edit one, only delete it).
-    static func pick<R: StampedRecord>(_ candidates: [(R, Data)]) -> (R, Data) {
+    static func pick<R: MergedRecord>(_ candidates: [(R, Data)]) -> (R, Data) {
         let hasReadOnly = candidates.contains { $0.0.isReadOnly }
         let pool = hasReadOnly ? candidates.filter { $0.0.isReadOnly || $0.0.deleted } : candidates
-        guard let winner = pool.max(by: { $0.0.modified < $1.0.modified }) else {
+        guard let winner = pool.max(by: { ($0.0.mergeRank, $0.0.modified) < ($1.0.mergeRank, $1.0.modified) }) else {
             preconditionFailure("pick needs a candidate")
         }
         return winner
     }
 
     /// `theirs` settled with the catalog's copy (`old`): the winner, or nil when that's `old`.
-    static func newer<R: StampedRecord>(_ theirs: R, _ data: Data, than old: (R, Data)?) -> (R, Data)? {
+    static func newer<R: MergedRecord>(_ theirs: R, _ data: Data, than old: (R, Data)?) -> (R, Data)? {
         let winner = old.map { pick([$0, (theirs, data)]) } ?? (theirs, data)
         return winner.1 == old?.1 ? nil : winner
     }
@@ -223,19 +236,24 @@ extension LibraryMerge {
         }
     }
 
+    /// The bytes of whichever of two copies of a record wins; an unreadable copy loses.
+    private static func settle<R: MergedRecord>(_ type: R.Type, ours: Data, theirs: Data, _ decoder: JSONDecoder) -> Data {
+        guard let a = try? decoder.decode(R.self, from: ours) else { return theirs }
+        guard let b = try? decoder.decode(R.self, from: theirs) else { return ours }
+        return pick([(a, ours), (b, theirs)]).1
+    }
+
     /// The shared record to keep when ours meets theirs: the bytes of whichever wins.
     public static func settle(ours: Data, theirs: Data, shared record: SharedRecord) -> Data {
         guard ours != theirs else { return theirs }
         let decoder = LibraryCoding.decoder()
         switch record {
         case .preset:
-            guard let a = try? decoder.decode(Preset.self, from: ours) else { return theirs }
-            guard let b = try? decoder.decode(Preset.self, from: theirs) else { return ours }
-            return pickPreset([(a, ours), (b, theirs)]).data
+            return settle(Preset.self, ours: ours, theirs: theirs, decoder)
         case .refinedStock:
-            guard let a = try? decoder.decode(RefinedStock.self, from: ours) else { return theirs }
-            guard let b = try? decoder.decode(RefinedStock.self, from: theirs) else { return ours }
-            return pick([(a, ours), (b, theirs)]).1
+            return settle(RefinedStock.self, ours: ours, theirs: theirs, decoder)
+        case .shuffleDay:
+            return settle(ShuffleDay.self, ours: ours, theirs: theirs, decoder)
         case .stockVersion:
             // Never changes: any readable copy is the version.
             return (try? decoder.decode(StockVersion.self, from: theirs)) != nil ? theirs : ours

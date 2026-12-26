@@ -344,6 +344,8 @@ struct LibraryPicture {
     let version: String
     /// The variant as of its last change, whatever its preview file (`LibraryImageLoader.showJustEdited`).
     let change: String
+    /// Width over height, once its preview has been read.
+    let aspect: Double?
 
     /// `variant`'s preview at `url`, versioned by its last change and by the file: a preview
     /// fetched or rewritten later (the editor's, another device's change rendered here) loads,
@@ -360,6 +362,7 @@ struct LibraryPicture {
         url = entry.previewURL
         version = entry.previewVersion
         change = entry.change
+        aspect = entry.aspect
     }
 }
 

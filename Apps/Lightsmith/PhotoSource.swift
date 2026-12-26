@@ -57,9 +57,11 @@ extension PhotoSource {
 
 /// A photo filling its frame (cropped), from any `PhotoSource`, sized for the frame: the quick
 /// image at once, then a sharp one. `failed`: shows a warning instead when there's nothing.
+/// `fill: false`: the whole photo, fitted inside the frame.
 struct PhotoTile: View {
     let source: PhotoSource?
     var failed = false
+    var fill = true
     @Environment(\.displayScale) private var displayScale
     /// The image and which picture it is, so a reused view never shows another photo.
     @State private var loaded: (key: String, image: UIImage)?
@@ -73,7 +75,7 @@ struct PhotoTile: View {
                 if let image = (loaded?.key == key ? loaded?.image : nil) ?? source?.quickImage {
                     Image(uiImage: image)
                         .resizable()
-                        .scaledToFill()
+                        .aspectRatio(contentMode: fill ? .fill : .fit)
                         .frame(width: geo.size.width, height: geo.size.height)
                         .clipped()
                 } else if failed {
@@ -103,8 +105,9 @@ struct PreviewImage: View {
 /// A photo's tile (Library feeds and strips).
 struct LibraryPhotoImage: View {
     let picture: LibraryPicture?
+    var fill = true
 
     var body: some View {
-        PhotoTile(source: picture.map(PhotoSource.libraryPhoto))
+        PhotoTile(source: picture.map(PhotoSource.libraryPhoto), fill: fill)
     }
 }
