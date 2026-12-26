@@ -3,6 +3,7 @@ import LightsmithKit
 import CoreImage
 import Foundation
 import SwiftUI
+import Synchronization
 import UIKit
 import UniformTypeIdentifiers
 
@@ -64,8 +65,11 @@ final class LibraryExportQueue: ObservableObject {
         following = runner.objectWillChange.sink { [weak self] _ in self?.objectWillChange.send() }
         runner.measure = { job, variant, preset in
             let meter = MemoryMeter.start()
+            let bandedBefore = EditRenderer.bandedDraws.load(ordering: .relaxed)
             return {
-                RenderLog.exportMemory("library export \(job.key) \(preset.format) long edge \(preset.longEdge.map(String.init) ?? "full")",
+                // Draws split into bands: memory ran short (`EditRenderer.bandsWhenShort`).
+                let banded = EditRenderer.bandedDraws.load(ordering: .relaxed) - bandedBefore
+                RenderLog.exportMemory("library export \(job.key) \(preset.format) long edge \(preset.longEdge.map(String.init) ?? "full"), \(banded) drawn in bands",
                                        settings: variant.isUnedited ? nil : variant.settings, meter.stop())
             }
         }

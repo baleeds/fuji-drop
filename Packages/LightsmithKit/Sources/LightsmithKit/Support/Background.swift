@@ -20,7 +20,7 @@ public enum Background {
     public static func score<T>(urgent: Bool = false, _ work: @escaping @Sendable () -> T) async -> T {
         guard urgent else { return await run(on: scoreQueue, work) }
         return await withCheckedContinuation { cont in
-            scoreQueue.async(qos: .userInitiated, flags: .enforceQoS) { cont.resume(returning: work()) }
+            scoreQueue.async(qos: .userInitiated, flags: .enforceQoS) { cont.resume(returning: autoreleasepool { work() }) }
         }
     }
     public static func raw<T>(_ work: @escaping @Sendable () -> T) async -> T { await run(on: rawQueue, work) }
@@ -45,8 +45,10 @@ public enum Background {
     public static func prime<T>(_ work: @escaping @Sendable () -> T) async -> T { await run(on: primeQueue, work) }
 
     private static func run<T>(on queue: DispatchQueue, _ work: @escaping @Sendable () -> T) async -> T {
+        // A pool per job: what it autoreleases (Core Image's pictures, holding their pixels) goes
+        // when it ends, not whenever the queue's pool drains.
         await withCheckedContinuation { cont in
-            queue.async { cont.resume(returning: work()) }
+            queue.async { cont.resume(returning: autoreleasepool { work() }) }
         }
     }
 }

@@ -658,8 +658,8 @@ public enum AutoAdjust {
             let w = Int(e.width), h = Int(e.height)
             var data = Data(count: w * h * 8)
             data.withUnsafeMutableBytes {
-                EditRenderer.context.render(image, toBitmap: $0.baseAddress!, rowBytes: w * 8, bounds: e, format: .RGBAh,
-                                            colorSpace: EditRenderer.linearSRGB)
+                EditRenderer.draw(image, toBitmap: $0.baseAddress!, rowBytes: w * 8, bounds: e, format: .RGBAh,
+                                  colorSpace: EditRenderer.linearSRGB)
             }
             return CIImage(bitmapData: data, bytesPerRow: w * 8, size: e.size, format: .RGBAh, colorSpace: EditRenderer.linearSRGB)
                 .transformed(by: CGAffineTransform(translationX: e.minX, y: e.minY))

@@ -214,9 +214,12 @@ public enum LibraryExportRender {
             let settings = variant.isUnedited ? nil : variant.settings
             try await Background.raw { () -> Result<Void, Error> in
                 Result {
-                    // A RAF exports from its LibRaw backing, made now if there's none.
-                    try LibRawBacking.exporting(original) {
-                        try RecipeRender.write(original: original, settings: settings, masks: masks, to: picture, preset: preset)
+                    // A RAF exports from its LibRaw backing, made now if there's none. Short of
+                    // memory, its big draws go in bands (set here: task locals don't cross the queue).
+                    try EditRenderer.$bandsWhenShort.withValue(true) {
+                        try LibRawBacking.exporting(original) {
+                            try RecipeRender.write(original: original, settings: settings, masks: masks, to: picture, preset: preset)
+                        }
                     }
                 }
             }.get()

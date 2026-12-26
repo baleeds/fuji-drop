@@ -2,7 +2,7 @@ import CoreImage
 import XCTest
 @testable import LightsmithKit
 
-/// A sized export renders at its own size (`RecipeRender.renderScale`), not the whole frame
+/// A sized export decodes at twice its size (`RecipeRender.decodeScale`), not the whole frame
 /// scaled down at the end: the same size of picture, and close to what the whole frame gave.
 /// Needs LIGHTSMITH_SAMPLES=1 (or LIGHTSMITH_TEST_RAF).
 final class ExportScaleTests: XCTestCase {
@@ -12,7 +12,7 @@ final class ExportScaleTests: XCTestCase {
         var settings = EditSettings.unedited(source)
         settings.crop = .init(x: 0.1, y: 0.15, width: 0.7, height: 0.6)
         let preset = ExportPreset(longEdge: 2048)
-        let scale = RecipeRender.renderScale(source, settings, longEdge: 2048)
+        let scale = RecipeRender.decodeScale(source, settings: settings, longEdge: 2048)
         XCTAssertLessThan(scale, 1)
 
         // LIGHTSMITH_EXPORT_OUT keeps the two pictures there, to look at.
