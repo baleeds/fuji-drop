@@ -247,10 +247,19 @@ extension Shuffle {
 // MARK: The library
 
 extension LightsmithLibrary {
-    /// Today's Shuffle, offering the day's first photo if none is offered yet.
+    /// Today's Shuffle, offering the day's first photo if none is offered yet. A photo offered
+    /// that has since left the library (deleted here or elsewhere) gives way to the next,
+    /// without using up a chance.
     public func shuffleToday() async throws -> ShuffleToday {
         let today = Shuffle.day(of: now())
-        if shuffleDays[today] == nil, let offer = try nextShuffleOffer(day: today, after: []) {
+        if let day = shuffleDays[today]?.day {
+            if let offer = day.current, offer.outcome == .offered, !day.isDone, !day.isReadOnly, !entries.contains(offer.key) {
+                let earlier = Array(day.offers.dropLast())
+                let next = try nextShuffleOffer(day: today, after: day.offers)
+                try changeShuffleDay(today) { $0.offers = earlier + (next.map { [$0] } ?? []) }
+                await flushOutbox()
+            }
+        } else if let offer = try nextShuffleOffer(day: today, after: []) {
             try storeShuffleDay(ShuffleDay(day: today, offers: [offer], modified: newStamp()))
             await flushOutbox()
         }

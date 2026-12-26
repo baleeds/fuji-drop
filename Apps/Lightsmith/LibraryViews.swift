@@ -64,6 +64,9 @@ struct LibraryDaysFeed: View {
     let showCard: () -> Void
     @ObservedObject private var appLibrary = AppLibrary.shared
     @State private var showFilters = false
+    @State private var showShuffle = false
+    /// The variant Edit in Shuffle chose: the editor opens once the sheet has closed.
+    @State private var shuffleEdit: VariantRef?
 
     var body: some View {
         ScrollViewReader { proxy in
@@ -76,6 +79,10 @@ struct LibraryDaysFeed: View {
         }
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) {
+                Button("Shuffle", systemImage: "shuffle") { showShuffle = true }
+                    .accessibilityHint("Today's photo to edit")
+            }
+            ToolbarItem(placement: .topBarTrailing) {
                 Button("Filter", systemImage: library.filter.isEmpty ? "line.3.horizontal.decrease.circle"
                                                                      : "line.3.horizontal.decrease.circle.fill") {
                     showFilters = true
@@ -85,6 +92,12 @@ struct LibraryDaysFeed: View {
         .sheet(isPresented: $showFilters) {
             LibraryFilterSheet(library: library)
                 .presentationDetents([.medium, .large])
+        }
+        .sheet(isPresented: $showShuffle, onDismiss: {
+            if let ref = shuffleEdit { library.actions.edit(ref.key, variant: ref.id) }
+            shuffleEdit = nil
+        }) {
+            ShuffleCard(library: library) { shuffleEdit = $0 }
         }
         // Its own view: it follows every camera and import change, the feed doesn't need to.
         .safeAreaInset(edge: .top, spacing: 0) {

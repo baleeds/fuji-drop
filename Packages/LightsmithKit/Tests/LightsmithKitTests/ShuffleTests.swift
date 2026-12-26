@@ -156,6 +156,22 @@ final class ShuffleTests: XCTestCase {
         XCTAssertEqual(again.offer?.key, third.offer?.key, "the same photo all day")
     }
 
+    func testAnOfferedPhotoDeletedGivesWayToTheNextWithoutUsingAChance() async throws {
+        let phone = try library("iPhone")
+        try await keepAndIndex(phone, 1...4)
+        _ = try await phone.shuffleToday()
+        _ = try await phone.skipShuffle(.duplicate)
+        let second = try await phone.shuffleToday()
+        let gone = try XCTUnwrap(second.offer?.key)
+        try await phone.deletePhoto(gone)
+        await phone.updateMirror()
+        let after = try await phone.shuffleToday()
+        XCTAssertNotNil(after.offer)
+        XCTAssertNotEqual(after.offer?.key, gone)
+        XCTAssertEqual(after.chance, 2, "the deleted photo doesn't count as a chance")
+        XCTAssertTrue(after.canSkip)
+    }
+
     func testNotNowComesBackAfterNinetyDaysAndOtherSkipsNever() async throws {
         let phone = try library("iPhone")
         try await keepAndIndex(phone, 1...2)

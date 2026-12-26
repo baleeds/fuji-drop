@@ -218,4 +218,13 @@ Each step's design goes to you before it's built, as with the data plan.
   Shuffle chose once it has chosen one: the main variant if unedited, else a new variant
   "Shuffle Dec 26".
 - A day with nothing to offer leaves no record, so it breaks the streak.
-- Tests: `ShuffleTests` (9).
+- A photo offered that has since left the library gives way to the next, without using up
+  a chance.
+- Tests: `ShuffleTests` (10).
+
+**Step 3, the iPhone (Dec 26).** A Shuffle button in the Library's toolbar opens a sheet
+(`ShuffleCard`): the photo whole, its name and date, a line saying which chance it is (or a
+rematch, or done), the streak at the top left, Edit (the editor opens on the variant Shuffle
+chose once the sheet has closed) and Skip, a menu of the four reasons, disabled on the last
+chance. The card's state is `ShuffleModel` in `Apps/Shared`, for the Mac's card later; it
+reloads when the library opens, when another device's day syncs, and at midnight.
