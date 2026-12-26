@@ -12,8 +12,6 @@ struct MacShuffleCard: View {
     @State private var opening = false
     /// Today's card, Past Shuffles, or one past day.
     @State private var page = Page.today
-    /// The past day shown's before picture.
-    @State private var pastBefore: Data?
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
@@ -30,8 +28,19 @@ struct MacShuffleCard: View {
             .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
         .frame(width: 620, height: 720)
+        // A day gone from the list (its variant deleted, here or on another device): back to
+        // the list, so Keep Editing can't open what's gone.
+        .onChange(of: pastDayGone) { _, gone in
+            if gone { page = .past }
+        }
         .failureAlert($shuffle.error)
         .interactiveDismissDisabled(opening)
+    }
+
+    /// The past day shown has lost its variant (the listing no longer has it).
+    private var pastDayGone: Bool {
+        guard case .day(let day) = page else { return false }
+        return model.listing.libraryPhotos[day.key]?.variants.contains { $0.id == day.variant } != true
     }
 
     private var header: some View {
@@ -84,7 +93,7 @@ struct MacShuffleCard: View {
             Text(ShuffleModel.caption(today))
                 .foregroundStyle(.secondary)
                 .multilineTextAlignment(.center)
-            MacShuffleCard.picture(photo?.variants.first { $0.id == offer.variant } ?? photo?.main)
+            MacShuffleCard.picture(photo?.entry(offer.variant))
             MacShufflePhotoDetails(photo: photo)
             HStack(spacing: 12) {
                 Menu {
@@ -125,7 +134,7 @@ struct MacShuffleCard: View {
             }
             .accessibilityElement(children: .combine)
             .accessibilityLabel("Streak: \(ShuffleModel.streakText(today.streak))")
-            MacShuffleEditPicture(photo: photo, variant: offer.variant, rematch: offer.rematch, before: shuffle.before)
+            MacShuffleEditPicture(photo: photo, variant: offer.variant, rematch: offer.rematch, before: shuffle.befores[offer.key])
             MacShufflePhotoDetails(photo: photo)
             doneButtons(edit: { open(.edit) }, export: { open(.share) })
         }
@@ -153,12 +162,14 @@ struct MacShuffleCard: View {
     private var pastList: some View {
         ScrollView {
             LazyVGrid(columns: [GridItem(.adaptive(minimum: 130), spacing: 14)], spacing: 18) {
-                ForEach(shuffle.past) { past in
-                    Button { pastBefore = nil; page = .day(past) } label: {
+                // (Only days whose variant the listing still has: one deleted since the list
+                // was read is gone.)
+                ForEach(shuffle.past.filter { day in model.listing.libraryPhotos[day.key]?.variants.contains { $0.id == day.variant } == true }) { past in
+                    Button { page = .day(past) } label: {
                         VStack(spacing: 6) {
                             Color.clear
                                 .aspectRatio(1, contentMode: .fit)
-                                .overlay { PreviewImage(entry: entry(past), pixels: PreviewTiers.smallPixels) }
+                                .overlay { PreviewImage(entry: model.listing.libraryPhotos[past.key]?.entry(past.variant), pixels: PreviewTiers.smallPixels) }
                                 .clipShape(RoundedRectangle(cornerRadius: 8))
                                 .overlay(alignment: .topTrailing) {
                                     if past.rematch {
@@ -191,20 +202,15 @@ struct MacShuffleCard: View {
             if past.rematch {
                 Text("A rematch: edited again, on a new variant.").foregroundStyle(.secondary)
             }
-            MacShuffleEditPicture(photo: photo, variant: past.variant, rematch: past.rematch, before: pastBefore)
+            MacShuffleEditPicture(photo: photo, variant: past.variant, rematch: past.rematch, before: shuffle.befores[past.key])
             MacShufflePhotoDetails(photo: photo)
             doneButtons(edit: { open(past.ref, .edit) }, export: { open(past.ref, .share) })
         }
         .padding(20)
         .task(id: past.id) {
             guard !past.rematch else { return }
-            pastBefore = await shuffle.beforePicture(of: past.key)
+            await shuffle.renderBefore(of: past.key)
         }
-    }
-
-    private func entry(_ past: ShufflePast) -> LibraryListing.VariantEntry? {
-        let photo = model.listing.libraryPhotos[past.key]
-        return photo?.variants.first { $0.id == past.variant } ?? photo?.main
     }
 
     static func picture(_ entry: LibraryListing.VariantEntry?) -> some View {
@@ -274,7 +280,7 @@ struct MacShuffleEditPicture: View {
 
     var body: some View {
         ZStack {
-            MacShuffleCard.picture(photo?.variants.first { $0.id == variant } ?? photo?.main)
+            MacShuffleCard.picture(photo?.entry(variant))
             if holding { beforePicture }
         }
         .overlay(alignment: .bottom) {
@@ -318,5 +324,12 @@ struct MacShufflePhotoDetails: View {
                 }
             }
         }
+    }
+}
+
+private extension LibraryListing.LibraryPhoto {
+    /// `variant`'s entry, else the main one.
+    func entry(_ variant: UUID?) -> LibraryListing.VariantEntry? {
+        variants.first { $0.id == variant } ?? main
     }
 }

@@ -93,7 +93,7 @@ struct ShuffleCard: View {
                 .foregroundStyle(.secondary)
                 .multilineTextAlignment(.center)
                 .padding(.horizontal)
-            ShuffleCard.picture(photo?.variants.first { $0.id == offer.variant }?.picture ?? photo?.picture)
+            ShuffleCard.picture(photo?.picture(of: offer.variant))
             ShufflePhotoDetails(photo: photo)
             Spacer(minLength: 0)
             buttons(offer, today: today)
@@ -115,7 +115,7 @@ struct ShuffleCard: View {
             }
             .accessibilityElement(children: .combine)
             .accessibilityLabel("Streak: \(ShuffleModel.streakText(today.streak))")
-            ShuffleEditPicture(photo: photo, variant: offer.variant, rematch: offer.rematch, before: shuffle.before)
+            ShuffleEditPicture(photo: photo, variant: offer.variant, rematch: offer.rematch, before: shuffle.befores[offer.key])
             ShufflePhotoDetails(photo: photo)
             Spacer(minLength: 0)
             ShuffleDoneButtons(edit: { open(Action.edit) }, share: { open(Action.share) })
@@ -186,7 +186,7 @@ struct ShuffleEditPicture: View {
 
     var body: some View {
         ZStack {
-            ShuffleCard.picture(photo?.variants.first { $0.id == variant }?.picture ?? photo?.picture)
+            ShuffleCard.picture(photo?.picture(of: variant))
             if holding { beforePicture }
         }
         .overlay(alignment: .bottom) {
@@ -264,12 +264,14 @@ struct ShufflePastList: View {
     var body: some View {
         ScrollView {
             LazyVGrid(columns: [GridItem(.adaptive(minimum: 104), spacing: 12)], spacing: 16) {
-                ForEach(past) { day in
+                // (Only days whose variant the listing still has: one deleted since the list
+                // was read is gone.)
+                ForEach(past.filter { day in library.libraryPhotos[day.key]?.variants.contains { $0.id == day.variant } == true }) { day in
                     NavigationLink(value: ShuffleCard.Page.day(day)) {
                         VStack(spacing: 6) {
                             Color.clear
                                 .aspectRatio(1, contentMode: .fit)
-                                .overlay { LibraryPhotoImage(picture: picture(day)) }
+                                .overlay { LibraryPhotoImage(picture: library.libraryPhotos[day.key]?.picture(of: day.variant)) }
                                 .clipShape(RoundedRectangle(cornerRadius: 8))
                                 .overlay(alignment: .topTrailing) {
                                     if day.rematch {
@@ -296,21 +298,16 @@ struct ShufflePastList: View {
         .navigationTitle("Past Shuffles")
         .navigationBarTitleDisplayMode(.inline)
     }
-
-    private func picture(_ day: ShufflePast) -> LibraryPicture? {
-        let photo = library.libraryPhotos[day.key]
-        return photo?.variants.first { $0.id == day.variant }?.picture ?? photo?.picture
-    }
 }
 
 /// One past day: its edit (hold for before), Keep Editing and Share.
 struct ShufflePastDay: View {
     @ObservedObject var library: LibraryModel
-    let shuffle: ShuffleModel
+    @ObservedObject var shuffle: ShuffleModel
     let past: ShufflePast
     /// Closes the card and opens the editor or the share sheet.
     let open: (ShuffleCard.Action) -> Void
-    @State private var before: Data?
+    @Environment(\.dismiss) private var dismiss
 
     var body: some View {
         let photo = library.libraryPhotos[past.key]
@@ -320,7 +317,7 @@ struct ShufflePastDay: View {
                     .font(.subheadline)
                     .foregroundStyle(.secondary)
             }
-            ShuffleEditPicture(photo: photo, variant: past.variant, rematch: past.rematch, before: before)
+            ShuffleEditPicture(photo: photo, variant: past.variant, rematch: past.rematch, before: shuffle.befores[past.key])
             ShufflePhotoDetails(photo: photo)
             Spacer(minLength: 0)
             ShuffleDoneButtons(edit: { open(.edit(past.ref)) }, share: { open(.share(past.ref)) })
@@ -328,9 +325,21 @@ struct ShufflePastDay: View {
         .padding(.vertical)
         .navigationTitle(ShuffleModel.dayText(past))
         .navigationBarTitleDisplayMode(.inline)
+        // Gone from the list (its variant deleted, here or on another device): back to the
+        // list, so Keep Editing can't open what's gone.
+        .onChange(of: photo?.variants.contains { $0.id == past.variant } != true) { _, gone in
+            if gone { dismiss() }
+        }
         .task(id: past.id) {
             guard !past.rematch else { return }
-            before = await shuffle.beforePicture(of: past.key)
+            await shuffle.renderBefore(of: past.key)
         }
+    }
+}
+
+private extension LibraryModel.LibraryPhoto {
+    /// `variant`'s picture, else the main one's.
+    func picture(of variant: UUID?) -> LibraryPicture {
+        variants.first { $0.id == variant }?.picture ?? picture
     }
 }
