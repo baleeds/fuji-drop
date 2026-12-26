@@ -37,6 +37,8 @@ final class LibraryModel: ObservableObject {
 
     struct Day: Identifiable {
         let id: String
+        /// Its start; nil for undated photos (and More Like This's group).
+        let date: Date?
         let title: String
         /// Photo ids in time order.
         let libraryPhotos: [String]
@@ -47,8 +49,13 @@ final class LibraryModel: ObservableObject {
 
     @Published private(set) var libraryPhotos: [String: LibraryPhoto] = [:]
     @Published private(set) var days: [Day] = []
+    /// The days along the scrubber (`LibraryTimeline`).
+    private(set) var timeline = LibraryTimeline()
     /// False until the library's first look finishes, so the empty state doesn't flash.
     @Published private(set) var loaded = false
+    /// Every photo is in, not the feed's first page alone (`LibraryFeed.partial`): the place
+    /// kept from the last launch can be put back.
+    @Published private(set) var whole = false
     /// A reload is coming or under way: an empty Library may be about to fill (the first sync
     /// just brought photos in), so it isn't called empty yet.
     @Published private(set) var reloading = false
@@ -145,7 +152,7 @@ final class LibraryModel: ObservableObject {
         guard AppLibrary.shared.library != nil else {
             listing = LibraryListing()
             if !libraryPhotos.isEmpty { show([:]) }
-            if AppLibrary.shared.openError != nil, !loaded { loaded = true }
+            if AppLibrary.shared.openError != nil, !loaded { loaded = true; whole = true }
             return
         }
         guard feed.loaded else { return }
@@ -158,8 +165,8 @@ final class LibraryModel: ObservableObject {
         } else {
             found = listing.libraryPhotos.compactMapValues(Self.photo)
         }
-        if change.regrouped {
-            // Culling shows these as kept, wherever they were kept.
+        if change.regrouped, !feed.partial {
+            // Culling shows these as kept, wherever they were kept (every photo, not the first page).
             let keys = Set(found.keys)
             if model.keptElsewhere != keys { model.keptElsewhere = keys }
         }
@@ -172,6 +179,7 @@ final class LibraryModel: ObservableObject {
             loaded = true
             LaunchTimeline.mark("library model loaded: \(days.count) days")
         }
+        if !whole, !feed.partial { whole = true }
     }
 
     private static func photo(_ libraryPhoto: LibraryListing.LibraryPhoto) -> LibraryPhoto? {
@@ -197,9 +205,11 @@ final class LibraryModel: ObservableObject {
                                    ranked: AppLibrary.shared.feed.ranked,
                                    samples: DayCollageLayout.samples).map { day in
             for id in day.libraryPhotos { index[id] = day.id }
-            return Day(id: day.id, title: day.title, libraryPhotos: day.libraryPhotos, sampleIDs: day.sampleIDs, subtitle: day.subtitle)
+            return Day(id: day.id, date: day.date, title: day.title, libraryPhotos: day.libraryPhotos, sampleIDs: day.sampleIDs, subtitle: day.subtitle)
         }
         days = grouped
+        // Every day card is the same height (`DayCollage`, the stack's spacing).
+        timeline = LibraryTimeline(grouped.map { ($0.id, $0.date, 1) })
         dayOf = index
         dayIndex = Dictionary(grouped.enumerated().map { ($1.id, $0) }, uniquingKeysWith: { a, _ in a })
         // What's gone leaves the selection.

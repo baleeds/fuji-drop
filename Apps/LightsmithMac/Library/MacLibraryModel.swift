@@ -20,6 +20,8 @@ final class MacLibraryModel: ObservableObject {
     @Published private(set) var listing = LibraryListing() { didSet { refreshShown() } }
     @Published private(set) var months: [Month] = []
     @Published private(set) var loaded = false
+    /// The place kept from the last launch has been put back (or there was none to put back).
+    @Published private(set) var placeRestored = false
     /// What the sidebar picked; change it with `choose(_:)`.
     @Published private(set) var scope: Scope = .all { didSet { refreshShown() } }
     /// The toolbar's filters (`LibraryFeed.filter`), in every scope: what they let through shows
@@ -33,7 +35,7 @@ final class MacLibraryModel: ObservableObject {
         filter.similar = key
         choose(.all)
         showGrid()
-        gridTop = key
+        placeGrid(at: key)
     }
 
     /// Whether the photo More Like This searches from has been indexed (else it finds nothing).
@@ -82,7 +84,7 @@ final class MacLibraryModel: ObservableObject {
     /// The variant last shown of each photo, when not its main one: shown again when paging
     /// back to it.
     private var lastVariant: [String: UUID] = [:]
-    /// Where Lightsmith was when it last closed, until the first listing.
+    /// Where Lightsmith was when it last closed, until the first listing of every photo.
     private var restoring: Place?
     /// Something asked for that failed (rename, delete…), shown once.
     @Published var failure: String?
@@ -129,16 +131,19 @@ final class MacLibraryModel: ObservableObject {
         listing = feed.listing
         if feed.lastChange.regrouped {
             months = LibraryListing.months(listing.days)
-            // Culling shows these as kept, wherever they were kept ("kept anywhere counts").
+            // Culling shows these as kept, wherever they were kept ("kept anywhere counts"):
+            // once every photo is in (not the first page alone).
             let keys = Set(listing.libraryPhotos.keys)
-            if culling.keptElsewhere != keys { culling.keptElsewhere = keys }
+            if !feed.partial, culling.keptElsewhere != keys { culling.keptElsewhere = keys }
         }
         loaded = true
-        // Back where it was at the last quit, on the first listing only: a library that
-        // fills later (a first sync) doesn't move the owner somewhere they didn't choose.
-        if let place = restoring {
+        // Back where it was at the last quit, on the first listing of every photo only (the
+        // place may be older than the first page): a library that fills later (a first sync)
+        // doesn't move the owner somewhere they didn't choose.
+        if let place = restoring, !feed.partial {
             restoring = nil
             if !listing.libraryPhotos.isEmpty { restore(place) }
+            placeRestored = true
         }
         // The current photo gone in a sync: `refreshShown` moved to the nearest one left;
         // none left, the grid.
@@ -193,7 +198,7 @@ final class MacLibraryModel: ObservableObject {
         } else {
             scope = place.scope
         }
-        if let top = place.top { gridTop = top }
+        if let top = place.top { placeGrid(at: top) }
         guard let key = place.current, pageIndex[key] != nil else { return }
         if let variant = place.variant { lastVariant[key] = variant }
         layout = place.layout ?? .gallery
@@ -207,7 +212,12 @@ final class MacLibraryModel: ObservableObject {
         pageIndex = Dictionary(pageOrder.enumerated().map { ($1, $0) }, uniquingKeysWith: { a, _ in a })
         dayOf = Dictionary(shownDays.flatMap { day in day.libraryPhotos.map { ($0, day.id) } }, uniquingKeysWith: { a, _ in a })
         picked.show(pageOrder)
+        shownVersion += 1
     }
+
+    /// Goes up whenever `shownDays` (or the photos in them) are worked out again: what the
+    /// grid's scrubber is laid out from.
+    private(set) var shownVersion = 0
 
     var scopeTitle: String {
         switch scope {
@@ -224,6 +234,16 @@ final class MacLibraryModel: ObservableObject {
     var gridTop: String? {
         get { memory[scope]?.top }
         set { memory[scope, default: ScopeMemory()].top = newValue }
+    }
+
+    /// Counts the times the grid was sent somewhere (`placeGrid`): only then does it scroll to
+    /// `gridTop`, not each time it redraws (a click snapped it to a row's top edge).
+    @Published private(set) var gridPlaced = 0
+
+    /// Scrolls the grid to `key` at its top.
+    func placeGrid(at key: String) {
+        gridTop = key
+        gridPlaced += 1
     }
 
     /// A photo's place in `pageOrder`.
@@ -320,7 +340,7 @@ final class MacLibraryModel: ObservableObject {
     /// The grid, the current photo at its top. The selection stays.
     func showGrid() {
         editing = false
-        if let current { gridTop = current }
+        if let current { placeGrid(at: current) }
         layout = .grid
     }
 

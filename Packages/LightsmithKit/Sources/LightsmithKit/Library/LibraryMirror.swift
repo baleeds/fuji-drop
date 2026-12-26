@@ -23,10 +23,18 @@ extension LightsmithLibrary {
                 for key in rebuild { entries.touch(key) }
                 return []
             }
-            removed = Set(statuses.keys).filter { entries[$0] == nil }
+            // Every photo's record and bookkeeping as the scans read them, not each entry.
+            guard let photos = scan({ try entries.photos() }), let items = scan({ try entries.items() }) else {
+                for key in rebuild { entries.touch(key) }
+                return []
+            }
+            removed = Set(statuses.keys).filter { !entries.contains($0) }
             for key in entries.keys where !rebuild.contains(key) {
                 guard let stored = statuses[key] else { rebuild.insert(key); continue }
-                if await originalStatus(of: key).rawValue != stored { rebuild.insert(key) }
+                guard let item = items[key], let photo = photos[key] else { continue }
+                let status = await originalStatus(of: item, seen: photo.originalSeen,
+                                                  firstSeen: Date(timeIntervalSince1970: photo.firstSeen))
+                if status.rawValue != stored { rebuild.insert(key) }
             }
         }
         let stored: [String: LibraryDatabase.Mirrored]
@@ -45,10 +53,17 @@ extension LightsmithLibrary {
                 if let aspect = row.aspect { LibraryListing.VariantEntry.rememberAspect(aspect, for: row.previewVersion) }
             }
             let mirrored = await LibraryListing.libraryPhoto(key, in: self).map(mirroredRows)
+            // None, though the catalog has it: gone only if its entry reads with no live
+            // variant. One that didn't read (the database busy, say) keeps its row and is
+            // tried again next time, rather than leaving the Library screens until then.
+            if mirrored == nil, entries.contains(key), entries[key].map({ $0.liveMain != nil }) ?? true {
+                entries.touch(key)
+                continue
+            }
             if mirrored != stored[key] { changes.updateValue(mirrored, forKey: key) }
         }
         do {
-            try database.write(changes, gone: Set(changes.keys.filter { entries[$0] == nil }))
+            try database.write(changes, gone: Set(changes.keys.filter { !entries.contains($0) }))
         } catch {
             Self.log.error("Library database not written: \(error.localizedDescription, privacy: .public)")
             for key in changes.keys { entries.touch(key) }
@@ -93,7 +108,16 @@ extension LightsmithLibrary {
     /// The mirrored photos of `keys` (every photo if nil), as the Library screens list them.
     /// Reads only the database: safe off the library's actor.
     public nonisolated func mirroredPhotos(_ keys: Set<String>? = nil) throws -> [String: LibraryListing.LibraryPhoto] {
-        let rows = Array(try database.mirrored(keys).values)
+        listed(Array(try database.mirrored(keys).values))
+    }
+
+    /// The newest photos as the Library screens list them, for the first look at launch
+    /// (`LibraryDatabase.firstPage`); nil if that's every photo. Reads only the database.
+    nonisolated func firstPagePhotos(_ count: Int) throws -> [String: LibraryListing.LibraryPhoto]? {
+        try database.firstPage(count).map { listed(Array($0.values)) }
+    }
+
+    private nonisolated func listed(_ rows: [LibraryDatabase.Mirrored]) -> [String: LibraryListing.LibraryPhoto] {
         // Across the cores: every photo at launch (11,000 one at a time took an iPhone ~1.6 s).
         return parallelChunks(rows.count) { indices in
             let decoder = LibraryCoding.decoder()

@@ -66,11 +66,14 @@ struct LibraryDaysFeed: View {
     @State private var showFilters = false
 
     var body: some View {
-        ScrollView {
-            LibraryStoreBanner()
-            content
+        ScrollViewReader { proxy in
+            ScrollView {
+                LibraryStoreBanner()
+                content
+            }
+            .pausesIndexingWhileScrolling(AppLibrary.shared)
+            .libraryScrubber(library.timeline, persistent: false) { proxy.scrollTo($0, anchor: .top) }
         }
-        .pausesIndexingWhileScrolling(AppLibrary.shared)
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) {
                 Button("Filter", systemImage: library.filter.isEmpty ? "line.3.horizontal.decrease.circle"
