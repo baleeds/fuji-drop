@@ -6,8 +6,8 @@ edit that day, with a streak. Shuffle was set aside in the library index plan
 enhancement. The index, the catalog in `Library.sqlite` and the data layer
 (docs/LIBRARY-DATA-PLAN.md) are now built and merged.
 
-Status: **design, for the owner** (Dec 26, 2026). Nothing is built. The sections marked
-*proposed* are proposals; none of them is decided.
+Status: **design** (Dec 26, 2026). Nothing is built. The owner's decisions are under
+"Decisions"; the rest of the design is still a proposal.
 
 ## What the owner asked for (Dec 24)
 
@@ -17,6 +17,20 @@ Status: **design, for the owner** (Dec 26, 2026). Nothing is built. The sections
   - Shuffle history and skip reasons are the owner's decisions, so they are records, not
     index rows.
   - The same pick on both devices.
+
+## Decisions (owner, Dec 26)
+
+- **The pool:** RAWs only, and one photo per moment until burst duplicates are detected.
+- **The edit goes on the main variant if it's still unedited, otherwise on a new variant.**
+  The pool holds only unedited photos, so a new variant is for a photo edited after it was
+  offered (on the other device, say) or one that comes back after "not now".
+- **The streak:** the day's last chance can't be skipped; not editing it breaks the streak.
+  No allowance for missed days for now.
+- **"Not now" brings a photo back eventually.**
+- **The iPhone first.**
+
+Still open: how many photos a day offers before the last chance, and how long "not now"
+keeps a photo out.
 
 ## What's already there
 
@@ -66,6 +80,7 @@ quality gate needs:
   Only one photo per moment can pass: the moment's best by aesthetics.
 - **The cutoffs aren't picked yet.** They are set from the measurement in step 1, aiming for a
   pool of at least a year of days, and you look over a sample before they're settled.
+- **RAWs only, one per moment** (owner, Dec 26).
 - **The pick is seeded by the date,** so both devices choose the same photo from the same pool.
   The device that opens Shuffle first saves the pick as the day's record, and from then on the
   record is what both devices show. If both devices pick while offline, the newer `Stamp` wins,
@@ -82,7 +97,8 @@ quality gate needs:
   - private;
   - not now.
 - **History is the set of these records.** Every photo Shuffle has ever offered stays out of
-  the pool, except one skipped as "not now", which can come back later.
+  the pool, except one skipped as "not now", which comes back eventually (owner, Dec 26; how
+  long is still open).
 - **The number of files:** about 365 a year in `Presets/`. One file per month would mean far
   fewer files, but then two devices writing on the same day would conflict over the whole
   month. Per day is simpler. Every sync lists `Presets/`, so this needs checking on Drive
@@ -90,17 +106,21 @@ quality gate needs:
 
 ### Doing the challenge
 
-- **You edit the photo's main variant, in the normal editor.** A Shuffle edit is an ordinary
-  edit: it shows in the library, exports, and goes through Auto Miss marking as usual.
+- **You edit in the normal editor: the main variant if it's still unedited, otherwise a new
+  variant** (owner, Dec 26). A Shuffle edit is an ordinary edit: it shows in the library,
+  exports, and goes through Auto Miss marking as usual.
 - **The day counts as done** when the variant is edited on that day, by the device's own
   calendar. The record notes which variant was edited and when.
-- **Skipping** offers the next photo from the same seeded order and keeps the day open.
-- **The streak** is the run of days, up to today, whose record is edited. A day with no
-  record breaks it. Today doesn't break it until it's over.
+- **Skipping** offers the next photo from the same seeded order and keeps the day open, up to
+  the day's last chance, which can't be skipped (owner, Dec 26). How many photos a day
+  offers is still open.
+- **The streak** is the run of days, up to today, whose record is edited. A day not edited
+  breaks it, and there's no allowance for missed days (owner, Dec 26). Today doesn't break it
+  until it's over.
 
 ### Where it shows
 
-- **On both apps:** a Shuffle button in the library toolbar. It opens a card with the photo, the
+- **The iPhone first** (owner, Dec 26), then the Mac: a Shuffle button in the library toolbar. It opens a card with the photo, the
   streak and two buttons: **Edit** and **Skip**. Edit opens the photo in the editor.
 - **No notifications.**
 - **The logic lives in the kit;** the apps keep only the card and the button. That covers the
@@ -131,16 +151,10 @@ Each step's design goes to you before it's built, as with the data plan.
 2. **The kit:** the `Shuffle` type (the gate, the seeded pick, the day records as
    `SharedRecord`s, the streak), with tests for the same pick on two libraries, a skip, a
    streak across days, and two devices picking offline.
-3. **The Mac:** the toolbar button and the card. You try it.
-4. **The iPhone:** the same card.
+3. **The iPhone:** the toolbar button and the card. You try it.
+4. **The Mac:** the same card.
 
 ## For the owner to decide
 
-1. **The pool:** RAWs only, and one photo per moment until burst detection exists?
-2. **What a Shuffle edit is:** the photo's main variant (as proposed), or a new variant named
-   for the day?
-3. **The streak:** does a day with only skips break it, and should a missed day be allowed
-   now and then?
-4. **The skip reasons:** are the four above right, and should "not now" ever bring a photo
-   back?
-5. **The device:** both apps from the start, or the iPhone first?
+1. **Chances a day:** how many photos a day offers, the last of which can't be skipped?
+2. **"Not now":** how long before such a photo can be offered again?
