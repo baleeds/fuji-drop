@@ -393,13 +393,13 @@ final class MacEditorModel: ObservableObject {
     /// A click on the picture with the colour dropper armed; `point` normalized in the picture shown.
     func pickColor(at point: CGPoint) {
         guard let pick = pickingColor else { return }
-        pickingColor = nil
         guard let linear = studioProbe.color(at: point) else {
             say("The photo's colours aren't read yet. Try again in a moment.")
             return
         }
         switch pick {
         case .range:
+            pickingColor = nil
             // A range that already takes the colour is selected, not stacked on (as on the phone).
             if let taking = studio.range(taking: linear) {
                 selectedRange = taking.id
@@ -411,6 +411,7 @@ final class MacEditorModel: ObservableObject {
             }
             addRange(range)
         case .curvePoint:
+            // Stays armed for more points (its chip or Esc puts it away).
             addCurvePoint(x: curveChoice.x(linear: linear))
         }
     }
@@ -452,21 +453,25 @@ final class MacEditorModel: ObservableObject {
     }
 
     /// A point on `choice`'s curve (the one shown) at `x`, on the curve as it is (a flat curve
-    /// gets its anchors first, so the point bends only its neighbourhood).
-    func addCurvePoint(x: Double, on choice: CurveChoice? = nil) {
+    /// gets its anchors first, so the point bends only its neighbourhood). Returns the point's
+    /// index: the new one, or the one already at `x`.
+    @discardableResult
+    func addCurvePoint(x: Double, on choice: CurveChoice? = nil) -> Int {
         let choice = choice ?? curveChoice
         var curve = self.curve(choice)
         let periodic = choice.periodic
         let x = periodic ? x - floor(x) : min(max(x, 0), 1)
         if curve.points.isEmpty {
-            let anchors = periodic ? ColorCurve.hueAnchors : [0, 1]
-            curve.points = anchors.filter { abs(periodic ? ColorStudio.hueOffset($0, x) : $0 - x) > 0.05 }
+            curve.points = choice.anchors.filter { abs(periodic ? ColorStudio.hueOffset($0, x) : $0 - x) > 0.05 }
                 .map { .init(x: $0, y: 0) }
         }
-        guard !curve.points.contains(where: { abs($0.x - x) < 0.005 }) else { return }
-        curve.points.append(.init(x: x, y: curve.value(at: x, periodic: periodic)))
-        curve.points.sort { $0.x < $1.x }
-        setCurve(choice, curve)
+        let i = curve.points.firstIndex { abs($0.x - x) < 0.005 } ?? {
+            let i = curve.points.firstIndex { $0.x > x } ?? curve.points.count
+            curve.points.insert(.init(x: x, y: curve.value(at: x, periodic: periodic)), at: i)
+            return i
+        }()
+        if curve != self.curve(choice) { setCurve(choice, curve) }
+        return i
     }
 
     func duplicateRange(_ id: UUID) {

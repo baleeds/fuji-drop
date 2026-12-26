@@ -715,6 +715,9 @@ enum CurveChoice: Hashable, Identifiable {
         return false
     }
 
+    /// A flat curve's handles, and the points a first point brings with it: the six hues, or the two ends.
+    var anchors: [Double] { periodic ? ColorCurve.hueAnchors : [0, 1] }
+
     var isTone: Bool {
         if case .tone = self { return true }
         return false
@@ -783,9 +786,9 @@ enum CurveChoice: Hashable, Identifiable {
 }
 
 /// The Refinery's curves: the stock's tone curves (Luma, Red, Green, Blue), then Resolve's six
-/// colour curves. Pick one, then click on it to add a point, drag points to bend it (out of the
-/// box, down or up, to delete one). The dropper marks a colour from the photo on the curve; the
-/// pointer's colour shows as a line.
+/// colour curves. Pick one, then press on it to add a point and drag it, drag points to bend it
+/// (out of the box, down or up, to delete one). The dropper (armed until put away) marks photo
+/// colours on the curve; the pointer's colour shows as a line.
 struct StudioCurvesPage: View {
     @ObservedObject var model: MacEditorModel
     @ObservedObject var probe: StudioProbe
@@ -831,7 +834,7 @@ struct StudioCurvesPage: View {
                 .disabled(model.curve(model.curveChoice).points.isEmpty)
         }
         .controlSize(.small)
-        Note("\(model.curveChoice.title): \(model.curveChoice.effect.lowercased()). Click the curve to add a point; drag a point out of the box to delete it.")
+        Note("\(model.curveChoice.title): \(model.curveChoice.effect.lowercased()). Press anywhere to add a point and drag it; drag a point out of the box to delete it.")
     }
 
     /// A curve's tab: Tone's and Colour's are one choice, the curve shown.
@@ -846,17 +849,19 @@ private struct CurveEditor: View {
     @ObservedObject var model: MacEditorModel
     @ObservedObject var probe: StudioProbe
     let choice: CurveChoice
-    @State private var dragging: Int?
     @State private var id = UUID()
+    /// The press (`nil` between presses): the point grabbed (`nil` for a new one, added at the
+    /// press) and where it starts on screen.
+    @State private var grab: (index: Int?, origin: CGPoint)?
     @State private var moved = false
 
     private var curve: ColorCurve { model.curve(choice) }
 
     /// The handles: the curve's points; a flat curve's, the anchors a first point would bring
-    /// (`MacEditorModel.addCurvePoint`: the six hues, or the two ends), so there's always one to grab.
+    /// (`MacEditorModel.addCurvePoint`), so there's always one to grab.
     private var handles: [ColorCurve.Point] {
         if !curve.points.isEmpty { return curve.points }
-        return (choice.periodic ? ColorCurve.hueAnchors : [0, 1]).map { .init(x: $0, y: 0) }
+        return choice.anchors.map { .init(x: $0, y: 0) }
     }
 
     var body: some View {
@@ -926,12 +931,12 @@ private struct CurveEditor: View {
         ctx.stroke(line, with: .color(.white), lineWidth: 1.6)
         for (i, p) in handles.enumerated() {
             let s = screen(p, size)
-            let r: CGFloat = dragging == i ? 5 : 4
+            let r: CGFloat = grab?.index == i ? 5 : 4
             ctx.fill(Path(ellipseIn: CGRect(x: s.x - r, y: s.y - r, width: 2 * r, height: 2 * r)),
-                     with: .color(dragging == i ? Color.lightsmith : .white))
+                     with: .color(grab?.index == i ? Color.lightsmith : .white))
             ctx.stroke(Path(ellipseIn: CGRect(x: s.x - r, y: s.y - r, width: 2 * r, height: 2 * r)), with: .color(.black.opacity(0.6)), lineWidth: 1)
         }
-        if let i = dragging, handles.indices.contains(i) {
+        if let i = grab?.index, handles.indices.contains(i) {
             let p = handles[i]
             let text = Text(choice.readout(p)).font(.caption2.monospacedDigit()).foregroundStyle(.white)
             ctx.draw(text, at: CGPoint(x: min(max(screen(p, size).x, 50), size.width - 50), y: 10))
@@ -939,21 +944,28 @@ private struct CurveEditor: View {
     }
 
     private func changed(_ g: DragGesture.Value, _ size: CGSize) {
-        if dragging == nil, !moved {
-            // Grab the nearest point under the press.
-            let near = handles.enumerated().map { ($0.offset, hypot(screen($0.element, size).x - g.startLocation.x,
-                                                                         screen($0.element, size).y - g.startLocation.y)) }
-                .filter { $0.1 <= 14 }.min { $0.1 < $1.1 }
-            if let near { dragging = near.0 }
+        if grab == nil {
+            // The press: the nearest handle under it, else a new point there.
+            let near = handles.enumerated().map { i, p -> (Int, CGPoint, CGFloat) in
+                let s = screen(p, size)
+                return (i, s, hypot(s.x - g.startLocation.x, s.y - g.startLocation.y))
+            }.filter { $0.2 <= 14 }.min { $0.2 < $1.2 }
+            grab = (near?.0, near?.1 ?? g.startLocation)
         }
-        guard hypot(g.translation.width, g.translation.height) > 1 else { return }
-        moved = true
-        guard let i = dragging else { return }
-        if model.activeControl != id { model.setDragging(id) }
+        guard moved || hypot(g.translation.width, g.translation.height) > 2, let start = grab?.origin else { return }
+        if !moved {
+            // A drag: a new point goes in now, so the press goes straight into moving it, one undo step.
+            moved = true
+            model.setDragging(id)
+            if grab?.index == nil { grab?.index = model.addCurvePoint(x: value(start, size).x, on: choice) }
+        }
+        guard let i = grab?.index else { return }
         var c = curve
         if c.points.isEmpty { c.points = handles }
         guard c.points.indices.contains(i) else { return }
-        c.points[i] = value(g.location, size)
+        // Moved by the pointer's travel: a grabbed handle doesn't jump to a press beside it; a new
+        // point goes to the press.
+        c.points[i] = value(CGPoint(x: start.x + g.translation.width, y: start.y + g.translation.height), size)
         // Kept in order: the dragged point stops at its neighbours.
         let lo = i > 0 ? c.points[i - 1].x + 0.005 : 0, hi = i < c.points.count - 1 ? c.points[i + 1].x - 0.005 : 1
         c.points[i].x = min(max(c.points[i].x, lo), hi)
@@ -961,18 +973,20 @@ private struct CurveEditor: View {
     }
 
     private func ended(_ g: DragGesture.Value, _ size: CGSize) {
-        defer { dragging = nil; moved = false; model.setDragging(nil) }
-        if let i = dragging, moved {
-            // Dragged out of the box: deleted.
-            if g.location.y < -24 || g.location.y > size.height + 24 {
-                var c = curve
-                if c.points.indices.contains(i) { c.points.remove(at: i) }
-                model.setCurve(choice, c)
-            }
+        defer {
+            if moved { model.setDragging(nil) }
+            grab = nil; moved = false
+        }
+        guard moved else {
+            // A click off the handles: a point there, on the curve as it is.
+            if grab?.index == nil { model.addCurvePoint(x: value(g.startLocation, size).x, on: choice) }
             return
         }
-        guard dragging == nil, !moved else { return }
-        // A click off the points: one there, on the curve as it is.
-        model.addCurvePoint(x: value(g.location, size).x, on: choice)
+        // Dragged out of the box: deleted.
+        if let i = grab?.index, g.location.y < -24 || g.location.y > size.height + 24 {
+            var c = curve
+            if c.points.indices.contains(i) { c.points.remove(at: i) }
+            model.setCurve(choice, c)
+        }
     }
 }
