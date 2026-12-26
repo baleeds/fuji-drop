@@ -27,7 +27,9 @@ struct MacShuffleCard: View {
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
-        .frame(width: 620, height: 720)
+        // Page-sized (most of the window), so the photo sits large; no smaller than this.
+        .frame(minWidth: 620, maxWidth: .infinity, minHeight: 720, maxHeight: .infinity)
+        .presentationSizing(.page)
         // A day gone from the list (its variant deleted, here or on another device): back to
         // the list, so Keep Editing can't open what's gone.
         .onChange(of: pastDayGone) { _, gone in
@@ -161,7 +163,7 @@ struct MacShuffleCard: View {
 
     private var pastList: some View {
         ScrollView {
-            LazyVGrid(columns: [GridItem(.adaptive(minimum: 130), spacing: 14)], spacing: 18) {
+            LazyVGrid(columns: [GridItem(.adaptive(minimum: 170), spacing: 14)], spacing: 18) {
                 // (Only days whose variant the listing still has: one deleted since the list
                 // was read is gone.)
                 ForEach(shuffle.past.filter { day in model.listing.libraryPhotos[day.key]?.variants.contains { $0.id == day.variant } == true }) { past in
@@ -214,7 +216,7 @@ struct MacShuffleCard: View {
     }
 
     static func picture(_ entry: LibraryListing.VariantEntry?) -> some View {
-        PreviewImage(entry: entry, pixels: 1200, contentMode: .fit)
+        PreviewImage(entry: entry, pixels: 1920, contentMode: .fit)
             .aspectRatio(entry?.aspect ?? 1.5, contentMode: .fit)
             .clipShape(RoundedRectangle(cornerRadius: 10))
             .frame(maxHeight: .infinity)
