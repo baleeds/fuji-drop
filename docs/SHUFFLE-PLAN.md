@@ -6,8 +6,9 @@ edit that day, with a streak. Shuffle was set aside in the library index plan
 enhancement. The index, the catalog in `Library.sqlite` and the data layer
 (docs/LIBRARY-DATA-PLAN.md) are now built and merged.
 
-Status: **design** (Dec 26, 2026). Nothing is built. The owner's decisions are under
-"Decisions"; the rest of the design is still a proposal.
+Status: steps 1–3 built (Dec 26, 2026) and merged to main (b90d1c0): the kit and the iPhone
+card, with a done screen after the edit. Step 4 (the Mac card) isn't built; `ShuffleModel` is
+already shared.
 
 ## What the owner asked for (Dec 24)
 
