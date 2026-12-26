@@ -5,9 +5,9 @@ The library reads what each screen or action needs from the database and the oth
 whole catalog in memory. It follows the library index (docs/LIBRARY-INDEX-PLAN.md, done), which
 put the catalog, the mirror and the index in `Library.sqlite`.
 
-Status: **steps 1–5 built** (Dec 25, 2026), on branch `library-data`; steps 1–4 measured on the
-phone, the scrubber (step 5) installed for the owner to try. Not to be rushed (owner): each step's design goes to
-the owner before it's built.
+Status: **done** (Dec 25, 2026): steps 1–5 built on `library-data`, merged to main (efa9026).
+Later, if wanted (not planned): photo details read only for the slots on screen (the feed still
+reads every photo's after the first page, ~1.2 s in the background, ~50 MB).
 
 ## What the owner asked for (Dec 25)
 
