@@ -37,6 +37,8 @@ private struct LibraryScrubber: ViewModifier {
     /// Scrolled quickly enough that it's likely looking for a place: the years and the month
     /// show, as they do while dragged, so it's seen the handle can be dragged. Until it fades.
     @State private var fast = false
+    /// Moved by the user (not a jump, such as restoring the place): only then is it measured.
+    @State private var scrolling = false
     /// The last offset the speed was measured from, and when.
     @State private var sample: (offset: CGFloat, time: ContinuousClock.Instant)?
 
@@ -73,6 +75,7 @@ private struct LibraryScrubber: ViewModifier {
                 measureSpeed(scroll)
             }
             .onScrollPhaseChange { _, phase in
+                scrolling = phase.isScrolling
                 if phase.isScrolling { show() } else { sample = nil; hideLater() }
             }
             .overlay(alignment: .trailing) {
@@ -179,9 +182,10 @@ private struct LibraryScrubber: ViewModifier {
     }
 
     /// Turns on `fast` when the list moves more than `fastSpeed` screens a second, measured
-    /// over a tenth of a second or more. Not while dragged: the handle is moving the list.
+    /// over a tenth of a second or more. Only while the user scrolls: not while dragged (the
+    /// handle is moving the list) or when it jumps.
     private func measureSpeed(_ scroll: Scroll) {
-        guard dragged == nil, !fast, scroll.screen > 0 else { return }
+        guard scrolling, dragged == nil, !fast, scroll.screen > 0 else { return }
         let now = ContinuousClock.now
         guard let sample else { self.sample = (scroll.offset, now); return }
         let elapsed = (now - sample.time) / .seconds(1)
