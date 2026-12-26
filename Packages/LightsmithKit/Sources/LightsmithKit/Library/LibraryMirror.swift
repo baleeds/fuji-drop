@@ -53,6 +53,13 @@ extension LightsmithLibrary {
                 if let aspect = row.aspect { LibraryListing.VariantEntry.rememberAspect(aspect, for: row.previewVersion) }
             }
             let mirrored = await LibraryListing.libraryPhoto(key, in: self).map(mirroredRows)
+            // None, though the catalog has it: gone only if its entry reads with no live
+            // variant. One that didn't read (the database busy, say) keeps its row and is
+            // tried again next time, rather than leaving the Library screens until then.
+            if mirrored == nil, entries.contains(key), entries[key].map({ $0.liveMain != nil }) ?? true {
+                entries.touch(key)
+                continue
+            }
             if mirrored != stored[key] { changes.updateValue(mirrored, forKey: key) }
         }
         do {

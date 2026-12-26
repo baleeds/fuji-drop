@@ -109,6 +109,39 @@ final class LibraryDatabaseTests: XCTestCase {
         XCTAssertNotNil(try phone.mirroredPhotos()[item.key])
     }
 
+    /// A photo whose entry doesn't read keeps its row, and is tried again next time; one whose
+    /// entry reads with no live variant left loses it.
+    func testAnEntryThatDoesntReadKeepsItsRow() async throws {
+        let (a, b): (LibraryPhotoItem, LibraryPhotoItem)
+        do {
+            let phone = try library("iPhone")
+            a = try await phone.keep(try keepRequest(1))
+            b = try await phone.keep(try keepRequest(2))
+            await phone.updateMirror()
+            try await phone.save()
+            try await phone.database.pool.write { db in
+                try db.execute(sql: "UPDATE catalogEntry SET entry = ? WHERE key = ?", arguments: [Data("not an entry".utf8), a.key])
+            }
+        }
+        // Reopened, so nothing holds the entry already read.
+        let phone = try library("iPhone")
+        let unreadable = await phone.item(a.key)
+        XCTAssertNil(unreadable)
+        await phone.originalChanged(of: a.key)
+        let changed = await phone.updateMirror()
+        XCTAssertEqual(changed, [])
+        XCTAssertNotNil(try phone.mirroredPhotos()[a.key], "not gone: it didn't read")
+        let retried = await phone.updateMirror()
+        XCTAssertEqual(retried, [], "tried again, still unreadable, still kept")
+        XCTAssertNotNil(try phone.mirroredPhotos()[a.key])
+
+        // Readable, with no live variant (every one deleted by a sync, say): gone.
+        await phone.deleteEveryVariant(of: b.key)
+        let removed = await phone.updateMirror()
+        XCTAssertEqual(removed, [b.key])
+        XCTAssertNil(try phone.mirroredPhotos()[b.key])
+    }
+
     /// A migration that rebuilds the mirror (v5) keeps the rest of the database: the catalog
     /// and the index aren't lost with it.
     func testAMirrorRebuildKeepsTheCatalog() async throws {
@@ -517,5 +550,14 @@ final class LibraryDatabaseTests: XCTestCase {
         try Data(repeating: UInt8(truncatingIfNeeded: bytes), count: bytes).write(to: url)
         return KeepRequest(key: "DSCF\(n).RAF-\(bytes)", name: "DSCF\(n)", captureDate: clock.now.addingTimeInterval(-3600),
                            original: url, kind: .raf, settings: EditSettings(), variantName: "Auto")
+    }
+}
+
+private extension LightsmithLibrary {
+    /// Tombstones every variant of `key`, as a sync can leave a photo; the library won't.
+    func deleteEveryVariant(of key: String) {
+        guard var entry = entries[key] else { return }
+        for id in entry.variants.keys { entry.variants[id]?.deleted = true }
+        entries[key] = entry
     }
 }
