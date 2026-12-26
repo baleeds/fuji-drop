@@ -230,6 +230,10 @@ struct LibraryToolbar: ToolbarContent {
         }
         if !model.editing {
             ToolbarItem {
+                Button("Shuffle", systemImage: "shuffle") { model.showingShuffle = true }
+                    .help("Shuffle: today's photo to edit")
+            }
+            ToolbarItem {
                 LibraryFilterButton(model: model)
             }
         }

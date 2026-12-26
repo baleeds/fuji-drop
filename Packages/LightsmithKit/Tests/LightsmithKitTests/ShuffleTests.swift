@@ -233,6 +233,18 @@ final class ShuffleTests: XCTestCase {
         let done4 = try await edit()
         XCTAssertEqual(done4.streak, 1)
 
+        // Past Shuffles: the days done, newest first, each on the variant edited; the day
+        // missed isn't there.
+        let past = await phone.shufflePast()
+        XCTAssertEqual(past.map(\.day), ["2026-12-29", "2026-12-27", "2026-12-26"])
+        XCTAssertEqual(past.last?.ref, ref)
+        XCTAssertEqual(past.first?.date.map { Shuffle.day(of: $0) }, "2026-12-29")
+        // A day whose variant is gone leaves the list.
+        let gone = past[1]
+        try await phone.deletePhoto(gone.key)
+        let after = await phone.shufflePast().map(\.day)
+        XCTAssertEqual(after, ["2026-12-29", "2026-12-26"])
+
         // The streak survives a reopen (the days are in the catalog).
         try await phone.save()
         let reopened = try library("iPhone")
