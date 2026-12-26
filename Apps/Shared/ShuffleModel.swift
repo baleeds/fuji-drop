@@ -11,6 +11,10 @@ final class ShuffleModel: ObservableObject {
     @Published private(set) var today: ShuffleToday?
     @Published private(set) var loading = false
     @Published var error: String?
+    /// The photo before today's Shuffle edit (`LightsmithLibrary.shuffleBeforePicture`), once
+    /// the day is done; nil for a rematch (its before is the main variant) or until rendered.
+    @Published private(set) var before: Data?
+    private var renderingBefore = false
 
     let session: LibrarySession
     private var watching: AnyCancellable?
@@ -34,6 +38,17 @@ final class ShuffleModel: ObservableObject {
         loading = today == nil
         defer { if mine == generation { loading = false } }
         if let today = await run({ try await $0.shuffleToday() }), mine == generation { self.today = today }
+        await renderBefore()
+    }
+
+    /// Renders the before picture once the day is done (the original is on the device then:
+    /// the editor just had it).
+    private func renderBefore() async {
+        guard let today, today.isDone, today.offer?.rematch == false, before == nil, !renderingBefore,
+              let library = session.library else { return }
+        renderingBefore = true
+        defer { renderingBefore = false }
+        before = await library.shuffleBeforePicture()
     }
 
     func skip(_ reason: ShuffleDay.SkipReason) async {

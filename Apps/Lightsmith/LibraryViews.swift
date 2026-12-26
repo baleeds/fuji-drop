@@ -65,8 +65,11 @@ struct LibraryDaysFeed: View {
     @ObservedObject private var appLibrary = AppLibrary.shared
     @State private var showFilters = false
     @State private var showShuffle = false
-    /// The variant Edit in Shuffle chose: the editor opens once the sheet has closed.
-    @State private var shuffleEdit: VariantRef?
+    /// What Shuffle's card asked for: it opens once the sheet has closed.
+    @State private var shuffleAction: ShuffleCard.Action?
+    /// The editor is open from Shuffle: closing it shows the card again (the day done, the edit
+    /// and the streak).
+    @State private var editingFromShuffle = false
 
     var body: some View {
         ScrollViewReader { proxy in
@@ -94,10 +97,27 @@ struct LibraryDaysFeed: View {
                 .presentationDetents([.medium, .large])
         }
         .sheet(isPresented: $showShuffle, onDismiss: {
-            if let ref = shuffleEdit { library.actions.edit(ref.key, variant: ref.id) }
-            shuffleEdit = nil
+            switch shuffleAction {
+            case .edit(let ref):
+                editingFromShuffle = true
+                library.actions.edit(ref.key, variant: ref.id)
+            case .share(let ref):
+                library.actions.perform(.export, [ref.key], shown: ref)
+            case nil:
+                break
+            }
+            shuffleAction = nil
         }) {
-            ShuffleCard(library: library) { shuffleEdit = $0 }
+            ShuffleCard(library: library) { shuffleAction = $0 }
+        }
+        .onReceive(library.actions.$editing) { launch in
+            guard launch == nil, editingFromShuffle else { return }
+            editingFromShuffle = false
+            // Once the editor's cover has gone.
+            Task {
+                try? await Task.sleep(for: .milliseconds(400))
+                showShuffle = true
+            }
         }
         // Its own view: it follows every camera and import change, the feed doesn't need to.
         .safeAreaInset(edge: .top, spacing: 0) {

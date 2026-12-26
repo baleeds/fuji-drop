@@ -303,6 +303,26 @@ extension LightsmithLibrary {
         return VariantRef(key: key, id: id)
     }
 
+    /// Today's photo before its Shuffle edit, for the done screen's hold: the photo as it opens
+    /// unedited, rendered from its original at preview size (a HEIC). Nil for a rematch (its
+    /// before is the earlier edit, the main variant's preview), when the original isn't on this
+    /// device, or there's no photo today.
+    public func shuffleBeforePicture() async -> Data? {
+        guard let offer = shuffleDays[Shuffle.day(of: now())]?.day.current, !offer.rematch,
+              let original = await originalURL(of: offer.key) else { return nil }
+        let out = FileManager.default.temporaryDirectory.appendingPathComponent("ShuffleBefore-\(UUID().uuidString).heic")
+        let preset = ExportPreset(longEdge: LibraryKeeping.previewPixels, format: .heic, includeLocation: false)
+        return await Background.preview { () -> Data? in
+            defer { try? FileManager.default.removeItem(at: out) }
+            do {
+                try RecipeRender.write(original: original, settings: nil, to: out, preset: preset, quality: 0.8)
+                return try Data(contentsOf: out)
+            } catch {
+                return nil
+            }
+        }
+    }
+
     /// An edit saved to a variant: if it's today's photo (on the variant Shuffle chose, once it
     /// has chosen one), the day is done.
     func shuffleEdited(_ variant: Variant, of key: String) {

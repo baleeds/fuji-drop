@@ -228,3 +228,8 @@ rematch, or done), the streak at the top left, Edit (the editor opens on the var
 chose once the sheet has closed) and Skip, a menu of the four reasons, disabled on the last
 chance. The card's state is `ShuffleModel` in `Apps/Shared`, for the Mac's card later; it
 reloads when the library opens, when another device's day syncs, and at midnight.
+
+**After the edit (owner, Dec 26).** Closing the editor opened from Shuffle shows the card again.
+Once the day is done the card shows the streak large, the edit with "Hold to see before" (the
+photo as it opened unedited, rendered from the original; a rematch's before is its earlier
+edit), Keep Editing and Share.
