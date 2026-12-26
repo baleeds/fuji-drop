@@ -7,8 +7,7 @@ enhancement. The index, the catalog in `Library.sqlite` and the data layer
 (docs/LIBRARY-DATA-PLAN.md) are now built and merged.
 
 Status: steps 1–3 built (Dec 26, 2026) and merged to main (b90d1c0): the kit and the iPhone
-card, with a done screen after the edit. Step 4 (the Mac card) isn't built; `ShuffleModel` is
-already shared.
+card, with a done screen after the edit. Step 4, the Mac card, built on `shuffle-mac`.
 
 ## What the owner asked for (Dec 24)
 
@@ -234,3 +233,10 @@ reloads when the library opens, when another device's day syncs, and at midnight
 Once the day is done the card shows the streak large, the edit with "Hold to see before" (the
 photo as it opened unedited, rendered from the original; a rematch's before is its earlier
 edit), Keep Editing and Share.
+
+**Step 4, the Mac (Dec 26).** A Shuffle button in the Library's toolbar (hidden while editing)
+opens `MacShuffleCard`, a sheet with the iPhone card's content over the same `ShuffleModel`:
+Edit (↵) and Skip, then once done the streak, the edit with hold for before, Keep Editing and
+Export…. Edit closes the sheet and opens the photo in the gallery's editor; leaving the editor
+shows the card again.
+

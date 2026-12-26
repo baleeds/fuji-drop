@@ -68,6 +68,15 @@ struct LibraryBrowser: View {
             }
         }
         .libraryActionsHost(actions)
+        .sheet(isPresented: $model.showingShuffle) {
+            MacShuffleCard(model: model, actions: actions)
+        }
+        // Done editing a photo opened from Shuffle: the card again, with the day done.
+        .onChange(of: model.editing) { _, editing in
+            guard !editing, model.editingFromShuffle else { return }
+            model.editingFromShuffle = false
+            model.showingShuffle = true
+        }
         .confirmationDialog("Eject while keeping?", isPresented: $confirmEject) {
             Button("Eject Anyway", role: .destructive) { ImportActions.eject(culling) }
         } message: {

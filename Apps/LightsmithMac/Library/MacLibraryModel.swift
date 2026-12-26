@@ -72,6 +72,11 @@ final class MacLibraryModel: ObservableObject {
     }
     /// The editor's panel is in (the gallery, editing the current photo).
     @Published var editing = false
+    /// Shuffle's card is open (`MacShuffleCard`).
+    @Published var showingShuffle = false
+    /// The editor is open from Shuffle: closing it shows the card again (the day done, the edit
+    /// and the streak).
+    var editingFromShuffle = false
     /// What each scope was left showing, put back when it's picked again.
     private struct ScopeMemory {
         /// The photo last current there.
