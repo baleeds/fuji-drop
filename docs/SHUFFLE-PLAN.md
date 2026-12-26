@@ -1,0 +1,146 @@
+# Shuffle
+
+A daily editing challenge: each day the library offers one good RAW that hasn't been edited, to
+edit that day, with a streak. Shuffle was set aside in the library index plan
+(docs/LIBRARY-INDEX-PLAN.md, "Designed for later: Shuffle") to be built on the index as its own
+enhancement. The index, the catalog in `Library.sqlite` and the data layer
+(docs/LIBRARY-DATA-PLAN.md) are now built and merged.
+
+Status: **design, for the owner** (Dec 26, 2026). Nothing is built. The sections marked
+*proposed* are proposals; none of them is decided.
+
+## What the owner asked for (Dec 24)
+
+- A daily editing challenge on a random, good RAW, with a streak.
+- It's its own enhancement, built on the index.
+- Already settled in the index plan:
+  - Shuffle history and skip reasons are the owner's decisions, so they are records, not
+    index rows.
+  - The same pick on both devices.
+
+## What's already there
+
+**The index (`analysis`, read through the `best` view)**, one row per photo, holds what a
+quality gate needs:
+
+| Gate | Column |
+|---|---|
+| Good | `aesthetics` (Vision, -1…1); the Quality filter already uses it |
+| Sharp | `sharpness`; the Sharp filter leaves out the softest quarter for each preview size |
+| No heavy clipping | `shadowsClipped`, `highlightsClipped` |
+| Not a utility shot | `isUtility` (Vision); the Hide Utility filter |
+| Faces and eyes | `faceCount`, `faceQuality`, `eyesOpen` |
+| For a brief | `keywords` (and the `keyword` table), `light` (Auto's light class), `brightness`, `saturation`, `hue` |
+| Similar scenes | `print` (feature print); More Like This (`LibrarySimilar`) |
+
+**Elsewhere:**
+
+- **Unedited:** the mirror has `variant.isEdited` for each variant, and the edit-state
+  filter already finds unedited photos.
+- **Moments:** each photo's item has `moment`, the key of its moment's first frame.
+- **RAW:** `Original.kind` tells a RAF from a JPEG or HEIC.
+- **Library-wide records:** presets and refined stocks are synced as `SharedRecord`s, one
+  file each in `Presets/`, merged by `Stamp`. This works the same on the folder store and on
+  Drive.
+
+**Not there:**
+
+- **Burst duplicates:** detecting them from feature prints is one of the index plan's later
+  additions and hasn't been built. A moment is a coarser stand-in: one candidate per moment.
+- **How many photos pass the gate:** not measured. The first build step measures it.
+
+## Design (proposed)
+
+### The day's photo
+
+- **The gate is one query** over the mirror and `best`. A photo passes when it:
+  - is a RAW (`Original.kind`);
+  - has a main variant that has never been edited;
+  - has an index row;
+  - has aesthetics above a cutoff;
+  - isn't in the softest quarter;
+  - has highlights and shadows clipped below a cutoff;
+  - isn't a utility shot;
+  - has never been offered by Shuffle before.
+
+  Only one photo per moment can pass: the moment's best by aesthetics.
+- **The cutoffs aren't picked yet.** They are set from the measurement in step 1, aiming for a
+  pool of at least a year of days, and you look over a sample before they're settled.
+- **The pick is seeded by the date,** so both devices choose the same photo from the same pool.
+  The device that opens Shuffle first saves the pick as the day's record, and from then on the
+  record is what both devices show. If both devices pick while offline, the newer `Stamp` wins,
+  as for every other record. With the same pool both picks are the same photo anyway.
+
+### The records
+
+- **One `SharedRecord` per day:** `shuffle-<yyyy-mm-dd>.json` in `Presets/`, synced like
+  presets.
+- **Each record holds:** the date, the photo offered, what happened, and the reason for any
+  skip. What happened is one of offered, edited or skipped. The skip reasons are:
+  - not good enough;
+  - a duplicate;
+  - private;
+  - not now.
+- **History is the set of these records.** Every photo Shuffle has ever offered stays out of
+  the pool, except one skipped as "not now", which can come back later.
+- **The number of files:** about 365 a year in `Presets/`. One file per month would mean far
+  fewer files, but then two devices writing on the same day would conflict over the whole
+  month. Per day is simpler. Every sync lists `Presets/`, so this needs checking on Drive
+  once there are a few hundred files.
+
+### Doing the challenge
+
+- **You edit the photo's main variant, in the normal editor.** A Shuffle edit is an ordinary
+  edit: it shows in the library, exports, and goes through Auto Miss marking as usual.
+- **The day counts as done** when the variant is edited on that day, by the device's own
+  calendar. The record notes which variant was edited and when.
+- **Skipping** offers the next photo from the same seeded order and keeps the day open.
+- **The streak** is the run of days, up to today, whose record is edited. A day with no
+  record breaks it. Today doesn't break it until it's over.
+
+### Where it shows
+
+- **On both apps:** a Shuffle button in the library toolbar. It opens a card with the photo, the
+  streak and two buttons: **Edit** and **Skip**. Edit opens the photo in the editor.
+- **No notifications.**
+- **The logic lives in the kit;** the apps keep only the card and the button. That covers the
+  gate, the pick, the records and the streak (a `Shuffle` type next to `LibraryFeed`).
+
+### Later, not in this plan
+
+- **Briefs:** a short prompt for the day from the photo's keywords and light, such as "Golden
+  hour: keep the warmth" or "Near monochrome: try black and white". A brief is only a
+  suggestion, never a setting. Everything Auto sets stays a visible slider.
+- **Compare:** after the edit, your past edits of similar scenes, using More Like This
+  restricted to edited photos.
+- **Rematch:** after a year, a photo you edited before, edited again without seeing the first
+  edit, then the two side by side.
+- **Burst duplicates** from feature prints, in place of one photo per moment.
+
+## Build plan (proposed)
+
+Each step's design goes to you before it's built, as with the data plan.
+
+1. **Measure the gate.** A test runs the gate query at a few cutoffs on each device's
+   database and reports:
+   - the pool's size;
+   - how it splits by year and by camera;
+   - a sample of about 30 photos at the proposed cutoffs, as a contact sheet.
+
+   You set the cutoffs.
+2. **The kit:** the `Shuffle` type (the gate, the seeded pick, the day records as
+   `SharedRecord`s, the streak), with tests for the same pick on two libraries, a skip, a
+   streak across days, and two devices picking offline.
+3. **The Mac:** the toolbar button and the card. You try it.
+4. **The iPhone:** the same card.
+
+## For the owner to decide
+
+1. **The pool:** RAWs only, and one photo per moment until burst detection exists?
+2. **What a Shuffle edit is:** the photo's main variant (as proposed), or a new variant named
+   for the day?
+3. **The streak:** does a day with only skips break it, and should a missed day be allowed
+   now and then?
+4. **The skip reasons:** are the four above right, and should "not now" ever bring a photo
+   back?
+5. **The device:** both apps from the start, or the iPhone first?
