@@ -34,15 +34,24 @@ private struct LibraryScrubber: ViewModifier {
     /// The day there (the list was moved to it).
     @State private var held: LibraryTimeline.Section?
     @State private var hovering = false
+    /// Scrolled quickly enough that it's likely looking for a place: the years and the month
+    /// show, as they do while dragged, so it's seen the handle can be dragged. Until it fades.
+    @State private var fast = false
+    /// The last offset the speed was measured from, and when.
+    @State private var sample: (offset: CGFloat, time: ContinuousClock.Instant)?
 
     private static let handleHeight: CGFloat = 40
     /// Year labels closer than this to the one above are left out.
     private static let labelSpacing: CGFloat = 22
+    /// Screens a second that count as scrolling fast.
+    private static let fastSpeed: CGFloat = 2
 
     private struct Scroll: Equatable {
         var fraction: Double
         var scale: Double
         var long: Bool
+        var offset: CGFloat
+        var screen: CGFloat
     }
 
     func body(content: Content) -> some View {
@@ -53,15 +62,18 @@ private struct LibraryScrubber: ViewModifier {
                 let range = geo.contentSize.height + top + geo.contentInsets.bottom - geo.containerSize.height
                 return Scroll(fraction: range > 0 ? min(max((geo.contentOffset.y + top) / range, 0), 1) : 0,
                               scale: range > 0 && geo.contentSize.height > 0 ? range / geo.contentSize.height : 1,
-                              long: geo.contentSize.height > geo.containerSize.height * 3)
+                              long: geo.contentSize.height > geo.containerSize.height * 3,
+                              offset: geo.contentOffset.y,
+                              screen: geo.containerSize.height)
             } action: { _, scroll in
                 actual = scroll.fraction
                 if dragged == nil { scrolled = scroll.fraction }
                 if scale != scroll.scale { scale = scroll.scale }
                 if long != scroll.long { long = scroll.long }
+                measureSpeed(scroll)
             }
             .onScrollPhaseChange { _, phase in
-                if phase.isScrolling { show() } else { hideLater() }
+                if phase.isScrolling { show() } else { sample = nil; hideLater() }
             }
             .overlay(alignment: .trailing) {
                 if long, !timeline.sections.isEmpty { track }
@@ -70,19 +82,29 @@ private struct LibraryScrubber: ViewModifier {
 
     private var visible: Bool { persistent || lingering || dragged != nil }
 
+    /// The month beside the handle: where it's held, or where the list is while scrolling fast.
+    private var month: String? {
+        if dragged != nil { return LibraryTimeline.title(of: held?.date) }
+        guard fast else { return nil }
+        return LibraryTimeline.title(of: timeline.section(at: scrolled * scale)?.date)
+    }
+
+    private var showsYears: Bool { dragged != nil || fast || (persistent && hovering) }
+
     private var track: some View {
         GeometryReader { geo in
             let height = geo.size.height
             let travel = max(height - Self.handleHeight, 1)
             let position = dragged ?? scrolled
             ZStack(alignment: .topTrailing) {
-                if dragged != nil || (persistent && hovering) {
+                if showsYears {
                     ForEach(timeline.years(spacing: Double(Self.labelSpacing / travel) * scale)) { mark in
                         Text(String(mark.year))
                             .font(.caption2.weight(.semibold).monospacedDigit())
                             .padding(.horizontal, 6)
                             .padding(.vertical, 2)
                             .glassEffect(in: .capsule)
+                            .fixedSize()
                             .offset(x: -22, y: min(mark.position / scale, 1) * travel + Self.handleHeight / 2 - 8)
                             .allowsHitTesting(false)
                     }
@@ -93,14 +115,14 @@ private struct LibraryScrubber: ViewModifier {
                     .padding(.trailing, 4)
                     .offset(y: position * travel)
                     .shadow(radius: 1)
-                if let dragged {
-                    Text(LibraryTimeline.title(of: held?.date))
+                if let month {
+                    Text(month)
                         .font(.subheadline.weight(.semibold))
                         .padding(.horizontal, 12)
                         .padding(.vertical, 6)
                         .glassEffect(in: .capsule)
                         .fixedSize()
-                        .offset(x: -64, y: dragged * travel + Self.handleHeight / 2 - 14)
+                        .offset(x: -64, y: position * travel + Self.handleHeight / 2 - 14)
                         .allowsHitTesting(false)
                 }
             }
@@ -112,7 +134,9 @@ private struct LibraryScrubber: ViewModifier {
             .gesture(DragGesture(minimumDistance: 0, coordinateSpace: .local)
                 .onChanged { drag in
                     let fraction = min(max((drag.location.y - Self.handleHeight / 2) / travel, 0), 1)
-                    if dragged == nil { show() }
+                    // The list is moved by the handle now: a speed from before isn't measured
+                    // across the jump once it's let go.
+                    if dragged == nil { show(); sample = nil }
                     dragged = fraction
                     // The list follows, a day at a time.
                     if let section = timeline.section(at: fraction * scale), section.id != held?.id {
@@ -133,25 +157,40 @@ private struct LibraryScrubber: ViewModifier {
         .opacity(visible ? 1 : 0)
         .allowsHitTesting(visible)
         .animation(.easeOut(duration: 0.25), value: visible)
+        .animation(.easeOut(duration: 0.2), value: showsYears)
         .onHover { hovering = $0 }
         .sensoryFeedback(.selection, trigger: held.map { LibraryTimeline.title(of: $0.date) })
     }
 
     private func show() {
-        guard !persistent else { return }
         fade?.cancel()
         lingering = true
     }
 
     /// Fades a moment after scrolling or dragging stops.
     private func hideLater() {
-        guard !persistent else { return }
         fade?.cancel()
         fade = Task {
             try? await Task.sleep(for: .seconds(1.5))
             guard !Task.isCancelled else { return }
             lingering = false
+            fast = false
         }
+    }
+
+    /// Turns on `fast` when the list moves more than `fastSpeed` screens a second, measured
+    /// over a tenth of a second or more. Not while dragged: the handle is moving the list.
+    private func measureSpeed(_ scroll: Scroll) {
+        guard dragged == nil, !fast, scroll.screen > 0 else { return }
+        let now = ContinuousClock.now
+        guard let sample else { self.sample = (scroll.offset, now); return }
+        let elapsed = (now - sample.time) / .seconds(1)
+        guard elapsed >= 0.1 else { return }
+        if abs(scroll.offset - sample.offset) / scroll.screen / elapsed > Self.fastSpeed {
+            fast = true
+            show()
+        }
+        self.sample = (scroll.offset, now)
     }
 }
 
