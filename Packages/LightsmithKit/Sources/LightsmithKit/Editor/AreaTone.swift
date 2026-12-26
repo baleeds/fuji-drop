@@ -131,13 +131,10 @@ enum AreaTone {
         let mid = p.stock.header.input.middleGrey
         let n = 96
         let xs = (0..<n).map { lo - 2 + Double($0) * (hi - lo + 4) / Double(n - 1) }
-        let k = Float(min(max(p.amount, 0), 1))
         let ys = xs.map { s -> Double in
             let v = SIMD3<Float>(repeating: Float(mid * pow(2, s)))
-            var c = p.stock.render(linear: v, exposure: p.exposure, contrast: p.contrast, tone: p.tone)
-            if let standard = p.standard, standard.id != p.stock.id, k < 0.999 {
-                c = standard.render(linear: v, exposure: p.exposure, contrast: p.contrast, tone: p.tone) * (1 - k) + c * k
-            }
+            let c = p.stock.render(linear: v, amount: p.amount, standard: p.standard, exposure: p.exposure,
+                                   contrast: p.contrast, tone: p.tone)
             func lin(_ e: Float) -> Double { let e = Double(e); return e <= 0.04045 ? e / 12.92 : pow((e + 0.055) / 1.055, 2.4) }
             return log2(max(SRGB.luma(lin(c.x), lin(c.y), lin(c.z)), 1.0 / 4096) / 0.18)
         }

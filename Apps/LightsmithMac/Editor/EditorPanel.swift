@@ -1114,15 +1114,20 @@ private struct RefineryStockPage: View {
     }
 }
 
-/// The Refinery's Tone page (`FilmTone`): Contrast about a pivot, on the base stock's light, then
-/// Toe, Shoulder, Fade and White point on the finished tones, over a sketch of what the last four
-/// do to them.
+/// The Refinery's Tone page (`FilmTone`): a sketch of what every slider does to the tones, then
+/// Contrast about a pivot, on the base stock's light, and Toe, Shoulder, Fade and White point on
+/// the finished tones.
 private struct FilmTonePage: View {
     @ObservedObject var model: MacEditorModel
     @Binding var tone: FilmTone
 
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
+            FilmToneSketch(tone: tone, base: model.draft.base, baseAmount: model.draft.baseAmount,
+                           photo: .init(model.settings))
+                .overlay(FilmToneHoverLine(probe: model.studioProbe))
+                .frame(height: 120)
+                .padding(.top, 4)
             SectionHeader("Contrast")
             EditSlider("Contrast", value: $tone.contrast, model: model)
                 .help("The stock's curve steeper or flatter, in stops from the pivot, before its own roll-off")
@@ -1130,9 +1135,6 @@ private struct FilmTonePage: View {
                        display: { String(format: "%+.1f stops", $0) })
                 .help("The tone Contrast turns about, in stops from mid-grey: it stays where it is")
             SectionHeader("Ends")
-            FilmToneSketch(tone: tone)
-                .frame(height: 96)
-                .padding(.vertical, 4)
             EditSlider("Toe", value: $tone.toe, model: model)
                 .help("A longer, softer roll-off into black; below 0, shadows held open")
             EditSlider("Shoulder", value: $tone.shoulder, model: model)
@@ -1145,16 +1147,52 @@ private struct FilmTonePage: View {
     }
 }
 
-/// What Toe, Shoulder, Fade and White point do to the finished tones: the curve over the
-/// unchanged diagonal.
+/// What the Tone page does to the finished tones, over the unchanged diagonal: a grey ramp
+/// through the base stock (mixed with Standard by its amount, as rendered) with Contrast about
+/// the pivot and without, each then through Toe, Shoulder, Fade and White point; the pivot's
+/// tone marked. All at the photo's Intensity, Exposure and Contrast, as the renderer has them
+/// (`EditRenderer`'s film step). Without the base stock's tables, the last four alone.
 private struct FilmToneSketch: View {
     let tone: FilmTone
+    let base: String
+    let baseAmount: Double
+    let photo: Photo
+
+    /// What the photo's own edit brings to the stock.
+    struct Photo: Equatable {
+        let amount: Double, exposure: Double, contrast: Double
+        init(_ s: EditSettings) { (amount, exposure, contrast) = (s.stockAmount, s.baseExposure + s.exposure, s.contrast) }
+    }
+
+    /// How many steps the grey ramp takes across the stock's input.
+    private static let steps = 128
+
+    /// The curve's points, before → after, and the pivot's.
+    private func points() -> (curve: [(Double, Double)], pivot: (Double, Double)?) {
+        let tone = tone.faded(photo.amount)
+        guard let stock = StockLibrary.stock(base) else {
+            return ((0...64).map { i in let x = Double(i) / 64; return (x, tone.luma(x)) }, nil)
+        }
+        let input = stock.header.input
+        /// The finished tone (sRGB-encoded luma) of scene grey `stops` from mid-grey, with
+        /// `film`'s Contrast and pivot.
+        func shown(_ stops: Double, _ film: FilmTone) -> Double {
+            let v = stock.render(linear: SIMD3(repeating: Float(input.middleGrey * pow(2, stops))), amount: baseAmount * photo.amount,
+                                 standard: StockLibrary.standard, exposure: photo.exposure, contrast: photo.contrast, tone: film)
+            return SRGB.luma(Double(v.x), Double(v.y), Double(v.z))
+        }
+        func point(_ stops: Double) -> (Double, Double) { (shown(stops, FilmTone()), tone.luma(shown(stops, tone))) }
+        let curve = (0...Self.steps).map { i in
+            point(input.minStops + (input.maxStops - input.minStops) * Double(i) / Double(Self.steps))
+        }
+        return (curve, point(tone.pivot))
+    }
 
     var body: some View {
         Canvas { context, size in
-            let box = CGRect(origin: .zero, size: size).insetBy(dx: 0.5, dy: 0.5)
+            let box = FilmToneHoverLine.box(size)
             func point(_ x: Double, _ y: Double) -> CGPoint {
-                CGPoint(x: box.minX + x * box.width, y: box.maxY - y * box.height)
+                CGPoint(x: box.minX + x.clamped(to: 0...1) * box.width, y: box.maxY - y.clamped(to: 0...1) * box.height)
             }
             context.fill(Path(roundedRect: box, cornerRadius: 4), with: .color(.black.opacity(0.25)))
             var grid = Path()
@@ -1166,14 +1204,39 @@ private struct FilmToneSketch: View {
             var diagonal = Path()
             diagonal.move(to: point(0, 0)); diagonal.addLine(to: point(1, 1))
             context.stroke(diagonal, with: .color(.white.opacity(0.18)), lineWidth: 1)
+            let (samples, pivot) = points()
             var curve = Path()
-            for i in 0...64 {
-                let x = Double(i) / 64
-                let p = point(x, tone.luma(x).clamped(to: 0...1))
-                if i == 0 { curve.move(to: p) } else { curve.addLine(to: p) }
-            }
+            curve.addLines(samples.map { point($0.0, $0.1) })
             context.stroke(curve, with: .color(.white.opacity(0.85)), lineWidth: 1.5)
+            if let (x, y) = pivot {
+                let p = point(x, y), r: CGFloat = 3.5
+                let dot = Path(ellipseIn: CGRect(x: p.x - r, y: p.y - r, width: 2 * r, height: 2 * r))
+                context.fill(dot, with: .color(Color.lightsmith))
+                context.stroke(dot, with: .color(.black.opacity(0.6)), lineWidth: 1)
+            }
         }
+        .help("Each tone before the Tone page (across) and after (up); the dot is the pivot's tone, which Contrast leaves where it is; the line, the tone under the pointer on the photo")
+    }
+}
+
+/// The tone under the pointer on the photo (before the Tone page) as a line across the sketch:
+/// apart from it, so the pointer moving doesn't redraw the curve.
+private struct FilmToneHoverLine: View {
+    @ObservedObject var probe: StudioProbe
+
+    /// The sketch's plot, in a view of `size`.
+    static func box(_ size: CGSize) -> CGRect { CGRect(origin: .zero, size: size).insetBy(dx: 0.5, dy: 0.5) }
+
+    var body: some View {
+        Canvas { context, size in
+            guard let hovered = probe.hovered else { return }
+            let box = Self.box(size)
+            let x = box.minX + CurveChoice.tone(.luma).x(linear: hovered.linear).clamped(to: 0...1) * box.width
+            var line = Path()
+            line.move(to: CGPoint(x: x, y: box.minY)); line.addLine(to: CGPoint(x: x, y: box.maxY))
+            context.stroke(line, with: .color(.white.opacity(0.8)), lineWidth: 1)
+        }
+        .allowsHitTesting(false)
     }
 }
 
@@ -1979,7 +2042,7 @@ private struct RemoveControls: View {
 
 /// A colour wheel (laid out as the vectorscope, `WheelPaint`): drag to move its puck, from where
 /// it is, at half the pointer's speed; the centre holds at none, the rim stops it. Double-click
-/// clears it.
+/// clears it. An open hand over it (a press anywhere grabs the puck), closed while dragging.
 struct ColourWheel: View {
     let title: String
     @Binding var wheel: ColorGrading.Wheel
@@ -1987,6 +2050,7 @@ struct ColourWheel: View {
     @State private var id = UUID()
     /// The puck's place when the drag began (in radii, past the centre's hold).
     @State private var grabbed: CGPoint?
+    @State private var hovering = false
     private static let hold = 0.06
 
     var body: some View {
@@ -2007,8 +2071,13 @@ struct ColourWheel: View {
                 }
                 .frame(width: r * 2, height: r * 2)
                 .contentShape(Circle())
+                .onHover { inside in
+                    hovering = inside
+                    if grabbed == nil { (inside ? NSCursor.openHand : NSCursor.arrow).set() }
+                }
+                .onDisappear { if hovering || grabbed != nil { NSCursor.arrow.set() } }
                 .gesture(DragGesture(minimumDistance: 0).onChanged { g in
-                    if model.activeControl != id { model.setDragging(id) }
+                    if model.activeControl != id { model.setDragging(id); NSCursor.closedHand.set() }
                     let hold = Self.hold
                     if grabbed == nil {
                         let s = wheel.saturation, k = s > 0.001 ? (hold + s * (1 - hold)) / s : 0
@@ -2029,6 +2098,7 @@ struct ColourWheel: View {
                 }.onEnded { _ in
                     grabbed = nil
                     model.setDragging(nil)
+                    (hovering ? NSCursor.openHand : NSCursor.arrow).set()
                 })
                 .onTapGesture(count: 2) { wheel.saturation = 0 }
             }
