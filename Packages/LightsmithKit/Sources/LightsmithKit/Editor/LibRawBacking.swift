@@ -144,7 +144,8 @@ public enum LibRawBacking {
                 if exportReads[url.path] == 0 { exportReads[url.path] = nil }
             }
         }
-        if backing(for: raw) == nil { _ = try? prepare(raw, forExport: true) }
+        // Its own pool: the conversion's memory goes before the render starts.
+        if backing(for: raw) == nil { autoreleasepool { _ = try? prepare(raw, forExport: true) } }
         return try body()
     }
 

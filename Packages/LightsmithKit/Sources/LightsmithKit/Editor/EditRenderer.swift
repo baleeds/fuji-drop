@@ -1536,25 +1536,47 @@ extension EditRenderer {
     public static func writeExport(_ image: CIImage, metadataFrom source: URL, to out: URL,
                                    format: ExportPreset.Format, quality: Double,
                                    longEdge: Int? = nil, keepLocation: Bool = true) throws {
-        let sized = scaled(image, longEdge: longEdge)
-        var props = RAWRenderer.outputProperties(from: source, keepLocation: keepLocation)
-        if var exif = props[kCGImagePropertyExifDictionary] as? [CFString: Any] {
-            exif[kCGImagePropertyExifPixelXDimension] = Int(sized.extent.width)
-            exif[kCGImagePropertyExifPixelYDimension] = Int(sized.extent.height)
-            props[kCGImagePropertyExifDictionary] = exif
+        try writeExport(rendering: { image }, metadataFrom: source, to: out, format: format, quality: quality,
+                        longEdge: longEdge, keepLocation: keepLocation)
+    }
+
+    /// `writeExport` of the picture `make` builds, built and drawn in a scope of its own. A JPEG
+    /// is drawn into memory (8-bit) first, and everything it was made from (the held decode, maps
+    /// and picture: several times its 8-bit pixels at full size) is let go before the encode, so
+    /// they and the encoder's buffers are never in memory together.
+    static func writeExport(rendering make: () throws -> CIImage, metadataFrom source: URL, to out: URL,
+                            format: ExportPreset.Format, quality: Double,
+                            longEdge: Int? = nil, keepLocation: Bool = true) throws {
+        let props = RAWRenderer.outputProperties(from: source, keepLocation: keepLocation)
+        func sized(_ width: Int, _ height: Int) -> [CFString: Any] {
+            var props = props
+            if var exif = props[kCGImagePropertyExifDictionary] as? [CFString: Any] {
+                exif[kCGImagePropertyExifPixelXDimension] = width
+                exif[kCGImagePropertyExifPixelYDimension] = height
+                props[kCGImagePropertyExifDictionary] = exif
+            }
+            return props
         }
         try? FileManager.default.removeItem(at: out)
         if format == .heic {
-            do {
-                try context.writeHEIF10Representation(
-                    of: sized.settingProperties(props), to: out, colorSpace: displayP3,
-                    options: [CIImageRepresentationOption(rawValue: kCGImageDestinationLossyCompressionQuality as String): quality])
-            } catch {
-                throw RenderError.cannotWrite("\(out.lastPathComponent): \(error.localizedDescription)")
+            try autoreleasepool {
+                let image = scaled(try make(), longEdge: longEdge)
+                do {
+                    try context.writeHEIF10Representation(
+                        of: image.settingProperties(sized(Int(image.extent.width), Int(image.extent.height))), to: out,
+                        colorSpace: displayP3,
+                        options: [CIImageRepresentationOption(rawValue: kCGImageDestinationLossyCompressionQuality as String): quality])
+                } catch {
+                    throw RenderError.cannotWrite("\(out.lastPathComponent): \(error.localizedDescription)")
+                }
             }
         } else {
-            guard let cg = cgImage(sized) else { throw RenderError.cannotWrite(out.lastPathComponent) }
-            try RAWRenderer.writeJPEG(cg, properties: props, to: out, quality: quality)
+            let cg: CGImage = try autoreleasepool {
+                let image = scaled(try make(), longEdge: longEdge)
+                guard let cg = cgImage(image, rect: image.extent) else { throw RenderError.cannotWrite(out.lastPathComponent) }
+                return cg
+            }
+            try RAWRenderer.writeJPEG(cg, properties: sized(cg.width, cg.height), to: out, quality: quality)
         }
     }
 

@@ -162,11 +162,11 @@ public enum LibraryExportRender {
         } else {
             let preview = await library.fullPreview(for: ref) ?? library.previewURL(for: ref)
             try await Background.decode { () -> Result<Void, Error> in
-                Result {
+                Result { try autoreleasepool {
                     guard let image = CIImage(contentsOf: preview) else { throw LibraryOriginalError.originalMissing }
                     try EditRenderer.writeExport(image, metadataFrom: preview, to: picture, format: preset.format,
                                                  quality: preset.compression, keepLocation: false)
-                }
+                } }
             }.get()
         }
     }
