@@ -448,6 +448,9 @@ public enum LibraryError: Error, Equatable, Sendable {
     case unreadableRecord(String)
     /// Find original: the picked file isn't the photo's original (its size differs).
     case notTheSameFile
+    /// Shuffle: today's photo can't be skipped (the last chance, or the day is done), or
+    /// there's no photo today to edit.
+    case shuffleUnavailable
 }
 
 extension LibraryError: LocalizedError {
@@ -455,6 +458,7 @@ extension LibraryError: LocalizedError {
         switch self {
         case .readOnly: return "It was made by a newer version of Lightsmith, so this one can't change it."
         case .unknownItem: return "It isn't in the Lightsmith Library any more."
+        case .shuffleUnavailable: return "Today's Shuffle photo can't be changed now."
         case .unknownVariant: return "That variant isn't in the library any more."
         case .unknownPreset: return "That preset isn't in the library any more."
         case .unknownRefinedStock: return "That stock isn't in the library any more."

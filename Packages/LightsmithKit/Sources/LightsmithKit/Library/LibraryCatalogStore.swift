@@ -14,7 +14,7 @@ extension LibraryDatabase {
 
     /// The catalog's lists (`catalogList.kind`).
     enum CatalogList: String {
-        case preset, refinedStock, stockVersion
+        case preset, refinedStock, stockVersion, shuffleDay
         /// Keys: photos whose shared preview this device writes; photos the mirror hasn't caught up with.
         case sharedPreviewDue, mirrorDue
     }

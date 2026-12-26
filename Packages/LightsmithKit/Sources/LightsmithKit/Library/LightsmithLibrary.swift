@@ -91,6 +91,8 @@ public struct ReconcileReport: Sendable {
     public var changedRefinedStocks: [UUID] = []
     /// Refined stock versions that arrived (their photos' previews are due again).
     public var arrivedStockVersions: [String] = []
+    /// Shuffle's days written on another device (`ShuffleDay.day`).
+    public var changedShuffleDays: [String] = []
     /// Index rows another device's files changed here (`IndexMonthFile`).
     public var indexRowsRead = 0
     public var duration: TimeInterval = 0
@@ -147,7 +149,8 @@ public actor LightsmithLibrary {
     /// The last error writing to the store (the outbox keeps the write).
     public private(set) var lastWriteError: Error?
 
-    private let now: @Sendable () -> Date
+    /// Internal for `Shuffle.swift`.
+    let now: @Sendable () -> Date
     private let staging: LibraryStaging
     private let encoder = LibraryCoding.encoder()
     private let decoder = LibraryCoding.decoder()
@@ -161,6 +164,9 @@ public actor LightsmithLibrary {
     /// bytes as in the store; registered with `RefinedStocks.shared` for the renderer.
     private var refinedStockRecords: [UUID: (stock: RefinedStock, data: Data)] = [:]
     private var stockVersionRecords: [String: (version: StockVersion, data: Data)] = [:]
+    /// Shuffle's days (`ShuffleDay`), by day, with their bytes as in the store. Internal for
+    /// `Shuffle.swift`.
+    var shuffleDays: [String: (day: ShuffleDay, data: Data)] = [:]
     /// The catalog was read at open. False until the first reconcile has had the store forget
     /// what it read (`LibraryStore.forgetReads`), so nothing the catalog lost stays missing.
     private var catalogRead: Bool
@@ -219,8 +225,9 @@ public actor LightsmithLibrary {
         presetRecords = catalog.presets
         refinedStockRecords = catalog.refinedStocks
         stockVersionRecords = catalog.stockVersions
+        shuffleDays = catalog.shuffleDays
         let lists = Self.catalogLists(presets: presetRecords, refinedStocks: refinedStockRecords, stockVersions: stockVersionRecords,
-                                      sharedPreviewsDue: sharedPreviewsDue, mirrorDue: catalog.mirrorDue)
+                                      shuffleDays: shuffleDays, sharedPreviewsDue: sharedPreviewsDue, mirrorDue: catalog.mirrorDue)
         savedLists = lists
         rewriteCatalog = !catalog.fromDatabase
         // The catalog from before it moved into the database (`catalog.plist`): held until the
@@ -523,12 +530,14 @@ public actor LightsmithLibrary {
         let newAuto = auto ?? variant.auto, newMiss = autoMiss ?? variant.autoMiss
         guard newName != variant.name || newSettings != variant.settings || newAuto != variant.auto
                 || newMiss != variant.autoMiss else { return variant }
+        let edited = newSettings != variant.settings
         variant.name = newName
         variant.settings = newSettings
         variant.auto = newAuto
         variant.autoMiss = newMiss
         variant.modified = newStamp(replacing: variant.modified)
         try storeVariant(variant, key: key)
+        if edited { shuffleEdited(variant, of: key) }
         if flush { await flushOutbox() }
         return variant
     }
@@ -1522,7 +1531,7 @@ public actor LightsmithLibrary {
         let rewriting = rewriteCatalog
         let keys = entries.takeUnsaved().union(rewriting ? entries.keys : [])
         let lists = Self.catalogLists(presets: presetRecords, refinedStocks: refinedStockRecords, stockVersions: stockVersionRecords,
-                                      sharedPreviewsDue: sharedPreviewsDue, mirrorDue: entries.due)
+                                      shuffleDays: shuffleDays, sharedPreviewsDue: sharedPreviewsDue, mirrorDue: entries.due)
         do {
             let encoder = Self.entryEncoder()
             var rows: [String: LibraryDatabase.CatalogRow?] = [:]
@@ -1548,6 +1557,7 @@ public actor LightsmithLibrary {
     private static func catalogLists(presets: [UUID: (preset: Preset, data: Data)],
                                      refinedStocks: [UUID: (stock: RefinedStock, data: Data)],
                                      stockVersions: [String: (version: StockVersion, data: Data)],
+                                     shuffleDays: [String: (day: ShuffleDay, data: Data)],
                                      sharedPreviewsDue: Set<String>, mirrorDue: Set<String>)
         -> [LibraryDatabase.CatalogList: LibraryDatabase.CatalogListRows] {
         func keys(_ set: Set<String>) -> LibraryDatabase.CatalogListRows {
@@ -1556,6 +1566,7 @@ public actor LightsmithLibrary {
         return [.preset: Dictionary(uniqueKeysWithValues: presets.map { ($0.key.uuidString, $0.value.data) }),
                 .refinedStock: Dictionary(uniqueKeysWithValues: refinedStocks.map { ($0.key.uuidString, $0.value.data) }),
                 .stockVersion: stockVersions.mapValues { $0.data },
+                .shuffleDay: shuffleDays.mapValues { $0.data },
                 .sharedPreviewDue: keys(sharedPreviewsDue),
                 .mirrorDue: keys(mirrorDue)]
     }
@@ -1576,6 +1587,7 @@ public actor LightsmithLibrary {
             var catalog = readLists(presets: list(.preset).values.compactMap { $0 },
                                     refinedStocks: list(.refinedStock).values.compactMap { $0 },
                                     stockVersions: list(.stockVersion).values.compactMap { $0 },
+                                    shuffleDays: list(.shuffleDay).values.compactMap { $0 },
                                     sharedPreviewsDue: Array(list(.sharedPreviewDue).keys),
                                     mirrorDue: Array(list(.mirrorDue).keys))
             catalog.fromDatabase = true
@@ -1587,7 +1599,7 @@ public actor LightsmithLibrary {
               let old = try? PropertyListDecoder().decode(StoredCatalog.self, from: data),
               old.version == StoredCatalog.currentVersion else { return LoadedCatalog() }
         var catalog = readLists(presets: old.presets ?? [], refinedStocks: old.refinedStocks ?? [],
-                                stockVersions: old.stockVersions ?? [], sharedPreviewsDue: old.sharedPreviewsDue ?? [],
+                                stockVersions: old.stockVersions ?? [], shuffleDays: [], sharedPreviewsDue: old.sharedPreviewsDue ?? [],
                                 mirrorDue: old.mirrorDue ?? [])
         // After the stocks, which decoding a variant asks about.
         let entries = parallelChunks(old.entries.count) { indices in
@@ -1606,7 +1618,7 @@ public actor LightsmithLibrary {
 
     /// The catalog's lists, its refined stocks registered for the renderer.
     private static func readLists(presets: [Data], refinedStocks storedStocks: [Data], stockVersions storedVersions: [Data],
-                                  sharedPreviewsDue: [String], mirrorDue: [String]) -> LoadedCatalog {
+                                  shuffleDays storedDays: [Data], sharedPreviewsDue: [String], mirrorDue: [String]) -> LoadedCatalog {
         let decoder = LibraryCoding.decoder()
         // Refined stocks first: whether a variant on one opens read-only depends on its version
         // (`EditSettings.isFromNewerApp`).
@@ -1626,9 +1638,13 @@ public actor LightsmithLibrary {
         for data in presets {
             if let preset = try? decoder.decode(Preset.self, from: data) { presetRecords[preset.id] = (preset, data) }
         }
+        var shuffleDays: [String: (day: ShuffleDay, data: Data)] = [:]
+        for data in storedDays {
+            if let day = try? decoder.decode(ShuffleDay.self, from: data) { shuffleDays[day.day] = (day, data) }
+        }
         return LoadedCatalog(read: true, sharedPreviewsDue: Set(sharedPreviewsDue),
                              presets: presetRecords, refinedStocks: refinedStocks, stockVersions: stockVersions,
-                             mirrorDue: Set(mirrorDue))
+                             shuffleDays: shuffleDays, mirrorDue: Set(mirrorDue))
     }
 
     private struct LoadedCatalog {
@@ -1642,6 +1658,7 @@ public actor LightsmithLibrary {
         var presets: [UUID: (preset: Preset, data: Data)] = [:]
         var refinedStocks: [UUID: (stock: RefinedStock, data: Data)] = [:]
         var stockVersions: [String: (version: StockVersion, data: Data)] = [:]
+        var shuffleDays: [String: (day: ShuffleDay, data: Data)] = [:]
         var mirrorDue: Set<String> = []
     }
 
@@ -1738,7 +1755,7 @@ public actor LightsmithLibrary {
 
     /// A stamp for a change replacing records stamped `previous`: now, but always later than
     /// what it replaces, so an edit of a record from a device whose clock runs ahead still wins.
-    private func newStamp(replacing previous: Stamp...) -> Stamp {
+    func newStamp(replacing previous: Stamp...) -> Stamp {
         var date = now()
         if let latest = previous.map(\.date).max(), date <= latest { date = latest.addingTimeInterval(0.001) }
         return Stamp(date: date, device: device)
@@ -1907,6 +1924,13 @@ public actor LightsmithLibrary {
         marker.modified = newStamp(replacing: preset.modified)
         try storePreset(marker)
         await flushOutbox()
+    }
+
+    /// Keeps a Shuffle day and queues it for the store. Internal for `Shuffle.swift`.
+    func storeShuffleDay(_ day: ShuffleDay) throws {
+        let data = try encoder.encode(day)
+        shuffleDays[day.day] = (day, data)
+        enqueue(Self.sharedKey, .writeShared(day.record, data))
     }
 
     private func storePreset(_ preset: Preset) throws {
@@ -2150,6 +2174,14 @@ public actor LightsmithLibrary {
             stockVersionRecords[id] = (version, data)
             RefinedStocks.shared.register(version)
             return true
+        case .shuffleDay(let day):
+            guard let theirs = try? decoder.decode(ShuffleDay.self, from: data), theirs.day == day else {
+                Self.log.error("Unreadable \(record, privacy: .public)")
+                return false
+            }
+            guard let winner = LibraryMerge.newer(theirs, data, than: shuffleDays[day]) else { return false }
+            shuffleDays[day] = winner
+            return true
         }
     }
 
@@ -2237,6 +2269,7 @@ public actor LightsmithLibrary {
             case .preset(let id): tally.changedPresets.append(id)
             case .refinedStock(let id): tally.changedRefinedStocks.append(id)
             case .stockVersion(let id): tally.arrivedStockVersions.append(id)
+            case .shuffleDay(let day): tally.changedShuffleDays.append(day)
             case .indexMonth: break
             }
         }

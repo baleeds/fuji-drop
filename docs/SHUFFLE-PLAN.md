@@ -197,3 +197,25 @@ Each step's design goes to you before it's built, as with the data plan.
    streak across days, and two devices picking offline.
 3. **The iPhone:** the toolbar button and the card. You try it.
 4. **The Mac:** the same card.
+
+## As built
+
+**Step 2, the kit (Dec 26).** `Library/Shuffle.swift`:
+
+- `ShuffleDay`: one day's record (`shuffle-<day>.json` in `Presets/`), its offers in order with
+  what became of each, synced like a preset. A done day beats one that isn't when two copies
+  meet; otherwise the newest wins.
+- The pool: one query over the mirror, `best` and the catalog's records (the original's kind
+  read from `catalogEntry.item`, so no new column), then bursts as one (`MomentGrouper` at 2 s);
+  a burst with an edited or offered photo is left out whole. On the Dec 26 copy of the
+  iPhone's database: 1,911 photos, in 0.34 s on the Mac.
+- The day's order: the pool sorted, then shuffled by a generator seeded from the day.
+- Skips: refused on the third photo, and when no photo would come next.
+- Rematches: a camera RAW whose main variant was last edited a year or more ago, including
+  one edited through Shuffle; never one skipped or rematched before. Every edit in the library
+  so far is from December 2026, so the first rematch can come in December 2027.
+- The day is done when an edit is saved to today's photo (`updateVariant`), on the variant
+  Shuffle chose once it has chosen one: the main variant if unedited, else a new variant
+  "Shuffle Dec 26".
+- A day with nothing to offer leaves no record, so it breaks the streak.
+- Tests: `ShuffleTests` (9).

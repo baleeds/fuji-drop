@@ -312,10 +312,10 @@ extension LibraryDatabase {
 
     /// Sharpness is measured on the picture as given, so rows from full and small previews
     /// aren't compared: a row's size class.
-    private static func previewSize(_ pixels: Int) -> Bool { pixels > PreviewTiers.smallPixels }
+    static func previewSize(_ pixels: Int) -> Bool { pixels > PreviewTiers.smallPixels }
 
     /// For each size of preview, the sharpness below which a quarter of the best rows fall.
-    private func softestQuarter(_ db: Database) throws -> [Bool: Double] {
+    func softestQuarter(_ db: Database) throws -> [Bool: Double] {
         var bySize: [Bool: [Double]] = [:]
         for row in try Row.fetchAll(db, sql: "SELECT previewPixels, sharpness FROM best WHERE sharpness IS NOT NULL") {
             bySize[Self.previewSize(row[0]), default: []].append(row[1])

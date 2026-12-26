@@ -383,22 +383,25 @@ public actor FolderStore: LibraryStore {
                 for file in group { dates[file.name] = file.modified }
                 continue
             }
-            var candidates: [(preset: Preset, data: Data)] = []
+            // A copy that reads as this record: a Shuffle day, or a preset.
+            func reads(_ data: Data) -> Bool {
+                if case .shuffleDay = record { return (try? decoder.decode(ShuffleDay.self, from: data))?.record == record }
+                return (try? decoder.decode(Preset.self, from: data))?.record == record
+            }
+            var candidates: [Data] = []
             var canonical: Data?
             for file in group {
                 tally.recordsRead += 1
                 guard let data = try? fs.read(folder.url(sharedPath(file.name))) else { continue }
                 if file.name == record.fileName { canonical = data }
-                if let preset = try? decoder.decode(Preset.self, from: data), preset.record == record {
-                    candidates.append((preset, data))
+                if reads(data) {
+                    candidates.append(data)
                 } else {
                     Self.log.error("Unreadable \(LibraryFolder.presetsFolderName, privacy: .public)/\(file.name, privacy: .public)")
                 }
             }
             let versions = fs.conflictVersions(of: url)
-            for data in versions {
-                if let preset = try? decoder.decode(Preset.self, from: data), preset.record == record { candidates.append((preset, data)) }
-            }
+            for data in versions where reads(data) { candidates.append(data) }
             guard !candidates.isEmpty else {
                 // Unreadable (from a much newer app, say): passed on as it is, and looked at
                 // again only when it changes.
@@ -406,7 +409,10 @@ public actor FolderStore: LibraryStore {
                 for file in group where file.name == record.fileName { dates[file.name] = file.modified }
                 continue
             }
-            let winner = LibraryMerge.pickPreset(candidates).data
+            func newest<R: MergedRecord>(_ type: R.Type) -> Data {
+                LibraryMerge.pick(candidates.compactMap { data in (try? decoder.decode(R.self, from: data)).map { ($0, data) } }).1
+            }
+            let winner = if case .shuffleDay = record { newest(ShuffleDay.self) } else { newest(Preset.self) }
             if winner != canonical {
                 do {
                     try fs.write(winner, to: url)
