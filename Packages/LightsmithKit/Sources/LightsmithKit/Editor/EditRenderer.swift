@@ -75,6 +75,8 @@ public enum EditRenderer {
         /// The ISO a single frame with this one's noise would have: a merge of N frames of light
         /// is about N times cleaner (its noise ÷ √N). For holding detail back (`DetailTuning`).
         public var noiseISO: Double? { iso.map { $0 / mergedLight } }
+        /// A merge of frames (more than one frame of light), not a single frame.
+        public var isMerge: Bool { mergedLight > 1.05 }
         /// The frame's noise for holding detail back: `noiseISO` and its camera's points.
         public var frameNoise: FrameNoise? { noiseISO.map { FrameNoise(iso: $0, points: camera.detailNoise) } }
         /// The exposure compensation the photographer dialled in (EXIF), stops; 0 if unknown.

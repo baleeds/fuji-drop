@@ -212,7 +212,7 @@ public enum XTransDecoder {
 
     /// The shortest crop LibRaw's Markesteijn takes (`LIBRAW_AHD_TILE`): shorter ones fail
     /// with an I/O error.
-    static let minBandRows = 512
+    static let minBandRows = Int(LIBRAW_AHD_TILE)
 
     /// An opened (not unpacked) LibRaw handle with our decode parameters; close it after use.
     private static func open(_ url: URL, crop: (Int, Int, Int, Int)?, keepFlip: Bool = false) throws -> UnsafeMutablePointer<libraw_data_t> {

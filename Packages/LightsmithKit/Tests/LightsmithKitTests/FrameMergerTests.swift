@@ -242,8 +242,8 @@ final class MedianNetworkTests: XCTestCase {
     }
 
     /// A warp that samples `dx` pixels to the right.
-    func shift(_ dx: Float) -> simd_float3x3 {
-        simd_float3x3(rows: [SIMD3(1, 0, dx), SIMD3(0, 1, 0), SIMD3(0, 0, 1)])
+    func shift(_ dx: Float) -> FrameWarp {
+        FrameWarp(homography: simd_float3x3(rows: [SIMD3(1, 0, dx), SIMD3(0, 1, 0), SIMD3(0, 0, 1)]), flow: nil)
     }
 
     /// Detail at a quarter cycle per pixel survives a half-pixel warp: bilinear kept 71 % of its

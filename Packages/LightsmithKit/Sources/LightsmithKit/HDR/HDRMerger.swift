@@ -171,18 +171,6 @@ public enum HDRMerger {
     /// Level treated as clipped (0…65535).
     static let clip: Float = 0.95 * 65535
 
-    /// A frame's pixel at reference position (x, y), through `warp` (`bicubic`); nil outside the
-    /// frame.
-    @inline(__always)
-    static func sample(_ px: UnsafeBufferPointer<UInt16>, _ w: Int, _ h: Int, _ warp: simd_float3x3?,
-                       _ x: Int, _ y: Int) -> SIMD3<Float>? {
-        guard let warp else {
-            let i = (y * w + x) * 3
-            return SIMD3(Float(px[i]), Float(px[i + 1]), Float(px[i + 2]))
-        }
-        return sample(px, w, h, FrameWarp(homography: warp, flow: nil), x, y)
-    }
-
     /// A frame's pixel at reference position (x, y), through `warp` (homography and tile
     /// shifts, `bicubic`); nil outside the frame.
     @inline(__always)

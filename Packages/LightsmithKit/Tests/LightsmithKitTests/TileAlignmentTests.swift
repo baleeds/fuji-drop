@@ -14,7 +14,7 @@ final class TileAlignmentTests: XCTestCase {
         let lattice: [Float]
         let lw: Int
         init(width: Int, height: Int, seed: UInt64) {
-            var g = SplitMix(seed)
+            var g = SplitMix64(seed: seed)
             lw = width / 5 + 4
             lattice = (0..<(lw * (height / 5 + 4))).map { _ in g.unit() }
         }
@@ -30,24 +30,15 @@ final class TileAlignmentTests: XCTestCase {
         }
     }
 
-    struct SplitMix {
-        var state: UInt64
-        init(_ seed: UInt64) { state = seed }
-        mutating func next() -> UInt64 {
-            state &+= 0x9E37_79B9_7F4A_7C15
-            var z = state
-            z = (z ^ (z >> 30)) &* 0xBF58_476D_1CE4_E5B9
-            z = (z ^ (z >> 27)) &* 0x94D0_49BB_1331_11EB
-            return z ^ (z >> 31)
-        }
-        mutating func unit() -> Float { Float(next() >> 40) / Float(1 << 24) }
-        /// About normal (sum of four uniforms), unit spread.
-        mutating func normal() -> Float { (unit() + unit() + unit() + unit() - 2) * Float(3).squareRoot() }
+    /// A frame of `px` (interleaved RGB), as the decoder delivers one.
+    func image(_ px: [UInt16]) -> XTransImage {
+        XTransImage(width: w, height: h, pixels: px, wb: [1, 1, 1], camXYZ: [Float](repeating: 0.3, count: 9),
+                    make: "FUJIFILM", model: "X-T1", exposure: nil)
     }
 
     /// The scene with the subject's content moved by `move` (right, down), plus noise.
     func frame(_ texture: Texture, move: SIMD2<Float>, noise: Float, seed: UInt64) -> XTransImage {
-        var g = SplitMix(seed)
+        var g = SplitMix64(seed: seed)
         var px = [UInt16](repeating: 0, count: w * h * 3)
         for y in 0..<h {
             for x in 0..<w {
@@ -60,8 +51,7 @@ final class TileAlignmentTests: XCTestCase {
                 for c in 0..<3 { px[(y * w + x) * 3 + c] = UInt16(min(max(v * 65535, 0), 65535).rounded()) }
             }
         }
-        return XTransImage(width: w, height: h, pixels: px, wb: [1, 1, 1], camXYZ: [Float](repeating: 0.3, count: 9),
-                           make: "FUJIFILM", model: "X-T1", exposure: nil)
+        return image(px)
     }
 
     func flow(move: SIMD2<Float>, noise: Float) -> FlowGrid {
@@ -69,8 +59,8 @@ final class TileAlignmentTests: XCTestCase {
         let reference = frame(texture, move: .zero, noise: noise, seed: 1)
         let moved = frame(texture, move: move, noise: noise, seed: 2)
         let refPyramid = TileAlignment.pyramid(reference, limit: 65535)
-        let pyramid = TileAlignment.pyramid(moved, homography: matrix_identity_float3x3, gain: 1, limit: 65535)
-        return TileAlignment.flow(reference: refPyramid, frame: pyramid, noise: TileAlignment.noise(refPyramid.levels[0]))
+        let pyramid = TileAlignment.pyramid(moved, homography: matrix_identity_float3x3, limit: 65535)
+        return TileAlignment.flow(reference: refPyramid, frame: pyramid, noise: TileAlignment.noise(refPyramid.full))
     }
 
     /// A subject that moved 3.4 px right and 2.6 up is found to a fifth of a pixel; the still
@@ -97,12 +87,10 @@ final class TileAlignmentTests: XCTestCase {
 
     /// Flat frames have nothing to match: no shift anywhere.
     func testFlatFramesStayPut() {
-        let flat = [UInt16](repeating: 20000, count: w * h * 3)
-        let image = XTransImage(width: w, height: h, pixels: flat, wb: [1, 1, 1], camXYZ: [Float](repeating: 0.3, count: 9),
-                                make: "FUJIFILM", model: "X-T1", exposure: nil)
-        let a = TileAlignment.pyramid(image, limit: 65535)
-        let b = TileAlignment.pyramid(image, homography: matrix_identity_float3x3, gain: 1, limit: 65535)
-        let f = TileAlignment.flow(reference: a, frame: b, noise: TileAlignment.noise(a.levels[0]))
+        let flat = image([UInt16](repeating: 20000, count: w * h * 3))
+        let a = TileAlignment.pyramid(flat, limit: 65535)
+        let b = TileAlignment.pyramid(flat, homography: matrix_identity_float3x3, limit: 65535)
+        let f = TileAlignment.flow(reference: a, frame: b, noise: TileAlignment.noise(a.full))
         XCTAssertTrue(f.d.allSatisfy { $0 == .zero })
     }
 
@@ -115,4 +103,11 @@ final class TileAlignmentTests: XCTestCase {
         XCTAssertEqual(p.x, 102.5, accuracy: 1e-4)
         XCTAssertEqual(p.y, 49, accuracy: 1e-4)
     }
+}
+
+extension SplitMix64 {
+    /// Uniform in 0..<1.
+    mutating func unit() -> Float { Float(next() >> 40) / Float(1 << 24) }
+    /// About normal (sum of four uniforms), unit spread.
+    mutating func normal() -> Float { (unit() + unit() + unit() + unit() - 2) * Float(3).squareRoot() }
 }

@@ -81,7 +81,7 @@ extension EditRenderer.Source {
         if hasNoiseControls { return camera.noise(iso: iso) ?? appleNoise }
         guard isOurDNG else { return nil }
         var noise = camera.noise(iso: noiseISO) ?? NoiseTuning.ourDNG
-        if mergedLight > 1.05 {
+        if isMerge {
             noise.sharpness = NoiseTuning.mergeSharpness
             noise.radius = NoiseTuning.mergeRadius
         }
@@ -92,7 +92,7 @@ extension EditRenderer.Source {
     /// 1000 (3.2 frames of light at ISO 3200)", "this ISO" if unknown.
     public var tunedFor: String {
         guard let iso, let noiseISO else { return "this ISO" }
-        guard mergedLight > 1.05 else { return "ISO \(Int(iso.rounded()))" }
+        guard isMerge else { return "ISO \(Int(iso.rounded()))" }
         return String(format: "ISO %d (%.1f frames of light at ISO %d)", Int(noiseISO.rounded()), mergedLight, Int(iso.rounded()))
     }
 }

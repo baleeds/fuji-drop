@@ -97,8 +97,8 @@ final class MergeSharpeningSheetTests: XCTestCase {
 
         let singleImage = try render(singleSource, singleNoise)
         let todayImage = try render(source, start)
-        let patches = busiest(todayImage, count: 3)
         let singlePixels = rgba(singleImage), todayPixels = rgba(todayImage)
+        let patches = busiest(todayPixels, todayImage.width, todayImage.height, count: 3)
         let offsets = patches.map { offset(singlePixels, singleImage.width, singleImage.height, todayPixels, todayImage.width, $0.x, $0.y) }
 
         var html = String(format: "<h2>%@</h2><p>%d frames, %.2f frames of light; merge starts from %@: noise reduction %.2f, colour %.2f, sharpening %.2f radius %.1f. Reference frame alone: %@, noise reduction %.2f, sharpening %.2f.</p>\n",
@@ -144,8 +144,7 @@ final class MergeSharpeningSheetTests: XCTestCase {
     }
 
     /// Top-left corners of the `count` crops with the most structure, apart from each other.
-    private func busiest(_ image: CGImage, count: Int) -> [(x: Int, y: Int)] {
-        let px = rgba(image), w = image.width, h = image.height
+    private func busiest(_ px: [UInt8], _ w: Int, _ h: Int, count: Int) -> [(x: Int, y: Int)] {
         let b = 4, bw = w / b, bh = h / b
         var g = [Double](repeating: 0, count: bw * bh)
         for by in 0..<bh { for bx in 0..<bw {

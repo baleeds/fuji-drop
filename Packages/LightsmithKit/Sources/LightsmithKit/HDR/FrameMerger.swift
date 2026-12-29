@@ -108,8 +108,8 @@ public enum FrameMerger {
             (warps, report) = HDRMerger.align(frames, reference: reference, gain: gain,
                                               typical: grids[reference].typical, minShift: options.minShift)
         }
-        var warped = frames.indices.map { grids[$0].warped(by: warps[$0].map { FrameWarp(homography: $0, flow: nil) },
-                                                           into: grids[reference]) }
+        var frameWarps = warps.map { $0.map { FrameWarp(homography: $0, flow: nil) } }
+        var warped = frames.indices.map { grids[$0].warped(by: frameWarps[$0], into: grids[reference]) }
         var use = frames.indices.map { _ in true }
         for k in frames.indices where k != reference {
             guard let measured = HDRMerger.measuredGain(warped[k], against: grids[reference]) else { continue }
@@ -125,18 +125,16 @@ public enum FrameMerger {
         let darkest = frames.indices.filter { use[$0] }.min { gain[$0] < gain[$1] }!
 
         // 2. Per-tile alignment, at the measured brightness; then the grids again through it.
-        var frameWarps = warps.map { $0.map { FrameWarp(homography: $0, flow: nil) } }
         if options.align && options.tileAlign {
             let others = frames.indices.filter { $0 != reference && use[$0] }
-            // Compared below every frame's clip, in the reference's units.
-            let limit = 0.9 * 65535 / max(others.map { gain[$0] }.max() ?? 1, 1)
+            // Compared below every frame's clip (`HDRMerger.clip`), in the reference's units.
+            let limit = HDRMerger.clip / max(others.map { gain[$0] }.max() ?? 1, 1)
             let refPyramid = TileAlignment.pyramid(frames[reference], limit: limit)
-            let noise = TileAlignment.noise(refPyramid.levels[0])
+            let noise = TileAlignment.noise(refPyramid.full)
             for k in others {
-                let h = warps[k] ?? matrix_identity_float3x3
-                let pyramid = TileAlignment.pyramid(frames[k], homography: h, gain: gain[k], limit: limit)
+                let pyramid = TileAlignment.pyramid(frames[k], homography: warps[k], gain: gain[k], limit: limit)
                 let flow = TileAlignment.flow(reference: refPyramid, frame: pyramid, noise: noise)
-                frameWarps[k] = FrameWarp(homography: h, flow: flow)
+                frameWarps[k] = FrameWarp(homography: warps[k] ?? matrix_identity_float3x3, flow: flow)
                 warped[k] = grids[k].warped(by: frameWarps[k], into: grids[reference])
                 let spread = flow.spread
                 report.append(String(format: "frame %d: tile shifts median %.2f px, 90th percentile %.2f px", k, spread.median, spread.p90))
