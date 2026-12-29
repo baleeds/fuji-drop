@@ -69,7 +69,10 @@ public enum XTransDecoder {
     /// aligned to the 6×6 X-Trans pattern) with an overlap that's thrown away, in parallel.
     /// LibRaw itself is unchanged. `bands: 1` decodes the whole frame in one go. Measured on an
     /// M-series Mac: 8.0 s whole, 2.2 s in 4 bands; the output differs only along the seams of
-    /// LibRaw's own internal tiles, which move.
+    /// LibRaw's own internal tiles, which move. LibRaw's Markesteijn refuses a crop under
+    /// `minBandRows`, so tall bands only: at most 6 on an X-T1 (3264 sensor rows).
+    /// Each band is copied straight into the upright frame (`flip` applied as it goes), so the
+    /// frame is held once, not as a sensor-orientation copy and an upright one.
     public static func decode(_ url: URL, bands: Int = defaultBands) throws -> XTransImage {
         // Sensor size and orientation, without unpacking.
         let probe = try open(url, crop: nil, keepFlip: true)
@@ -86,13 +89,17 @@ public enum XTransDecoder {
         guard isXTrans else { throw DecodeError.notXTrans(model) }
 
         // Bands in sensor rows, each decoded with `overlap` extra rows above and below.
-        let n = max(1, min(bands, sensorH / 256))
         let overlap = 24 // a multiple of 6; Markesteijn's border handling needs well under this
-        var sensor = [UInt16](repeating: 0, count: sensorW * sensorH * 3)
+        let n = max(1, min(bands, (sensorH - 2 * overlap) / minBandRows))
+        // Upright output: LibRaw's `flip` (bit 4: transpose, 2: flip rows, 1: flip columns; as
+        // its `flip_index`), applied to each band as it's copied.
+        let transpose = flip & 4 != 0
+        let outW = transpose ? sensorH : sensorW, outH = transpose ? sensorW : sensorH
+        var pixels = [UInt16](repeating: 0, count: sensorW * sensorH * 3)
         var color: (wb: [Float], camXYZ: [Float])?
         var failure: Error?
         let lock = NSLock()
-        sensor.withUnsafeMutableBufferPointer { out in
+        pixels.withUnsafeMutableBufferPointer { out in
             let out = SendableBox(out)
             DispatchQueue.concurrentPerform(iterations: n) { k in
                 let y0 = sensorH * k / n, y1 = sensorH * (k + 1) / n
@@ -118,9 +125,19 @@ public enum XTransDecoder {
                     let offset = MemoryLayout<libraw_processed_image_t>.offset(of: \.data)!
                     let src = UnsafeRawPointer(mem).advanced(by: offset).assumingMemoryBound(to: UInt16.self)
                     let rowLength = sensorW * 3
+                    let dst = out.value.baseAddress!
                     for y in y0..<y1 {
-                        (out.value.baseAddress! + y * rowLength)
-                            .update(from: src + (y - cy) * rowLength, count: rowLength)
+                        let line = src + (y - cy) * rowLength
+                        guard flip & 7 != 0 else {
+                            (dst + y * rowLength).update(from: line, count: rowLength)
+                            continue
+                        }
+                        let row = flip & 2 != 0 ? sensorH - 1 - y : y
+                        for x in 0..<sensorW {
+                            let col = flip & 1 != 0 ? sensorW - 1 - x : x
+                            let d = (transpose ? col * outW + row : row * outW + col) * 3
+                            dst[d] = line[x * 3]; dst[d + 1] = line[x * 3 + 1]; dst[d + 2] = line[x * 3 + 2]
+                        }
                     }
                     if k == 0 {
                         let c = colorData(lr)
@@ -134,7 +151,7 @@ public enum XTransDecoder {
         if let failure { throw failure }
         guard let color else { throw DecodeError.unexpectedFormat("no colour data") }
 
-        let (pixels, w, h) = applyFlip(sensor, width: sensorW, height: sensorH, flip: flip)
+        let w = outW, h = outH
 
         let (wb, camXYZ) = color
 
@@ -189,8 +206,13 @@ public enum XTransDecoder {
         return (wb, floats(\libraw_colordata_t.cam_xyz, 9))
     }
 
-    /// Four bands: a 4× speed-up on a Mac or the iPhone's cores, at a few hundred MB peak.
-    public static let defaultBands = min(4, max(1, ProcessInfo.processInfo.activeProcessorCount))
+    /// Six bands where there are six cores (the iPhone 16's 2 + 4, a Mac): an X-T1 frame on an
+    /// M2 Max in 2.3 s against 3.3 s in four, for about 65 MB more at the peak (Dec 29, 2026).
+    public static let defaultBands = min(6, max(1, ProcessInfo.processInfo.activeProcessorCount))
+
+    /// The shortest crop LibRaw's Markesteijn takes (`LIBRAW_AHD_TILE`): shorter ones fail
+    /// with an I/O error.
+    static let minBandRows = 512
 
     /// An opened (not unpacked) LibRaw handle with our decode parameters; close it after use.
     private static func open(_ url: URL, crop: (Int, Int, Int, Int)?, keepFlip: Bool = false) throws -> UnsafeMutablePointer<libraw_data_t> {
@@ -205,7 +227,7 @@ public enum XTransDecoder {
         lr.pointee.params.no_auto_bright = 1
         lr.pointee.params.output_bps = 16
         lr.pointee.params.highlight = 0             // clip
-        // Decode in sensor orientation; `applyFlip` rotates the stitched result. (The probe
+        // Decode in sensor orientation; `decode` rotates each band as it copies it. (The probe
         // keeps the camera's flip, to read it.)
         if !keepFlip { lr.pointee.params.user_flip = 0 }
         // Don't lower the white point to the brightest value found: every frame of a bracket
@@ -220,30 +242,5 @@ public enum XTransDecoder {
             throw DecodeError.libraw("open", code)
         }
         return lr
-    }
-
-    /// Applies LibRaw's `flip` (bit 4: transpose, 2: flip rows, 1: flip columns; as its
-    /// `flip_index`) to interleaved RGB.
-    static func applyFlip(_ src: [UInt16], width: Int, height: Int, flip: Int) -> ([UInt16], Int, Int) {
-        guard flip & 7 != 0 else { return (src, width, height) }
-        let outW = flip & 4 != 0 ? height : width
-        let outH = flip & 4 != 0 ? width : height
-        var out = [UInt16](repeating: 0, count: src.count)
-        src.withUnsafeBufferPointer { s in
-            out.withUnsafeMutableBufferPointer { d in
-                let d = SendableBox(d)
-                DispatchQueue.concurrentPerform(iterations: outH) { r in
-                    for c in 0..<outW {
-                        var row = r, col = c
-                        if flip & 4 != 0 { swap(&row, &col) }
-                        if flip & 2 != 0 { row = height - 1 - row }
-                        if flip & 1 != 0 { col = width - 1 - col }
-                        let si = (row * width + col) * 3, di = (r * outW + c) * 3
-                        d.value[di] = s[si]; d.value[di + 1] = s[si + 1]; d.value[di + 2] = s[si + 2]
-                    }
-                }
-            }
-        }
-        return (out, outW, outH)
     }
 }

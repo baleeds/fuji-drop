@@ -177,6 +177,7 @@ enum TileAlignment {
     /// within `radius` (this level's px) of the guess (from the coarser field) and of no shift.
     private static func estimate(_ ref: Level, _ img: Level, spacing: Int, tile: Int, radius: Int, guess: FlowGrid?,
                                  noise: Float, subpixel: Bool, width: Int, height: Int) -> FlowGrid {
+        precondition(tile % 8 == 0, "tiles are summed 8 lanes at a time")
         var grid = FlowGrid(spacing: spacing, width: width, height: height)
         let f = Float(ref.factor), w = ref.w, h = ref.h, gw = grid.gw
         // A tile with less spread than this is mostly noise: it keeps the guess.
@@ -203,11 +204,20 @@ enum TileAlignment {
                             guard sq / n - mean * mean > minVariance else { continue }
                             func cost(_ dx: Int, _ dy: Int) -> Float {
                                 guard x0 + dx >= 0, y0 + dy >= 0, x0 + dx + tile <= w, y0 + dy + tile <= h else { return .infinity }
-                                var s: Float = 0
+                                // 8 lanes at a time (tiles are 16 or 32 wide): a scalar float sum
+                                // can't be vectorized by the compiler.
+                                var acc = SIMD8<Float>.zero
+                                let rb = UnsafeRawPointer(rp.baseAddress!), ib = UnsafeRawPointer(ip.baseAddress!)
+                                let stride = MemoryLayout<Float>.stride
                                 for y in y0..<y0 + tile {
-                                    let r = y * w, o = (y + dy) * w + dx
-                                    for x in x0..<x0 + tile { let d = rp[r + x] - ip[o + x]; s += d * d }
+                                    let r = y * w + x0, o = (y + dy) * w + x0 + dx
+                                    for x in Swift.stride(from: 0, to: tile, by: 8) {
+                                        let d = rb.loadUnaligned(fromByteOffset: (r + x) * stride, as: SIMD8<Float>.self)
+                                            - ib.loadUnaligned(fromByteOffset: (o + x) * stride, as: SIMD8<Float>.self)
+                                        acc += d * d
+                                    }
                                 }
+                                let s = acc.sum()
                                 return s.isNaN ? .infinity : s
                             }
                             let gx = Int((g.x / f).rounded()), gy = Int((g.y / f).rounded())

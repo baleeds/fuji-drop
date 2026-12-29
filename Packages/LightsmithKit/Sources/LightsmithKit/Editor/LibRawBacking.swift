@@ -264,7 +264,7 @@ public enum LibRawBacking {
             min(max(start + length - want, 0), max(total - want, 0))
         }
         let x0 = place(inset.x, inset.width, aw, sw), y0 = place(inset.y, inset.height, ah, sh)
-        // Sensor rect → upright rect (`XTransDecoder.applyFlip`'s mapping, inverted).
+        // Sensor rect → upright rect (`XTransDecoder.decode`'s flip, as it copies bands).
         var cols = x0..<(x0 + aw), rows = y0..<(y0 + ah)
         if layout.flip & 1 != 0 { cols = (sw - cols.upperBound)..<(sw - cols.lowerBound) }
         if layout.flip & 2 != 0 { rows = (sh - rows.upperBound)..<(sh - rows.lowerBound) }
