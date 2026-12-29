@@ -59,7 +59,10 @@ final class ZoomedRenderTests: XCTestCase {
             XCTAssertEqual(part.image.extent, whole.extent, label)
             let a = Self.pixels(whole, part.rect), b = Self.pixels(part.image, part.rect)
             let worst = zip(a, b).map { abs($0 - $1) }.max() ?? 1
-            XCTAssertLessThan(worst, 0.004, "\(label): differs from the whole render by \(worst)")
+            // Our DNGs get our noise reduction and RAW Sharpening (`Source.developsDetail`), which
+            // lift the rounding between the two renders (0.002 without) on the stripes' hard
+            // edges to about 0.005; a misplaced region differs by tenths.
+            XCTAssertLessThan(worst, 0.006, "\(label): differs from the whole render by \(worst)")
         }
         try check(s, "first")
         XCTAssertEqual(zoomed.decodes, 1)
@@ -71,8 +74,12 @@ final class ZoomedRenderTests: XCTestCase {
         var exposure = stock
         exposure.exposure = 0.5
         try check(exposure, "exposure")
-        XCTAssertEqual(zoomed.decodes, 2, "exposure decodes again")
-        _ = try zoomed.render(source, settings: exposure, scale: 1, region: region.offsetBy(dx: 0.3, dy: 0),
+        XCTAssertEqual(zoomed.decodes, 1, "exposure develops from the held light (our DNG, as a RAF on LibRaw)")
+        var balance = exposure
+        balance.temperature = 4500
+        try check(balance, "white balance")
+        XCTAssertEqual(zoomed.decodes, 2, "white balance decodes again")
+        _ = try zoomed.render(source, settings: balance, scale: 1, region: region.offsetBy(dx: 0.3, dy: 0),
                               analysis: nil, masks: nil)
         XCTAssertEqual(zoomed.decodes, 3, "panning past what's held decodes again")
     }
@@ -99,8 +106,10 @@ final class ZoomedRenderTests: XCTestCase {
     /// panning replaces each one's area rather than pushing the other out.
     func testTwoHeldDecodesDontDecodeOverEachOther() throws {
         let source = try Self.fixture()
+        // White balance, not Exposure: our DNG's Exposure develops from the same held light, so
+        // an edit and Before differing only in it would share one decode.
         var edit = EditSettings()
-        edit.exposure = 0.5
+        edit.temperature = 4500
         let before = edit.before
         let zoomed = ZoomedRender()
         zoomed.capacity = 2
@@ -115,9 +124,9 @@ final class ZoomedRenderTests: XCTestCase {
         }
         XCTAssertEqual(zoomed.decodes, 4, "panning decodes each once more")
         zoomed.capacity = 1
-        var brighter = edit
-        brighter.exposure = 1
-        _ = try zoomed.render(source, settings: brighter, scale: 0.5, region: panned, analysis: nil, masks: nil)
+        var warmer = edit
+        warmer.temperature = 4000
+        _ = try zoomed.render(source, settings: warmer, scale: 0.5, region: panned, analysis: nil, masks: nil)
         _ = try zoomed.render(source, settings: before, scale: 0.5, region: panned, analysis: nil, masks: nil)
         XCTAssertEqual(zoomed.decodes, 6, "back to one: the next decode lets the others go")
     }
@@ -163,7 +172,8 @@ final class ZoomedRenderTests: XCTestCase {
             let part = try zoomed.render(source, settings: s, scale: 1, region: region, analysis: analysis, masks: m)
             let a = Self.pixels(whole, part.rect), b = Self.pixels(part.image, part.rect)
             let worst = zip(a, b).map { abs($0 - $1) }.max() ?? 1
-            XCTAssertLessThan(worst, 0.006, "\(label): differs from the whole render by \(worst)")
+            // As `testMatchesTheWholeRenderAndReusesItsDecode`, with the masks' own rounding on top.
+            XCTAssertLessThan(worst, 0.008, "\(label): differs from the whole render by \(worst)")
         }
         let first = masks(map { x, _ in x > 34 })
         try check(s, first, "first")
