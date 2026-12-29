@@ -10,8 +10,8 @@ import simd
 /// 1. **Normalize** each frame by its exposure (EXIF), refined by the measured brightness
 ///    ratio to the reference. A frame measured more than `maxStops` from what EXIF says is
 ///    left out (auto ISO jumped unrecorded, or the light changed).
-/// 2. **Align** with a Vision homography per frame (`HDRMerger.align`), warped bilinearly while
-///    merging.
+/// 2. **Align** with a Vision homography per frame (`HDRMerger.align`), warped while merging
+///    (Catmull-Rom bicubic, `HDRMerger.bicubic`: bilinear softened every warped frame).
 /// 3. **Weight by light gathered**: each frame's normalized value has variance
 ///    (e·L + R) / e² in reference units, for a frame that gathered e× the reference's light at
 ///    level L, with read noise R (`noiseFloor`). Weights are the inverse of that, so a frame a

@@ -1314,7 +1314,7 @@ private struct SharpeningEye: View {
     @ObservedObject var model: MacEditorModel
 
     var body: some View {
-        if let url = model.source?.url, LibRawBacking.uses(url) { eye }
+        if model.source?.developsDetail == true { eye }
     }
 
     private var eye: some View {
@@ -1359,9 +1359,9 @@ private struct DetailControls: View {
         if let tuned = model.source?.tunedNoise {
             slider("Noise Reduction", \.luminance, tuned)
             slider("Color Noise", \.color, tuned)
-            // On LibRaw, RAW Sharpening is our capture sharpener, with Capture One's other three
-            // controls and an eye showing what it adds.
-            if let url = model.source?.url, LibRawBacking.uses(url) {
+            // On LibRaw and our DNGs, RAW Sharpening is our capture sharpener, with Capture One's
+            // other three controls and an eye showing what it adds.
+            if model.source?.developsDetail == true {
                 HStack(spacing: 6) {
                     slider("RAW Sharpening", \.sharpness, tuned)
                     SharpeningEye(model: model)
@@ -1372,9 +1372,9 @@ private struct DetailControls: View {
             } else {
                 slider("RAW Sharpening", \.sharpness, tuned)
             }
-            Note("Starts tuned for \(model.source?.iso.map { "ISO \(Int($0))" } ?? "this ISO"). Texture and Sharpening hold back on noisy frames. Click the photo to judge at 100 %.")
+            Note("Starts tuned for \(model.source?.tunedFor ?? "this ISO"). Texture and Sharpening hold back on noisy frames. Click the photo to judge at 100 %.")
         } else {
-            Note("This RAW is a DNG: there's no noise reduction or RAW sharpening for it.")
+            Note("This DNG wasn't made here: there's no noise reduction or RAW sharpening for it.")
         }
     }
 

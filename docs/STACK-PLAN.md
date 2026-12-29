@@ -104,6 +104,14 @@ instead: merge a bracket that's already saved as an HDR merge in Photos and comp
 at 100 %, especially faces and anything that moved. The Mac test runs a real group end to end:
 `LIGHTSMITH_TEST_BRACKET=<raf>,<raf>,… LIGHTSMITH_TEST_OUT=<dir> swift test -c release --filter MergePipelineTests`.
 
+**Sharpness** (Dec 29): merges looked softer than their frames. Two causes fixed: the
+merged DNG got no RAW Sharpening (Core Image gives a linear DNG none; now ours does, see
+`NOISE-PLAN.md`), and every warped frame was resampled bilinearly, which on average keeps 81 %
+of detail at a quarter cycle per pixel and 50 % of the finest; Catmull-Rom bicubic
+(`HDRMerger.bicubic`) keeps 94 % and 62 %. Still open: sub-pixel refinement of Vision's
+homography (it's found at half size), per-tile alignment for distortion and parallax, and a
+per-pixel agreement test that sees fine detail, not only 3×3 means.
+
 **Next:** show the summary on the merged frame; tune `ghostStart`/`pixelStart` if faces blend;
 stream frames into running sums if more than 6 frames are wanted.
 

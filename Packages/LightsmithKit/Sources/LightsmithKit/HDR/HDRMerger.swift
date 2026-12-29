@@ -171,7 +171,8 @@ public enum HDRMerger {
     /// Level treated as clipped (0…65535).
     static let clip: Float = 0.95 * 65535
 
-    /// A frame's pixel at reference position (x, y), through `warp`; nil outside the frame.
+    /// A frame's pixel at reference position (x, y), through `warp` (`bicubic`); nil outside the
+    /// frame.
     @inline(__always)
     static func sample(_ px: UnsafeBufferPointer<UInt16>, _ w: Int, _ h: Int, _ warp: simd_float3x3?,
                        _ x: Int, _ y: Int) -> SIMD3<Float>? {
@@ -182,22 +183,37 @@ public enum HDRMerger {
         let p = warp * SIMD3<Float>(Float(x), Float(y), 1)
         let sx = p.x / p.z, sy = p.y / p.z
         guard sx >= 0, sy >= 0, sx <= Float(w - 1), sy <= Float(h - 1) else { return nil }
-        let (r, g, b) = bilinear(px, w, h, sx, sy)
-        return SIMD3(r, g, b)
+        return bicubic(px, w, h, sx, sy)
     }
 
+    /// Catmull-Rom weights for the four pixels around a point `t` (0…1) past the second.
     @inline(__always)
-    static func bilinear(_ px: UnsafeBufferPointer<UInt16>, _ w: Int, _ h: Int,
-                                 _ x: Float, _ y: Float) -> (Float, Float, Float) {
-        let x0 = min(Int(x), w - 2), y0 = min(Int(y), h - 2)
-        let fx = x - Float(x0), fy = y - Float(y0)
-        let i00 = (y0 * w + x0) * 3, i01 = i00 + 3, i10 = i00 + w * 3, i11 = i10 + 3
-        func ch(_ c: Int) -> Float {
-            let top = Float(px[i00 + c]) * (1 - fx) + Float(px[i01 + c]) * fx
-            let bottom = Float(px[i10 + c]) * (1 - fx) + Float(px[i11 + c]) * fx
-            return top * (1 - fy) + bottom * fy
+    static func cubicWeights(_ t: Float) -> SIMD4<Float> {
+        let t2 = t * t, t3 = t2 * t
+        return 0.5 * SIMD4(-t3 + 2 * t2 - t, 3 * t3 - 5 * t2 + 2, -3 * t3 + 4 * t2 + t, t3 - t2)
+    }
+
+    /// Catmull-Rom bicubic sampling at (x, y), edges repeated, clamped to the 16-bit range (it
+    /// overshoots a little at edges). Bilinear blurred: detail at a quarter cycle per pixel kept
+    /// 81 % on average over sub-pixel offsets (71 % at a half pixel), and a merge is mostly warped
+    /// frames (a −1/0/+1 bracket's +1 frame alone counts twice the reference); this keeps 94 %
+    /// (88 %). The finest detail (½ cycle per pixel): 50 % → 62 %. Exact at whole pixels.
+    @inline(__always)
+    static func bicubic(_ px: UnsafeBufferPointer<UInt16>, _ w: Int, _ h: Int,
+                        _ x: Float, _ y: Float) -> SIMD3<Float> {
+        let x0 = Int(x.rounded(.down)), y0 = Int(y.rounded(.down))
+        let wx = cubicWeights(x - Float(x0)), wy = cubicWeights(y - Float(y0))
+        var sum = SIMD3<Float>.zero
+        for j in 0..<4 {
+            let row = min(max(y0 - 1 + j, 0), h - 1) * w
+            var across = SIMD3<Float>.zero
+            for i in 0..<4 {
+                let k = (row + min(max(x0 - 1 + i, 0), w - 1)) * 3
+                across += wx[i] * SIMD3(Float(px[k]), Float(px[k + 1]), Float(px[k + 2]))
+            }
+            sum += wy[j] * across
         }
-        return (ch(0), ch(1), ch(2))
+        return simd_clamp(sum, SIMD3(repeating: 0), SIMD3(repeating: 65535))
     }
 
     /// Max filter with a (2r+1)² square, separable, clamped at the edges.

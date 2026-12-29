@@ -49,6 +49,11 @@ public enum NoiseTuning {
     /// sharpening 0.9 at every ISO.
     public static let appleDefault = EditSettings.Noise(luminance: 0, color: 0.5, sharpness: 0.9)
 
+    /// Our DNGs from a camera with no table: no noise reduction (a merge has already done it,
+    /// and `ColorCleanup` the false colour), and the tables' RAW Sharpening, which Core Image
+    /// never gives a linear DNG.
+    public static let ourDNG = EditSettings.Noise(luminance: 0, color: 0, sharpness: 0.5)
+
     public static let xT1 = NoiseTable([
         .init(200, EditSettings.Noise(luminance: 0.15, color: 0.5, sharpness: 0.5)),
         .init(400, EditSettings.Noise(luminance: 0.15, color: 0.5, sharpness: 0.5)),
@@ -60,9 +65,24 @@ public enum NoiseTuning {
 }
 
 extension EditRenderer.Source {
-    /// Starting noise reduction for this file: its camera's table at its ISO, else Core
-    /// Image's own defaults for it; nil where Core Image has no controls (our DNGs).
-    public var tunedNoise: EditSettings.Noise? { hasNoiseControls ? (camera.noise(iso: iso) ?? appleNoise) : nil }
+    /// Starting noise reduction and sharpening for this file: its camera's table at its ISO,
+    /// else Core Image's own defaults for it. For our DNGs (which Core Image neither denoises nor
+    /// sharpens), the table at the ISO of a frame as clean (`noiseISO`: a merge of N frames of
+    /// light starts as if shot at ISO ÷ N), else `NoiseTuning.ourDNG`. Nil for any other file
+    /// Core Image has no controls for.
+    public var tunedNoise: EditSettings.Noise? {
+        if hasNoiseControls { return camera.noise(iso: iso) ?? appleNoise }
+        if isOurDNG { return camera.noise(iso: noiseISO) ?? NoiseTuning.ourDNG }
+        return nil
+    }
+
+    /// What `tunedNoise` started from, for the Noise tool's note: "ISO 800", for a merge "ISO
+    /// 1000 (3.2 frames of light at ISO 3200)", "this ISO" if unknown.
+    public var tunedFor: String {
+        guard let iso, let noiseISO else { return "this ISO" }
+        guard mergedLight > 1.05 else { return "ISO \(Int(iso.rounded()))" }
+        return String(format: "ISO %d (%.1f frames of light at ISO %d)", Int(noiseISO.rounded()), mergedLight, Int(iso.rounded()))
+    }
 }
 
 extension CIRAWFilter {

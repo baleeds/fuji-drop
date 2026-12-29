@@ -227,6 +227,65 @@ final class FrameMergerTests: XCTestCase {
 
 final class MedianNetworkTests: XCTestCase {
     /// The pruned network gives the true median of 25 values, 8 lanes at a time.
+    // MARK: Warped sampling
+
+    /// A frame of vertical stripes, `period` pixels apart, the same in every channel.
+    func stripes(width: Int, height: Int, period: Float) -> [UInt16] {
+        var px = [UInt16](repeating: 0, count: width * height * 3)
+        for y in 0..<height {
+            for x in 0..<width {
+                let v = UInt16((30000 + 20000 * cos(2 * Float.pi * Float(x) / period)).rounded())
+                for c in 0..<3 { px[(y * width + x) * 3 + c] = v }
+            }
+        }
+        return px
+    }
+
+    /// A warp that samples `dx` pixels to the right.
+    func shift(_ dx: Float) -> simd_float3x3 {
+        simd_float3x3(rows: [SIMD3(1, 0, dx), SIMD3(0, 1, 0), SIMD3(0, 0, 1)])
+    }
+
+    /// Detail at a quarter cycle per pixel survives a half-pixel warp: bilinear kept 71 % of its
+    /// contrast, Catmull-Rom 88 %, in phase.
+    func testHalfPixelWarpKeepsDetail() {
+        let width = 64, height = 4, period: Float = 4
+        let px = stripes(width: width, height: height, period: period)
+        var a: Float = 0, b: Float = 0
+        px.withUnsafeBufferPointer { px in
+            // Whole periods, clear of the edges.
+            for x in 8..<(width - 8) {
+                let v = HDRMerger.sample(px, width, height, shift(0.5), x, 1)!
+                XCTAssertEqual(v.x, v.y); XCTAssertEqual(v.y, v.z)
+                let phase = 2 * Float.pi * (Float(x) + 0.5) / period
+                a += (v.y - 30000) * cos(phase)
+                b += (v.y - 30000) * sin(phase)
+            }
+        }
+        let n = Float(width - 16)
+        let kept = (2 * a / n) / 20000, quadrature = (2 * b / n) / 20000
+        XCTAssertEqual(kept, 0.884, accuracy: 0.01, "contrast kept at ¼ cycle per pixel")
+        XCTAssertEqual(quadrature, 0, accuracy: 0.01, "no shift beyond the warp's")
+    }
+
+    /// At whole pixels the warp copies pixels exactly; flat light stays flat.
+    func testWarpIsExactAtWholePixelsAndFlatStaysFlat() {
+        let width = 32, height = 8
+        let px = stripes(width: width, height: height, period: 5)
+        let flat = [UInt16](repeating: 12345, count: width * height * 3)
+        px.withUnsafeBufferPointer { px in
+            flat.withUnsafeBufferPointer { flat in
+                for x in 2..<(width - 4) {
+                    let v = HDRMerger.sample(px, width, height, shift(2), x, 3)!
+                    XCTAssertEqual(v.y, Float(px[(3 * width + x + 2) * 3 + 1]))
+                    let f = HDRMerger.sample(flat, width, height, shift(0.37), x, 3)!
+                    XCTAssertEqual(f.y, 12345, accuracy: 0.05)
+                }
+                XCTAssertNil(HDRMerger.sample(px, width, height, shift(0.5), width - 1, 0), "outside the frame")
+            }
+        }
+    }
+
     func testMedianNetworkMatchesSorting() {
         var rng = SystemRandomNumberGenerator()
         for trial in 0..<2000 {

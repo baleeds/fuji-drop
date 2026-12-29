@@ -645,7 +645,8 @@ public final class PhotoEngine: @unchecked Sendable {
     }
     /// The preview decodes held (up to `heldDecodes`), the last used first.
     private var held: [HeldPreview] = []
-    /// On a RAF on LibRaw, the file's light the held decodes were developed from
+    /// Where our detail develops the decode (`Source.developsDetail`), the file's light the held
+    /// decodes were developed from
     /// (`EditRenderer.decodeLight`), the last used first: a change to our noise reduction,
     /// sharpening or Exposure above the decoder's develops again from it without reading the file.
     private struct HeldLight {
@@ -744,12 +745,12 @@ public final class PhotoEngine: @unchecked Sendable {
     }
 
     /// `s`'s decode (`EditRenderer.decode`) at `longEdge`, rendered into memory once, so later
-    /// passes don't decode the RAW again; held the way the reading holds its decode. On a RAF on
-    /// LibRaw, developed from the held light (`heldLight`), reading the file only if none fits
-    /// (and `decoding`). Nil if it won't decode. Lock held.
+    /// passes don't decode the RAW again; held the way the reading holds its decode. Where our
+    /// detail develops it (`Source.developsDetail`), developed from the held light (`heldLight`),
+    /// reading the file only if none fits (and `decoding`). Nil if it won't decode. Lock held.
     private func decodeLocked(_ s: EditSettings, longEdge: Double, decoding: Bool = true) -> CIImage? {
         let image: CIImage
-        if LibRawBacking.uses(source.url) {
+        if source.developsDetail {
             guard let light = heldLight(for: s, longEdge: longEdge, decoding: decoding) else { return nil }
             image = EditRenderer.withRemovals(EditRenderer.developed(light, source: source, settings: s), source: source, settings: s)
         } else {

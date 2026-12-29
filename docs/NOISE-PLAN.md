@@ -158,8 +158,13 @@ show plus what it has said about semantic rendering):
   3.20 frames of light)"); the editor reads it back (`Source.mergedLight`) and the noise limit
   uses the ISO divided by it (`Source.noiseISO`), so an ISO 3200 merge of 3.2 frames gets
   detail as an ISO 1000 frame would. Merges saved before this read as one frame. Apple
-  sharpens nothing on a linear DNG, so a merge's only sharpening is the masks' (a whole-frame
-  start for DNGs is open).
+  sharpens nothing on a linear DNG, so until Dec 29 a merge's only sharpening was the masks'.
+- **Our DNGs get our noise reduction and RAW Sharpening** (Dec 29): `LibRawBacking.detail`
+  develops them as it does a RAF on LibRaw (`Source.developsDetail`), starting from the
+  camera's table at `noiseISO` (a 3.2-frame merge at ISO 3200 starts as ISO 1000: RAW
+  Sharpening 0.5, less noise reduction), or `NoiseTuning.ourDNG` (sharpening only) for a
+  camera with no table. The Noise tool shows the RAF's controls and eye for them. Edits of our
+  DNGs saved without noise values pick this up when opened (they looked unsharpened before).
 - **Not yet**: Auto's recipe (step 6: from the owner's edits with the new sliders; sky and
   walls toward negative Texture as the ISO rises).
 

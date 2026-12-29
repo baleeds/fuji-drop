@@ -16,7 +16,8 @@ public final class ZoomedRender: @unchecked Sendable {
     /// `placed`: the removals' fills it has in (`EditSettings.placedPatches`, when decoded).
     private struct Held {
         let settings: EditSettings, scale: Double, extent: CGRect, rect: CGRect, image: CIImage, placed: [String], maps: HeldMaps
-        /// On a RAF on LibRaw, the file's light around the same part, `image` developed from.
+        /// Where our detail develops the decode (`Source.developsDetail`), the file's light
+        /// around the same part, `image` developed from.
         let light: EditRenderer.DecodedLight?
     }
     /// The decodes held, the last used first.
@@ -97,10 +98,10 @@ public final class ZoomedRender: @unchecked Sendable {
     }
 
     /// The decode for `s` at `scale`, right (in memory) around the part `region` shows, and
-    /// stretched from its edges beyond it; with the masks held over it. On a RAF on LibRaw it's
-    /// developed from the file's light held around the same part (`EditRenderer.decodeLight`), so
-    /// a change to our noise reduction, sharpening or Exposure above the decoder's doesn't read
-    /// the file again.
+    /// stretched from its edges beyond it; with the masks held over it. Where our detail develops
+    /// it (`Source.developsDetail`), it's developed from the file's light held around the same
+    /// part (`EditRenderer.decodeLight`), so a change to our noise reduction, sharpening or
+    /// Exposure above the decoder's doesn't read the file again.
     /// `holding` false: made for one render, and not kept.
     private func decode(_ source: EditRenderer.Source, settings s: EditSettings, scale: Double,
                         region: CGRect, isCurrent: () -> Bool = { true }, note: (String) -> Void, holding: Bool = true) throws -> Held {
@@ -115,7 +116,7 @@ public final class ZoomedRender: @unchecked Sendable {
             note(hit.rect.size == hit.extent.size ? "held whole frame" : "held area")
             return hit
         }
-        let developing = LibRawBacking.uses(source.url)
+        let developing = source.developsDetail
         let lightFrom = !developing ? nil : held.first(where: { h in
             h.light != nil && h.scale == scale && EditRenderer.sameLight(h.settings, s, source: source)
                 && h.rect.contains(Self.needed(region, settings: s, extent: h.extent))

@@ -59,10 +59,11 @@ extension EditRenderer.Source {
     }
 
     /// Whether an analysis' decode (`EditAnalysis.decodeLongEdge`) is too small for our noise
-    /// reduction and RAW Sharpening (`LibRawBacking.detail`, a RAF on LibRaw at half size or less),
-    /// so a change to those alone measures the same: it isn't measured again for them.
+    /// reduction and RAW Sharpening (`LibRawBacking.detail`, on a RAF on LibRaw or one of our
+    /// DNGs, at half size or less), so a change to those alone measures the same: it isn't
+    /// measured again for them.
     public var analysisSkipsDetail: Bool {
-        LibRawBacking.uses(url) && scale(forLongEdge: EditAnalysis.decodeLongEdge) <= LibRawBacking.fullDetailScale
+        developsDetail && scale(forLongEdge: EditAnalysis.decodeLongEdge) <= LibRawBacking.fullDetailScale
     }
 
     /// A preview's long edge while zoomed in: just over the size where a decode gets our noise

@@ -61,6 +61,13 @@ public enum EditRenderer {
         /// Core Image offers noise reduction and sharpening for this file: RAFs yes, our linear
         /// DNGs (single saves, merges) no.
         public let hasNoiseControls: Bool
+        /// A linear DNG we wrote (a merge or a single save; `DNGWriter.isOurs`). Core Image
+        /// neither denoises nor sharpens it, so ours does (`developsDetail`).
+        public let isOurDNG: Bool
+        /// Our noise reduction and RAW Sharpening (`LibRawBacking.detail`) develop this file's
+        /// decode: a RAF on LibRaw, or one of our DNGs. Asked each time: a RAF's backing can fail
+        /// mid-run and fall back to Core Image's own.
+        public var developsDetail: Bool { isOurDNG || LibRawBacking.uses(url) }
         /// From EXIF, for the starting noise reduction (`NoiseTuning`).
         public let iso: Double?
         /// A merged DNG's light in frames (`DNGWriter.mergedLight`; 1 for a single frame).
@@ -104,6 +111,7 @@ public enum EditRenderer {
             let tiff = properties[kCGImagePropertyTIFFDictionary as String] as? [String: Any]
             let software = tiff?[kCGImagePropertyTIFFSoftware as String] as? String
             mergedLight = DNGWriter.mergedLight(software: software)
+            isOurDNG = url.pathExtension.lowercased() == "dng" && DNGWriter.isOurs(software: software)
             exposureCompensation = exif?.bias ?? 0
             let exifDictionary = properties[kCGImagePropertyExifDictionary as String] as? [String: Any]
             focal35 = Exposure.number(exifDictionary?[kCGImagePropertyExifFocalLenIn35mmFilm as String]).map { max($0, 0) } ?? 0
@@ -288,13 +296,14 @@ extension EditRenderer {
         var scale: Double
     }
 
-    /// The rest of `decodeLinear` on `light` (`decodeLight`'s): on a RAF on LibRaw our noise
-    /// reduction and sharpening (`LibRawBacking.detail`), then Exposure above the decoder's.
+    /// The rest of `decodeLinear` on `light` (`decodeLight`'s): where `Source.developsDetail`,
+    /// our noise reduction and sharpening (`LibRawBacking.detail`); then Exposure above the
+    /// decoder's.
     static func developed(_ light: DecodedLight, source: Source, settings: EditSettings) -> CIImage {
         let gain = decoderGain(settings)
         var image = light.image
         if settings.usesLensShading, let shading = settings.shadingProfile { image = shading.apply(image, amount: settings.lensShading) }
-        if LibRawBacking.uses(source.url) {
+        if source.developsDetail {
             image = LibRawBacking.detail(image, noise: settings.noise ?? source.tunedNoise, scale: light.scale, gain: gain)
         }
         guard gain > 0 else { return image }
@@ -305,7 +314,7 @@ extension EditRenderer {
     static func sameLight(_ a: EditSettings, _ b: EditSettings, source: Source) -> Bool {
         min(a.baseExposure + a.exposure, maxDecoderExposure) == min(b.baseExposure + b.exposure, maxDecoderExposure)
             && a.temperature == b.temperature && a.tint == b.tint
-            && (LibRawBacking.uses(source.url) || a.noise == b.noise) && a.usesLensProfiles == b.usesLensProfiles
+            && (source.developsDetail || a.noise == b.noise) && a.usesLensProfiles == b.usesLensProfiles
     }
 
     /// Exposure (stops) applied to the decoded light rather than asked of the decoder.
