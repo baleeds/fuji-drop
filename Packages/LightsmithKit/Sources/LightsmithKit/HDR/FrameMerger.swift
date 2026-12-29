@@ -10,7 +10,8 @@ import simd
 /// 1. **Normalize** each frame by its exposure (EXIF), refined by the measured brightness
 ///    ratio to the reference. A frame measured more than `maxStops` from what EXIF says is
 ///    left out (auto ISO jumped unrecorded, or the light changed).
-/// 2. **Align** with a Vision homography per frame (`HDRMerger.align`), warped while merging
+/// 2. **Align** with a Vision homography per frame (`HDRMerger.align`), then per tile
+///    (`TileAlignment`: shifts every 16 px, for what moved between frames), warped while merging
 ///    (Catmull-Rom bicubic, `HDRMerger.bicubic`: bilinear softened every warped frame).
 /// 3. **Weight by light gathered**: each frame's normalized value has variance
 ///    (e·L + R) / e² in reference units, for a frame that gathered e× the reference's light at
@@ -46,6 +47,8 @@ public enum FrameMerger {
         /// Alignment shifts below this (full-resolution pixels) are ignored (tripod).
         public var minShift: Float = 0.5
         public var align = true
+        /// Per-tile alignment after the homography (`TileAlignment`).
+        public var tileAlign = true
         public var cleanup = true
         public init() {}
     }
@@ -105,7 +108,8 @@ public enum FrameMerger {
             (warps, report) = HDRMerger.align(frames, reference: reference, gain: gain,
                                               typical: grids[reference].typical, minShift: options.minShift)
         }
-        let warped = frames.indices.map { grids[$0].warped(by: warps[$0], into: grids[reference]) }
+        var warped = frames.indices.map { grids[$0].warped(by: warps[$0].map { FrameWarp(homography: $0, flow: nil) },
+                                                           into: grids[reference]) }
         var use = frames.indices.map { _ in true }
         for k in frames.indices where k != reference {
             guard let measured = HDRMerger.measuredGain(warped[k], against: grids[reference]) else { continue }
@@ -120,6 +124,25 @@ public enum FrameMerger {
         guard use.filter({ $0 }).count >= 2 else { throw MergeError.nothingMatched }
         let darkest = frames.indices.filter { use[$0] }.min { gain[$0] < gain[$1] }!
 
+        // 2. Per-tile alignment, at the measured brightness; then the grids again through it.
+        var frameWarps = warps.map { $0.map { FrameWarp(homography: $0, flow: nil) } }
+        if options.align && options.tileAlign {
+            let others = frames.indices.filter { $0 != reference && use[$0] }
+            // Compared below every frame's clip, in the reference's units.
+            let limit = 0.9 * 65535 / max(others.map { gain[$0] }.max() ?? 1, 1)
+            let refPyramid = TileAlignment.pyramid(frames[reference], limit: limit)
+            let noise = TileAlignment.noise(refPyramid.levels[0])
+            for k in others {
+                let h = warps[k] ?? matrix_identity_float3x3
+                let pyramid = TileAlignment.pyramid(frames[k], homography: h, gain: gain[k], limit: limit)
+                let flow = TileAlignment.flow(reference: refPyramid, frame: pyramid, noise: noise)
+                frameWarps[k] = FrameWarp(homography: h, flow: flow)
+                warped[k] = grids[k].warped(by: frameWarps[k], into: grids[reference])
+                let spread = flow.spread
+                report.append(String(format: "frame %d: tile shifts median %.2f px, 90th percentile %.2f px", k, spread.median, spread.p90))
+            }
+        }
+
         // 5. Agreement per block, from each frame's own measured noise.
         // Then the spread of the per-pixel test (the block spread where too few pixels qualify).
         var blocks = [HDRMerger.GridWeights?](repeating: nil, count: frames.count)
@@ -128,7 +151,7 @@ public enum FrameMerger {
             let (weights, sigma) = blockWeights(warped, k, gain: gain, light: light, reference: reference,
                                                 darkest: darkest, options: options)
             blocks[k] = weights
-            let pixel = pixelNoise(frames[k], warp: warps[k], gain: gain[k], reference: frames[reference], blocks: weights)
+            let pixel = pixelNoise(frames[k], warp: frameWarps[k], gain: gain[k], reference: frames[reference], blocks: weights)
             // The block spread is of 8×8 means; the per-pixel test uses 3×3 means, √(64/9) noisier.
             sigmas[k] = pixel > 0 ? pixel : sigma.max() * 8 / 3
             let kept = weights.weights.reduce(0, +) / Float(max(weights.weights.count, 1))
@@ -144,7 +167,7 @@ public enum FrameMerger {
         let strips = (h + strip - 1) / strip
         var stats = [StripStats](repeating: StripStats(), count: strips)
         do {
-            let context = Context(frames: frames, use: use, warps: warps, gain: gain, light: light, blocks: blocks,
+            let context = Context(frames: frames, use: use, warps: frameWarps, gain: gain, light: light, blocks: blocks,
                                   sigma: sigmas, reference: reference, darkest: darkest, crop: crop, options: options)
             merged.withUnsafeMutableBufferPointer { dst in
                 stats.withUnsafeMutableBufferPointer { stats in
@@ -281,7 +304,7 @@ public enum FrameMerger {
     /// differences to the reference, over √(reference level), sampled on a sparse grid where
     /// the block test found agreement and neither is near clip (so motion doesn't inflate it).
     /// Falls back to the block spread when too few samples qualify.
-    static func pixelNoise(_ frame: XTransImage, warp: simd_float3x3?, gain: Float, reference: XTransImage,
+    static func pixelNoise(_ frame: XTransImage, warp: FrameWarp?, gain: Float, reference: XTransImage,
                            blocks: HDRMerger.GridWeights) -> Float {
         let w = reference.width, h = reference.height
         var samples: [Float] = []
@@ -315,7 +338,7 @@ public enum FrameMerger {
     private struct Context {
         let frames: [XTransImage]
         let use: [Bool]
-        let warps: [simd_float3x3?]
+        let warps: [FrameWarp?]
         let gain: [Float]
         let light: [Float]
         let blocks: [HDRMerger.GridWeights?]

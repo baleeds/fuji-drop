@@ -180,10 +180,21 @@ public enum HDRMerger {
             let i = (y * w + x) * 3
             return SIMD3(Float(px[i]), Float(px[i + 1]), Float(px[i + 2]))
         }
-        let p = warp * SIMD3<Float>(Float(x), Float(y), 1)
-        let sx = p.x / p.z, sy = p.y / p.z
-        guard sx >= 0, sy >= 0, sx <= Float(w - 1), sy <= Float(h - 1) else { return nil }
-        return bicubic(px, w, h, sx, sy)
+        return sample(px, w, h, FrameWarp(homography: warp, flow: nil), x, y)
+    }
+
+    /// A frame's pixel at reference position (x, y), through `warp` (homography and tile
+    /// shifts, `bicubic`); nil outside the frame.
+    @inline(__always)
+    static func sample(_ px: UnsafeBufferPointer<UInt16>, _ w: Int, _ h: Int, _ warp: FrameWarp?,
+                       _ x: Int, _ y: Int) -> SIMD3<Float>? {
+        guard let warp else {
+            let i = (y * w + x) * 3
+            return SIMD3(Float(px[i]), Float(px[i + 1]), Float(px[i + 2]))
+        }
+        let p = warp.map(Float(x), Float(y))
+        guard p.x >= 0, p.y >= 0, p.x <= Float(w - 1), p.y <= Float(h - 1) else { return nil }
+        return bicubic(px, w, h, p.x, p.y)
     }
 
     /// Catmull-Rom weights for the four pixels around a point `t` (0…1) past the second.
@@ -294,14 +305,14 @@ public enum HDRMerger {
         }
 
         /// This grid resampled into `reference`'s geometry (nearest block) through `warp`.
-        func warped(by warp: simd_float3x3?, into reference: LowRes) -> LowRes {
+        func warped(by warp: FrameWarp?, into reference: LowRes) -> LowRes {
             guard let warp else { return self }
             var out = self
             let b = Float(HDRMerger.block)
             for by in 0..<gh {
                 for bx in 0..<gw {
-                    let p = warp * SIMD3<Float>((Float(bx) + 0.5) * b, (Float(by) + 0.5) * b, 1)
-                    let sx = Int((p.x / p.z / b).rounded(.down)), sy = Int((p.y / p.z / b).rounded(.down))
+                    let p = warp.map((Float(bx) + 0.5) * b, (Float(by) + 0.5) * b)
+                    let sx = Int((p.x / b).rounded(.down)), sy = Int((p.y / b).rounded(.down))
                     let o = by * gw + bx
                     guard sx >= 0, sy >= 0, sx < gw, sy < gh else {
                         out.valid[o] = false

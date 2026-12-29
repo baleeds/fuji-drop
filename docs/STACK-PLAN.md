@@ -26,7 +26,8 @@ One pipeline for any group of frames: a bracket, a burst, or a burst of brackets
 `BurstStacker`, which already has the hard parts:
 
 1. **Decode, align, normalize** as now: LibRaw, one Vision homography per frame, brightness
-   from EXIF refined by the measured ratio to the reference.
+   from EXIF refined by the measured ratio to the reference; then per-tile alignment
+   (`TileAlignment`, Dec 29) on top of the homography.
 2. **Weight by light gathered.** In the shot-noise regime, a frame's variance after
    normalizing is inversely proportional to its exposure. So each frame is weighted by its
    relative exposure (a +1 frame counts 2×, a −1 frame ½×), times:
@@ -108,9 +109,28 @@ at 100 %, especially faces and anything that moved. The Mac test runs a real gro
 merged DNG got no RAW Sharpening (Core Image gives a linear DNG none; now ours does, see
 `NOISE-PLAN.md`), and every warped frame was resampled bilinearly, which on average keeps 81 %
 of detail at a quarter cycle per pixel and 50 % of the finest; Catmull-Rom bicubic
-(`HDRMerger.bicubic`) keeps 94 % and 62 %. Still open: sub-pixel refinement of Vision's
-homography (it's found at half size), per-tile alignment for distortion and parallax, and a
-per-pixel agreement test that sees fine detail, not only 3×3 means.
+(`HDRMerger.bicubic`) keeps 94 % and 62 %.
+
+A third cause was alignment. On `samples/merge-reds-work` (5 handheld frames of a child at
+ISO 3200), the reference frame alone as our DNG, rendered with the merge's noise settings,
+showed hair strands and eyelashes that the merge smeared; RAW Sharpening 1.0 / radius 1.2 on
+the merge sharpened the noise but brought back no strands. One homography can't follow a
+subject that moves between frames: shifts the agreement test lets through blur. Now
+`TileAlignment` refines it per tile, coarse to fine (quarter size ±24 px, half ±4, full ±1
+and a sub-pixel fit), on square-root luminance, into a shift field every 16 px that
+`FrameWarp` reads while merging. Measured (Mac, `-O` tests):
+
+| Group | Frames agreeing (block test) | Frames of light | Merge time |
+|---|---|---|---|
+| merge-reds-work | 72–78 % → 79–87 % | 3.97 → 4.34 | 1.6 → 3.2 s |
+| bracket/sign-with-kids | 55 % → 55 % | 1.93 → 1.96 | 1.1 → 1.9 s |
+| bracket/glacier | 71–76 % → 72–77 % | 2.54 → 2.57 | 1.1 → 1.9 s |
+| bracket/chapel-at-night | 78–82 % → 79–83 % | 2.62 → 2.63 | 1.1 → 1.8 s |
+
+On merge-reds-work the eyelashes and hair strands came back; with RAW Sharpening 1.0 /
+radius 1.2 on top, close to the single frame with less noise. Still open: the starting
+RAW Sharpening for merges, and a per-pixel agreement test that sees fine detail, not only
+3×3 means.
 
 **Next:** show the summary on the merged frame; tune `ghostStart`/`pixelStart` if faces blend;
 stream frames into running sums if more than 6 frames are wanted.
