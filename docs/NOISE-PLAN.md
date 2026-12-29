@@ -165,6 +165,10 @@ show plus what it has said about semantic rendering):
   Sharpening 0.5, less noise reduction), or `NoiseTuning.ourDNG` (sharpening only) for a
   camera with no table. The Noise tool shows the RAF's controls and eye for them. Edits of our
   DNGs saved without noise values pick this up when opened (they looked unsharpened before).
+- **Merges start at RAW Sharpening 1.0, radius 0.8** (Dec 29, owner's pick from
+  `MergeSharpeningSheetTests`, after per-tile alignment): `NoiseTuning.mergeSharpness` and
+  `mergeRadius` replace the table's sharpening for a DNG with more than one frame of light;
+  noise reduction and colour stay the table's at `noiseISO`. Single-frame DNG saves keep 0.5.
 - **Not yet**: Auto's recipe (step 6: from the owner's edits with the new sliders; sky and
   walls toward negative Texture as the ISO rises).
 

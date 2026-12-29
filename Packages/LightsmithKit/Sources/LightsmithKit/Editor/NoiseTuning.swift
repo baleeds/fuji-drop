@@ -54,6 +54,12 @@ public enum NoiseTuning {
     /// never gives a linear DNG.
     public static let ourDNG = EditSettings.Noise(luminance: 0, color: 0, sharpness: 0.5)
 
+    /// A merge's starting RAW Sharpening and radius, in place of its table's: picked by the owner
+    /// on Dec 29, 2026 from `MergeSharpeningSheetTests` (the reds burst at ISO 3200 and three
+    /// brackets, 100 % patches). Warping and averaging frames softens a little even with tile
+    /// alignment, so merges take twice a single frame's 0.5. Noise reduction stays the table's.
+    public static let mergeSharpness = 1.0, mergeRadius = 0.8
+
     public static let xT1 = NoiseTable([
         .init(200, EditSettings.Noise(luminance: 0.15, color: 0.5, sharpness: 0.5)),
         .init(400, EditSettings.Noise(luminance: 0.15, color: 0.5, sharpness: 0.5)),
@@ -68,12 +74,18 @@ extension EditRenderer.Source {
     /// Starting noise reduction and sharpening for this file: its camera's table at its ISO,
     /// else Core Image's own defaults for it. For our DNGs (which Core Image neither denoises nor
     /// sharpens), the table at the ISO of a frame as clean (`noiseISO`: a merge of N frames of
-    /// light starts as if shot at ISO ÷ N), else `NoiseTuning.ourDNG`. Nil for any other file
-    /// Core Image has no controls for.
+    /// light starts as if shot at ISO ÷ N), else `NoiseTuning.ourDNG`; a merge with
+    /// `NoiseTuning.mergeSharpness` and `mergeRadius`. Nil for any other file Core Image has no
+    /// controls for.
     public var tunedNoise: EditSettings.Noise? {
         if hasNoiseControls { return camera.noise(iso: iso) ?? appleNoise }
-        if isOurDNG { return camera.noise(iso: noiseISO) ?? NoiseTuning.ourDNG }
-        return nil
+        guard isOurDNG else { return nil }
+        var noise = camera.noise(iso: noiseISO) ?? NoiseTuning.ourDNG
+        if mergedLight > 1.05 {
+            noise.sharpness = NoiseTuning.mergeSharpness
+            noise.radius = NoiseTuning.mergeRadius
+        }
+        return noise
     }
 
     /// What `tunedNoise` started from, for the Noise tool's note: "ISO 800", for a merge "ISO

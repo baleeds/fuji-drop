@@ -128,9 +128,10 @@ and a sub-pixel fit), on square-root luminance, into a shift field every 16 px t
 | bracket/chapel-at-night | 78–82 % → 79–83 % | 2.62 → 2.63 | 1.1 → 1.8 s |
 
 On merge-reds-work the eyelashes and hair strands came back; with RAW Sharpening 1.0 /
-radius 1.2 on top, close to the single frame with less noise. Still open: the starting
-RAW Sharpening for merges, and a per-pixel agreement test that sees fine detail, not only
-3×3 means.
+radius 1.2 on top, close to the single frame with less noise. Merges now start at
+RAW Sharpening 1.0, radius 0.8 (the owner's pick from `MergeSharpeningSheetTests`; see
+`NOISE-PLAN.md`). Still open: a per-pixel agreement test that sees fine detail, not only 3×3
+means.
 
 **Next:** show the summary on the merged frame; tune `ghostStart`/`pixelStart` if faces blend;
 stream frames into running sums if more than 6 frames are wanted.
