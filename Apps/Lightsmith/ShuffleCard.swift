@@ -8,6 +8,8 @@ struct ShuffleCard: View {
     enum Action {
         case edit(VariantRef)
         case share(VariantRef)
+        /// Jump to Day: the day the photo `key` was taken, in the Library.
+        case day(key: String)
     }
 
     /// Observed, so the offered photo shows once the Library's listing has it (at launch).
@@ -94,7 +96,7 @@ struct ShuffleCard: View {
                 .multilineTextAlignment(.center)
                 .padding(.horizontal)
             ShuffleCard.picture(photo?.picture(of: offer.variant))
-            ShufflePhotoDetails(photo: photo)
+            ShufflePhotoDetails(photo: photo, jump: jump(to: offer.key))
             Spacer(minLength: 0)
             buttons(offer, today: today)
         }
@@ -116,7 +118,7 @@ struct ShuffleCard: View {
             .accessibilityElement(children: .combine)
             .accessibilityLabel("Streak: \(ShuffleModel.streakText(today.streak))")
             ShuffleEditPicture(photo: photo, variant: offer.variant, rematch: offer.rematch, before: shuffle.befores[offer.key])
-            ShufflePhotoDetails(photo: photo)
+            ShufflePhotoDetails(photo: photo, jump: jump(to: offer.key))
             Spacer(minLength: 0)
             ShuffleDoneButtons(edit: { open(Action.edit) }, share: { open(Action.share) })
                 .disabled(opening)
@@ -132,6 +134,17 @@ struct ShuffleCard: View {
             defer { opening = false }
             guard let ref = await shuffle.variantToEdit() else { return }
             act(action(ref))
+            dismiss()
+        }
+    }
+
+    /// Jump to Day: closes the card, then the Library opens the day `key` was taken, on it.
+    /// Nil (no button) when the Library doesn't show the photo (gone, or filtered out).
+    private func jump(to key: String) -> (() -> Void)? {
+        guard library.dayID(of: key) != nil else { return nil }
+        return {
+            guard !opening else { return }
+            act(.day(key: key))
             dismiss()
         }
     }
@@ -218,9 +231,11 @@ struct ShuffleEditPicture: View {
     }
 }
 
-/// The photo's name and the day it was taken.
+/// The photo's name and the day it was taken, with Jump to Day (`jump`) when the Library
+/// shows that day.
 struct ShufflePhotoDetails: View {
     let photo: LibraryModel.LibraryPhoto?
+    var jump: (() -> Void)?
 
     var body: some View {
         if let photo {
@@ -228,6 +243,15 @@ struct ShufflePhotoDetails: View {
                 Text(photo.name).font(.headline)
                 if let date = photo.date {
                     Text(date.formatted(date: .long, time: .omitted)).font(.subheadline).foregroundStyle(.secondary)
+                }
+                if let jump {
+                    Button(action: jump) {
+                        Label("Jump to Day", systemImage: "calendar")
+                            .font(.subheadline.weight(.semibold))
+                    }
+                    .buttonStyle(.borderless)
+                    .padding(.top, 4)
+                    .accessibilityHint("Closes Shuffle and shows the day this photo was taken")
                 }
             }
         }
@@ -305,7 +329,7 @@ struct ShufflePastDay: View {
     @ObservedObject var library: LibraryModel
     @ObservedObject var shuffle: ShuffleModel
     let past: ShufflePast
-    /// Closes the card and opens the editor or the share sheet.
+    /// Closes the card and opens the editor, the share sheet or the photo's day.
     let open: (ShuffleCard.Action) -> Void
     @Environment(\.dismiss) private var dismiss
 
@@ -318,7 +342,7 @@ struct ShufflePastDay: View {
                     .foregroundStyle(.secondary)
             }
             ShuffleEditPicture(photo: photo, variant: past.variant, rematch: past.rematch, before: shuffle.befores[past.key])
-            ShufflePhotoDetails(photo: photo)
+            ShufflePhotoDetails(photo: photo, jump: library.dayID(of: past.key) == nil ? nil : { open(.day(key: past.key)) })
             Spacer(minLength: 0)
             ShuffleDoneButtons(edit: { open(.edit(past.ref)) }, share: { open(.share(past.ref)) })
         }

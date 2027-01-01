@@ -247,3 +247,9 @@ a tag for a rematch. A day opens the done screen for it: the edit with hold for 
 Editing and Share (Export… on the Mac). Read from the day records (`shufflePast`), nothing new
 stored: a tile shows the variant as it is now, so an edit made later shows there; a day whose
 photo or variant is gone is left out, and so are days missed or skipped.
+
+**Jump to Day (Jan 1, 2027).** Under the photo's name and date, on today's card, the done screen
+and a past day, on both devices: closes the card and shows the day the photo was taken in the
+Library. On the iPhone the day's grid opens scrolled to the photo; on the Mac the sidebar picks
+the day, in the grid, the photo selected at its top. The button isn't there when the Library
+doesn't have the photo (on the iPhone, also when the filters hide it).

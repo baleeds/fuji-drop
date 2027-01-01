@@ -62,6 +62,8 @@ struct LibraryDaysFeed: View {
     @Binding var bannerClosedFor: String?
     let connect: () -> Void
     let showCard: () -> Void
+    /// Opens a day (`LibraryDayRef.id`) over the days: Shuffle's Jump to Day.
+    let openDay: (String) -> Void
     @ObservedObject private var appLibrary = AppLibrary.shared
     @State private var showFilters = false
     @State private var showShuffle = false
@@ -103,6 +105,12 @@ struct LibraryDaysFeed: View {
                 library.actions.edit(ref.key, variant: ref.id)
             case .share(let ref):
                 library.actions.perform(.export, [ref.key], shown: ref)
+            case .day(let key):
+                // The day's grid opens scrolled to the photo (as Back from the gallery does).
+                if let id = library.dayID(of: key) {
+                    library.lastViewed = key
+                    openDay(id)
+                }
             case nil:
                 break
             }

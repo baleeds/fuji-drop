@@ -76,7 +76,8 @@ private struct RootContent: View {
                     LibraryDaysFeed(library: library, model: model, camera: camera,
                                     bannerClosedFor: $bannerClosedFor,
                                     connect: { showConnect = true },
-                                    showCard: { mode = .camera })
+                                    showCard: { mode = .camera },
+                                    openDay: { libraryPath.append(.day(LibraryDayRef(id: $0))) })
                         .toolbar { toolbar }
                         .navigationDestination(for: LibraryRoute.self) { route in
                             switch route {

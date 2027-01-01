@@ -96,7 +96,7 @@ struct MacShuffleCard: View {
                 .foregroundStyle(.secondary)
                 .multilineTextAlignment(.center)
             MacShuffleCard.picture(photo?.entry(offer.variant))
-            MacShufflePhotoDetails(photo: photo)
+            MacShufflePhotoDetails(photo: photo, jump: jump(to: offer.key))
             HStack(spacing: 12) {
                 Menu {
                     ForEach(ShuffleDay.SkipReason.allCases, id: \.self) { reason in
@@ -137,7 +137,7 @@ struct MacShuffleCard: View {
             .accessibilityElement(children: .combine)
             .accessibilityLabel("Streak: \(ShuffleModel.streakText(today.streak))")
             MacShuffleEditPicture(photo: photo, variant: offer.variant, rematch: offer.rematch, before: shuffle.befores[offer.key])
-            MacShufflePhotoDetails(photo: photo)
+            MacShufflePhotoDetails(photo: photo, jump: jump(to: offer.key))
             doneButtons(edit: { open(.edit) }, export: { open(.share) })
         }
         .padding(20)
@@ -205,7 +205,7 @@ struct MacShuffleCard: View {
                 Text("A rematch: edited again, on a new variant.").foregroundStyle(.secondary)
             }
             MacShuffleEditPicture(photo: photo, variant: past.variant, rematch: past.rematch, before: shuffle.befores[past.key])
-            MacShufflePhotoDetails(photo: photo)
+            MacShufflePhotoDetails(photo: photo, jump: jump(to: past.key))
             doneButtons(edit: { open(past.ref, .edit) }, export: { open(past.ref, .share) })
         }
         .padding(20)
@@ -253,6 +253,17 @@ struct MacShuffleCard: View {
             defer { opening = false }
             guard let ref = await shuffle.variantToEdit() else { return }
             open(ref, action)
+        }
+    }
+
+    /// Jump to Day: closes the card and shows the day `key` was taken in the Library, `key`
+    /// selected. Nil (no button) once the Library no longer has the photo.
+    private func jump(to key: String) -> (() -> Void)? {
+        guard model.libraryDay(of: key) != nil else { return nil }
+        return {
+            guard !opening else { return }
+            dismiss()
+            model.showDay(of: key)
         }
     }
 
@@ -313,9 +324,11 @@ struct MacShuffleEditPicture: View {
     }
 }
 
-/// The photo's name and the day it was taken.
+/// The photo's name and the day it was taken, with Jump to Day (`jump`) when there's a day to
+/// go to.
 struct MacShufflePhotoDetails: View {
     let photo: LibraryListing.LibraryPhoto?
+    var jump: (() -> Void)?
 
     var body: some View {
         if let photo {
@@ -323,6 +336,14 @@ struct MacShufflePhotoDetails: View {
                 Text(photo.name).font(.headline)
                 if let date = photo.date {
                     Text(date.formatted(date: .long, time: .omitted)).foregroundStyle(.secondary)
+                }
+                if let jump {
+                    Button(action: jump) {
+                        Label("Jump to Day", systemImage: "calendar")
+                    }
+                    .buttonStyle(.link)
+                    .padding(.top, 2)
+                    .help("Closes Shuffle and shows the day this photo was taken in the Library")
                 }
             }
         }

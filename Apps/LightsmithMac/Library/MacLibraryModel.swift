@@ -171,6 +171,23 @@ final class MacLibraryModel: ObservableObject {
         followCurrent()
     }
 
+    /// The Library's day `key` is in (every day, whatever the scope), if it still has the photo.
+    func libraryDay(of key: String) -> LibraryListing.Day? {
+        listing.days.first { $0.libraryPhotos.contains(key) }
+    }
+
+    /// Shuffle's Jump to Day: the day `key` was taken, in the grid, with `key` selected at the
+    /// grid's top (if the filters let it show).
+    func showDay(of key: String) {
+        guard let day = libraryDay(of: key) else { return }
+        editing = false
+        layout = .grid
+        choose(.day(day.id))
+        guard position(of: key) != nil else { return }
+        select(key)
+        placeGrid(at: key)
+    }
+
     // MARK: Where it was
 
     /// The sidebar's scope, the layout and the current photo (and whether it's being edited),
