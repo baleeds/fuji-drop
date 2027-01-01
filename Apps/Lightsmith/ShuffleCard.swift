@@ -61,7 +61,7 @@ struct ShuffleCard: View {
                     case .past:
                         ShufflePastList(library: library, past: shuffle.past)
                     case .day(let past):
-                        ShufflePastDay(library: library, shuffle: shuffle, past: past) { act($0); dismiss() }
+                        ShufflePastDay(library: library, shuffle: shuffle, past: past, jump: jump(to: past.key)) { act($0); dismiss() }
                     }
                 }
         }
@@ -97,6 +97,7 @@ struct ShuffleCard: View {
                 .padding(.horizontal)
             ShuffleCard.picture(photo?.picture(of: offer.variant))
             ShufflePhotoDetails(photo: photo, jump: jump(to: offer.key))
+                .disabled(opening)
             Spacer(minLength: 0)
             buttons(offer, today: today)
         }
@@ -119,6 +120,7 @@ struct ShuffleCard: View {
             .accessibilityLabel("Streak: \(ShuffleModel.streakText(today.streak))")
             ShuffleEditPicture(photo: photo, variant: offer.variant, rematch: offer.rematch, before: shuffle.befores[offer.key])
             ShufflePhotoDetails(photo: photo, jump: jump(to: offer.key))
+                .disabled(opening)
             Spacer(minLength: 0)
             ShuffleDoneButtons(edit: { open(Action.edit) }, share: { open(Action.share) })
                 .disabled(opening)
@@ -143,7 +145,6 @@ struct ShuffleCard: View {
     private func jump(to key: String) -> (() -> Void)? {
         guard library.dayID(of: key) != nil else { return nil }
         return {
-            guard !opening else { return }
             act(.day(key: key))
             dismiss()
         }
@@ -329,7 +330,9 @@ struct ShufflePastDay: View {
     @ObservedObject var library: LibraryModel
     @ObservedObject var shuffle: ShuffleModel
     let past: ShufflePast
-    /// Closes the card and opens the editor, the share sheet or the photo's day.
+    /// Jump to Day (`ShuffleCard.jump(to:)`).
+    let jump: (() -> Void)?
+    /// Closes the card and opens the editor or the share sheet.
     let open: (ShuffleCard.Action) -> Void
     @Environment(\.dismiss) private var dismiss
 
@@ -342,7 +345,7 @@ struct ShufflePastDay: View {
                     .foregroundStyle(.secondary)
             }
             ShuffleEditPicture(photo: photo, variant: past.variant, rematch: past.rematch, before: shuffle.befores[past.key])
-            ShufflePhotoDetails(photo: photo, jump: library.dayID(of: past.key) == nil ? nil : { open(.day(key: past.key)) })
+            ShufflePhotoDetails(photo: photo, jump: jump)
             Spacer(minLength: 0)
             ShuffleDoneButtons(edit: { open(.edit(past.ref)) }, share: { open(.share(past.ref)) })
         }

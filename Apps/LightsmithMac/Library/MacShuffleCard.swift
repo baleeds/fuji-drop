@@ -97,6 +97,7 @@ struct MacShuffleCard: View {
                 .multilineTextAlignment(.center)
             MacShuffleCard.picture(photo?.entry(offer.variant))
             MacShufflePhotoDetails(photo: photo, jump: jump(to: offer.key))
+                .disabled(opening)
             HStack(spacing: 12) {
                 Menu {
                     ForEach(ShuffleDay.SkipReason.allCases, id: \.self) { reason in
@@ -138,6 +139,7 @@ struct MacShuffleCard: View {
             .accessibilityLabel("Streak: \(ShuffleModel.streakText(today.streak))")
             MacShuffleEditPicture(photo: photo, variant: offer.variant, rematch: offer.rematch, before: shuffle.befores[offer.key])
             MacShufflePhotoDetails(photo: photo, jump: jump(to: offer.key))
+                .disabled(opening)
             doneButtons(edit: { open(.edit) }, export: { open(.share) })
         }
         .padding(20)
@@ -206,6 +208,7 @@ struct MacShuffleCard: View {
             }
             MacShuffleEditPicture(photo: photo, variant: past.variant, rematch: past.rematch, before: shuffle.befores[past.key])
             MacShufflePhotoDetails(photo: photo, jump: jump(to: past.key))
+                .disabled(opening)
             doneButtons(edit: { open(past.ref, .edit) }, export: { open(past.ref, .share) })
         }
         .padding(20)
@@ -259,9 +262,8 @@ struct MacShuffleCard: View {
     /// Jump to Day: closes the card and shows the day `key` was taken in the Library, `key`
     /// selected. Nil (no button) once the Library no longer has the photo.
     private func jump(to key: String) -> (() -> Void)? {
-        guard model.libraryDay(of: key) != nil else { return nil }
+        guard model.listing.libraryPhotos[key] != nil else { return nil }
         return {
-            guard !opening else { return }
             dismiss()
             model.showDay(of: key)
         }
