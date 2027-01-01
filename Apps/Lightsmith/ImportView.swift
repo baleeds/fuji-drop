@@ -76,11 +76,12 @@ private struct RootContent: View {
                     LibraryDaysFeed(library: library, model: model, camera: camera,
                                     bannerClosedFor: $bannerClosedFor,
                                     connect: { showConnect = true },
-                                    showCard: { mode = .camera })
+                                    showCard: { mode = .camera },
+                                    openDay: { libraryPath.append(.day($0)) })
                         .toolbar { toolbar }
                         .navigationDestination(for: LibraryRoute.self) { route in
                             switch route {
-                            case .day(let ref): LibraryDayGrid(library: library, dayID: ref.id)
+                            case .day(let ref): LibraryDayGrid(library: library, dayID: ref.id, at: ref.at)
                             case .photo(let ref): LibraryViewer(library: library, start: ref.key)
                             }
                         }

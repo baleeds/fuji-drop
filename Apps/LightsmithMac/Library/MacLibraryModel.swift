@@ -171,6 +171,19 @@ final class MacLibraryModel: ObservableObject {
         followCurrent()
     }
 
+    /// Shuffle's Jump to Day: the day `key` was taken, in the grid, with `key` selected at the
+    /// grid's top (if the filters let it show).
+    func showDay(of key: String) {
+        // (Every day, whatever the scope: `day(of:)` knows only the days shown.)
+        guard let day = listing.days.first(where: { $0.libraryPhotos.contains(key) }) else { return }
+        // The grid first, so the new scope doesn't pick its first photo for the gallery.
+        showGrid()
+        choose(.day(day.id))
+        guard position(of: key) != nil else { return }
+        select(key)
+        placeGrid(at: key)
+    }
+
     // MARK: Where it was
 
     /// The sidebar's scope, the layout and the current photo (and whether it's being edited),

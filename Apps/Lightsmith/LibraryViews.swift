@@ -4,7 +4,11 @@ import SwiftUI
 import UIKit
 
 /// Navigation values for the Library side.
-struct LibraryDayRef: Hashable, Codable { let id: String }
+struct LibraryDayRef: Hashable, Codable {
+    let id: String
+    /// A photo to open the day's grid on (Shuffle's Jump to Day); nil, its top.
+    var at: String? = nil
+}
 /// The gallery, on the photo `key`.
 struct LibraryPhotoRef: Hashable, Codable { let key: String }
 /// The Library's screens over its days, as its navigation path: saved going to the background
@@ -62,6 +66,8 @@ struct LibraryDaysFeed: View {
     @Binding var bannerClosedFor: String?
     let connect: () -> Void
     let showCard: () -> Void
+    /// Opens a day over the days: Shuffle's Jump to Day.
+    let openDay: (LibraryDayRef) -> Void
     @ObservedObject private var appLibrary = AppLibrary.shared
     @State private var showFilters = false
     @State private var showShuffle = false
@@ -103,6 +109,8 @@ struct LibraryDaysFeed: View {
                 library.actions.edit(ref.key, variant: ref.id)
             case .share(let ref):
                 library.actions.perform(.export, [ref.key], shown: ref)
+            case .day(let key):
+                if let id = library.dayID(of: key) { openDay(LibraryDayRef(id: id, at: key)) }
             case nil:
                 break
             }
@@ -308,11 +316,14 @@ struct LibraryDayGrid: View {
     @ObservedObject var library: LibraryModel
     @ObservedObject private var mode: LibrarySelectMode
     let dayID: String
+    /// The photo to open on (`LibraryDayRef.at`).
+    let at: String?
 
-    init(library: LibraryModel, dayID: String) {
+    init(library: LibraryModel, dayID: String, at: String? = nil) {
         self.library = library
         mode = library.selection
         self.dayID = dayID
+        self.at = at
     }
 
     private static let spacing: CGFloat = 2
@@ -334,9 +345,9 @@ struct LibraryDayGrid: View {
                             }
                         }
                         // Back from the gallery: the photo last shown, which swiping may have
-                        // taken far from the one opened.
+                        // taken far from the one opened; else the photo it was opened on.
                         .onAppear {
-                            if let last = library.lastViewed, day.libraryPhotos.contains(last) {
+                            if let last = library.lastViewed ?? at, day.libraryPhotos.contains(last) {
                                 proxy.scrollTo(last, anchor: .center)
                             }
                         }
